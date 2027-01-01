@@ -92,6 +92,8 @@ enum Request {
         description: String,
         #[serde(default)]
         instances: bool,
+        #[serde(default, deserialize_with = "feedback")]
+        creation: Option<Value>,
     },
     Ui {
         request_id: String,
@@ -807,12 +809,13 @@ async fn run(
     }
     // A .19 node ignores the new capability. Only a negotiated worker
     // sends a declaration and receives the authoritative target snapshot.
-    let meta = if options.group {
+    let (meta, creation) = if options.group {
         let Request::GroupApp {
             view_id,
             name,
             description,
             instances,
+            creation,
         } = timeout(AUTH, read(input))
             .await
             .map_err(|_| End::Unavailable)??
@@ -822,13 +825,13 @@ async fn run(
         if instances && !options.instances {
             return Err(End::Invalid);
         }
-        Some((view_id, name, description, instances))
+        (Some((view_id, name, description, instances)), creation)
     } else {
-        None
+        (None, None)
     };
     let lease = Arc::clone(session);
     owner_db
-        .run(move |s| s.declare_group_app(&lease, meta))
+        .run(move |s| s.declare_group_app(&lease, meta, creation))
         .await
         .map_err(action_error)?;
     let mut shared = Value::Null;

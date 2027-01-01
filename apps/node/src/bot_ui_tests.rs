@@ -965,3 +965,31 @@ fn group_app_quick_add_is_first_and_submits_a_single_private_field() {
         assert!(!valid_ui_view(&clone));
     }
 }
+
+#[test]
+fn group_app_naming_accepts_an_explicit_blank_without_a_prefilled_value() {
+    let mut view = json!({"surface":"tab","title":"Name","id":"shared","fallback":"Name",
+    "blocks":[{"type":"input","label":"List name","placeholder":"Groceries","id":"name","submitActionId":"create"},
+    {"type":"button","label":"Create","actionId":"create"}],
+    "menu":[{"label":"Add","actionId":"new","prompt":{"title":"New","field":"name","label":"Name","allowEmpty":true,"placeholder":"Groceries 2","submit":"Create"}}]});
+    assert!(valid_ui_view(&view) && requires_instances(&view));
+    let mut action = Invoke {
+        id: "id".into(),
+        revision: 1,
+        action_id: "create".into(),
+        request_id: Uuid::new_v4(),
+        fields: BTreeMap::new(),
+    };
+    assert!(valid_ui_action(&view, &action));
+    action.action_id = "new".into();
+    assert!(!valid_ui_action(&view, &action));
+    action.fields.insert("name".into(), "".into());
+    assert!(valid_ui_action(&view, &action));
+    view["menu"][0]["prompt"]
+        .as_object_mut()
+        .unwrap()
+        .remove("allowEmpty");
+    assert!(!valid_ui_action(&view, &action));
+    view["blocks"][1]["confirm"] = json!("Confirm?");
+    assert!(!valid_ui_view(&view));
+}

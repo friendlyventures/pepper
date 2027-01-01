@@ -12,6 +12,8 @@ pub(crate) struct Setup {
     grant: Uuid,
     bot_addition_revision: String,
     group_app: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    initial_name: Option<String>,
     request_id: Uuid,
     enabled: bool,
 }
@@ -21,6 +23,7 @@ impl Store {
         &self,
         session: &Session,
         meta: Option<(String, String, String, bool)>,
+        creation: Option<Value>,
     ) -> Result<()> {
         let hub = self.bots.as_ref().ok_or(Denied::BotUnavailable)?;
         self.require_hosted_bot(session.id)?;
@@ -38,11 +41,33 @@ impl Store {
                     && !description.chars().any(char::is_control),
                 Denied::Invalid
             );
+            if let Some(fields) = &creation {
+                ensure!(
+                    instances
+                        && fields.as_object().is_some_and(|f| f.len() == 3)
+                        && ["label", "placeholder", "submit"].iter().all(|k| fields[*k]
+                            .as_str()
+                            .is_some_and(|s| valid_display_name(s)
+                                && s.trim() == s
+                                && s.len() <= 80)),
+                    Denied::Invalid
+                );
+            }
+            let fields = creation.map(|v| serde_json::to_string(&v)).transpose()?;
             // Keep consent across reconnects only for an identical declaration.
             tx.execute(
                 "DELETE FROM group_app_declarations WHERE bot=? AND
-                (generation<>? OR view_id<>? OR name<>? OR description<>? OR instances<>?)",
-                params![id, session.generation, key, name, description, instances],
+                (generation<>? OR view_id<>? OR name<>? OR description<>? OR instances<>? OR
+                 (SELECT fields FROM group_app_creation WHERE bot=?1) IS NOT ?)",
+                params![
+                    id,
+                    session.generation,
+                    key,
+                    name,
+                    description,
+                    instances,
+                    fields
+                ],
             )?;
             tx.execute(
                 "INSERT OR IGNORE INTO group_app_declarations VALUES(?,?,?,?,?,?,?)",
@@ -56,6 +81,12 @@ impl Store {
                     Uuid::new_v4().to_string()
                 ],
             )?;
+            if let Some(fields) = fields {
+                tx.execute(
+                    "INSERT OR IGNORE INTO group_app_creation VALUES(?,?)",
+                    params![id, fields],
+                )?;
+            }
         } else {
             tx.execute("DELETE FROM group_app_declarations WHERE bot=?", [id])?;
         }
@@ -66,11 +97,13 @@ impl Store {
 
     pub(crate) fn shared_app_targets(&self, session: &Session) -> Result<Value> {
         let mut stmt = self.db.prepare(
-            "SELECT destination,previous FROM group_app_routes LEFT JOIN group_app_handover USING(destination)
+            "SELECT destination,previous,initial_name FROM group_app_routes LEFT JOIN group_app_handover USING(destination)
+             LEFT JOIN group_app_initial_names USING(destination)
              WHERE bot=? AND destination IS NOT NULL ORDER BY destination",
         )?;
         let mut destinations = Vec::new();
         let mut previous = BTreeMap::new();
+        let mut names = BTreeMap::new();
         let mut rows = stmt.query([session.id.to_string()])?;
         while let Some(row) = rows.next()? {
             let dest = row.get::<_, String>(0)?;
@@ -78,6 +111,9 @@ impl Store {
                 Ok(_) => {
                     if let Some(old) = row.get::<_, Option<String>>(1)? {
                         previous.insert(dest.clone(), old);
+                    }
+                    if let Some(name) = row.get::<_, Option<String>>(2)? {
+                        names.insert(dest.clone(), name);
                     }
                     destinations.push(dest);
                 }
@@ -89,6 +125,9 @@ impl Store {
         let mut snapshot = json!({"type":"groupApps","destinations":destinations});
         if !previous.is_empty() {
             snapshot["previous"] = json!(previous);
+        }
+        if !names.is_empty() {
+            snapshot["initialNames"] = json!(names);
         }
         Ok(snapshot)
     }
@@ -189,6 +228,19 @@ impl Store {
                 legacy = self.legacy_group_tab(bot, grant, &key)?;
             }
         }
+        if legacy.is_none()
+            && info["enabled"] != true
+            && let Some(fields) = self
+                .db
+                .query_row(
+                    "SELECT fields FROM group_app_creation WHERE bot=?",
+                    [bot.to_string()],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+        {
+            info["creation"] = serde_json::from_str(&fields)?;
+        }
         info["revision"] = json!(URL_SAFE_NO_PAD.encode(digest(&serde_json::to_vec(&(
             declaration,
             access,
@@ -212,7 +264,16 @@ impl Store {
                 .group_app_details(bot.id, None)?
                 .ok_or(Denied::GroupBotAuthority)?;
             ensure!(app["revision"] == *review, Denied::GroupBotStale);
-            self.write_app_route(group, bot.id, grant, true, &app)?;
+            self.write_app_route(
+                group,
+                bot.id,
+                grant,
+                true,
+                &app,
+                bot.initial_name.as_deref(),
+            )?;
+        } else {
+            ensure!(bot.initial_name.is_none(), Denied::Invalid);
         }
         Ok(())
     }
@@ -224,18 +285,9 @@ impl Store {
         grant: Uuid,
         enabled: bool,
         app: &Value,
+        initial_name: Option<&str>,
     ) -> Result<String> {
         let db = &self.db;
-        // Every worker snapshot, including the worst-case handover map, must
-        // fit in one 64 KiB frame.
-        if enabled {
-            let used: i64 = db.query_row(
-                "SELECT count(*) FROM group_app_routes WHERE bot=? AND destination IS NOT NULL",
-                [bot.to_string()],
-                |r| r.get(0),
-            )?;
-            ensure!(used < 512, Denied::Capacity);
-        }
         let revision = Uuid::new_v4().to_string();
         let target = enabled.then(|| format!("cga_{}", Uuid::new_v4().simple()));
         db.execute(
@@ -246,6 +298,21 @@ impl Store {
             "INSERT INTO group_app_routes VALUES(?,?,?,?,?)",
             params![group, grant.to_string(), bot.to_string(), revision, target],
         )?;
+        if let Some(input) = initial_name {
+            let dest = target.as_deref().ok_or(Denied::Invalid)?;
+            let placeholder = app["creation"]["placeholder"]
+                .as_str()
+                .ok_or(Denied::GroupBotStale)?;
+            let name = if input.is_empty() { placeholder } else { input };
+            ensure!(
+                valid_display_name(name) && name.trim() == name && name.len() <= 80,
+                Denied::Invalid
+            );
+            db.execute(
+                "INSERT INTO group_app_initial_names VALUES(?,?)",
+                params![dest, name],
+            )?;
+        }
         if let Some(dest) = target
             && let Some((id, previous, _, active)) =
                 self.legacy_group_tab(bot, grant, app["viewId"].as_str().ok_or(Denied::Invalid)?)?
@@ -284,6 +351,19 @@ impl Store {
             )?;
             self.approve_shared_tab(group, &id)?;
             self.ui_published(group, None, &id, version, false)?;
+        }
+        if enabled {
+            // Bound the complete frame, including escaped names. Retiring
+            // a grant or a previous address can only shrink the snapshot.
+            let bytes:i64=db.query_row(
+                "SELECT coalesce(sum(39+CASE WHEN previous IS NOT NULL THEN 78
+                   WHEN initial_name IS NOT NULL THEN 40+length(CAST(json_quote(initial_name) AS BLOB))
+                   ELSE 0 END),0)
+                 FROM group_app_routes LEFT JOIN group_app_handover USING(destination)
+                 LEFT JOIN group_app_initial_names USING(destination)
+                 WHERE bot=? AND destination IS NOT NULL",
+                [bot.to_string()],|r|r.get(0))?;
+            ensure!(bytes + 128 < 65536, Denied::Capacity);
         }
         Ok(revision)
     }
@@ -338,6 +418,7 @@ impl Store {
             allow_group: !hub.access(req.id)?.all_groups(),
             allow_updates: false,
             group_app: Some(req.group_app.clone()),
+            initial_name: req.initial_name.clone(),
         };
         let app = self
             .group_app_details(req.id, Some(req.grant))?
@@ -348,7 +429,14 @@ impl Store {
                 && app["enabled"] != req.enabled,
             Denied::GroupBotStale
         );
-        let revision = self.write_app_route(&req.group, req.id, req.grant, req.enabled, &app)?;
+        let revision = self.write_app_route(
+            &req.group,
+            req.id,
+            req.grant,
+            req.enabled,
+            &app,
+            req.initial_name.as_deref(),
+        )?;
         tx.execute(
             "INSERT INTO group_app_receipts VALUES(?,?,?,?,?)",
             params![request, payload, req.group, req.grant.to_string(), revision],
@@ -375,7 +463,14 @@ impl Store {
             [dest],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        self.write_app_route(&group, bot.parse()?, grant.parse()?, false, &Value::Null)?;
+        self.write_app_route(
+            &group,
+            bot.parse()?,
+            grant.parse()?,
+            false,
+            &Value::Null,
+            None,
+        )?;
         Ok(())
     }
 }

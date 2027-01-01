@@ -186,6 +186,8 @@ Request `ui.v1`, `ui.apps.v1` and `ui.group.v1` in worker authentication. For a 
 {"type":"groupApp","viewId":"list","name":"Lists","description":"Keep shared lists together.","instances":true}
 ```
 
+To name the first list during setup, add `"creation":{"label":"List name","placeholder":"Groceries","submit":"Create shared list"}` to an instance declaration. Each string takes 1–80 trimmed UTF-8 bytes. When setup offers these fields, the device can send an optional `initialName` with its approval. A confirmed empty string accepts the placeholder. Omission leaves naming to the app. The node returns a map of destinations to submitted names in `groupApps.initialNames`. Use each name once, only for a fresh installation. Existing tabs retain their data and name.
+
 The node answers with a complete `{"type":"groupApps","destinations":[]}` snapshot and replaces it whenever authorized destinations change. Reconnect with the identical declaration to resume. Changing or removing the declaration retires its grants. The snapshot contains only opaque `cga_` destinations and, during migration, an optional `previous` map from each new address to its still-active `cng_` predecessor. Migrate worker data idempotently before republishing. An explicit setup can adopt a pending or approved tab of the same bot, seat and view ID in place. Turn off an active App only mode first. The posting permission remains independent. An address that disappears is no longer authorized.
 
 Publish a quiet `ui` tab with the declared `view.id`. Single tabs use the declared name as title. Instance titles can change. Give additional tabs their own stable IDs and `instanceOf` set to the declared ID. Use the same convention on a personal target. Withdrawing any instance archives that tab alone. Withdrawing a single fixed tab retires its grant. Each audience supports at most eight controls totaling 150 KiB and each view up to 48 KiB. Workers negotiating instances receive rejection code `capacity` for the combined limit. The shared address supports neither chat posts nor app notices.
@@ -195,6 +197,8 @@ With `ui.instances.v1`, a tab can start with a local search and entry control. O
 ```json
 {"type":"quickAdd","id":"find","field":"item","actionId":"add","placeholder":"Search or add","allowCustom":true,"options":[{"label":"Milk","aliases":["dairy"],"detail":"One bottle"}],"recent":["Oats"]}
 ```
+
+An optional top-level input can use `submitActionId` to submit its named button on Return. Only a direct, enabled button without a confirmation or destructive style can be the target. To accept the placeholder on a menu prompt use `allowEmpty:true` and a placeholder. The worker receives an explicit empty string when the user confirms an empty prompt.
 
 Shared action events include the actual `viewId`, the shared address in `target` and `destinationId`, and a private `actorGrant`. Use that grant only for a private keyboard. For temporary feedback publish a quiet keyboard with `feedbackOnly:true`, a single text block, no open request, and the original action's `requestId` in `feedback`. Feedback expires after one minute. To open a newly created tab only on the initiating device, publish it first, then include its exact `selectViewId` in private feedback for the same bot and destination. Devices must match the originating request. Personal actions can use feedback on the personal tab.
 

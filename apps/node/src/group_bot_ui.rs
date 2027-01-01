@@ -305,6 +305,22 @@ impl Store {
                     {
                         feedback.remove("selectViewId");
                     }
+                    if let Some(blocks) = view.get_mut("blocks").and_then(Value::as_array_mut) {
+                        for b in blocks {
+                            if let Some(fields) = b.as_object_mut() {
+                                fields.remove("submitActionId");
+                            }
+                        }
+                    }
+                    if let Some(menu) = view.get_mut("menu").and_then(Value::as_array_mut) {
+                        for item in menu {
+                            if let Some(prompt) =
+                                item.get_mut("prompt").and_then(Value::as_object_mut)
+                            {
+                                prompt.remove("allowEmpty");
+                            }
+                        }
+                    }
                     if view["blocks"][0]["type"] == "quickAdd" {
                         view["blocks"][0] = json!({"type":"text","text":view["fallback"]});
                     }

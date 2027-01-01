@@ -38,3 +38,12 @@ CREATE TRIGGER IF NOT EXISTS group_app_revoke AFTER DELETE ON group_app_routes W
  UPDATE bot_ui_clock SET revision=revision+1;
  UPDATE group_work SET due=0,failures=0,generation=generation+1 WHERE group_id=OLD.group_id AND signal IS NULL;
 END;
+
+CREATE TABLE IF NOT EXISTS group_app_creation(
+ bot TEXT PRIMARY KEY REFERENCES group_app_declarations(bot) ON DELETE CASCADE,
+ fields TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS group_app_initial_names(
+ destination TEXT PRIMARY KEY REFERENCES group_app_routes(destination) ON DELETE CASCADE,
+ initial_name TEXT NOT NULL
+) STRICT;

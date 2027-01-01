@@ -259,12 +259,21 @@ async fn group_app_initial_placement_requires_current_review_and_never_enables_p
     let (mut owner, hub, bot, token) = setup(root.path())?;
     let worker = hub.authenticate(&token, "direct").unwrap();
     let group = owner.create_group(Some("Dinner"), &[])?;
-    let declaration = || Some(("list".into(), "List".into(), "Shop together".into(), false));
-    owner.declare_group_app(&worker, declaration())?;
+    let declaration = || Some(("list".into(), "List".into(), "Shop together".into(), true));
+    let creation = || {
+        Some(json!({"label":"List name","placeholder":"Groceries","submit":"Create shared list"}))
+    };
+    owner.declare_group_app(&worker, declaration(), creation())?;
+    assert_eq!(
+        owner.group_app_details(bot, None)?.unwrap()["creation"],
+        creation().unwrap()
+    );
     let revision = owner.group_app_details(bot, None)?.unwrap()["revision"].clone();
     let mut add = review(&owner, &group, bot, false)?;
     add["bot"]["groupApp"] = revision;
-    let create = json!({"action":"createWithBots","members":[],"title":"Lunch","requestId":Uuid::new_v4(),"bots":[add["bot"]]});
+    add["bot"]["initialName"] = json!("");
+    let mut create = json!({"action":"createWithBots","members":[],"title":"Lunch","requestId":Uuid::new_v4(),"bots":[add["bot"]]});
+    create["bots"][0]["initialName"] = json!("Bakery");
     let mut old = add.clone();
     old["bot"]["groupApp"] = json!("old");
     let first = owner.test_device()?;
@@ -272,6 +281,9 @@ async fn group_app_initial_placement_requires_current_review_and_never_enables_p
     let db = Shared::new(owner);
     let submit = async |body| db.group_action(first.clone(), from_value(body)?).await;
     assert!(submit(old).await.is_err());
+    let mut invalid = add.clone();
+    invalid["bot"]["initialName"] = json!("x".repeat(81));
+    assert!(submit(invalid).await.is_err());
     assert!(hub.access(bot)?.groups.is_empty());
     submit(add.clone()).await?;
     submit(create.clone()).await?;
@@ -284,6 +296,7 @@ async fn group_app_initial_placement_requires_current_review_and_never_enables_p
     for row in page["groups"].as_array().unwrap() {
         let info = &row["group"]["members"][1]["bot"];
         assert_eq!(info["groupApp"]["enabled"], true);
+        assert!(info["groupApp"].get("creation").is_none());
         assert_eq!(info["groupApp"]["viewId"], "list");
         assert!(info["posting"]["destinationId"].is_null());
     }
@@ -291,16 +304,25 @@ async fn group_app_initial_placement_requires_current_review_and_never_enables_p
     db.run(move |s| {
         let current = s.shared_app_targets(&worker)?;
         assert_eq!(current["destinations"].as_array().unwrap().len(), 2);
-        s.declare_group_app(&worker, declaration())?;
+        s.declare_group_app(&worker, declaration(), creation())?;
+        let mut names = current["initialNames"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|v| v.as_str().unwrap())
+            .collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(names, ["Bakery", "Groceries"]);
         assert_eq!(current, s.shared_app_targets(&worker)?);
         s.declare_group_app(
             &worker,
-            Some(("list".into(), "New".into(), "Shop together".into(), false)),
+            Some(("list".into(), "New".into(), "Shop together".into(), true)),
+            None,
         )?;
         assert!(s.shared_app_targets(&worker)?["destinations"] == json!([]));
-        s.declare_group_app(&worker, declaration())?;
+        s.declare_group_app(&worker, declaration(), creation())?;
         assert!(s.shared_app_targets(&worker)?["destinations"] == json!([]));
-        s.declare_group_app(&worker, None)?;
+        s.declare_group_app(&worker, None, None)?;
         assert!(s.group_app_details(bot, None)?.is_none());
         Ok(())
     })

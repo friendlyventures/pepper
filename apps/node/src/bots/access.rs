@@ -294,6 +294,8 @@ pub(crate) struct InitialBot {
     pub allow_updates: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_app: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_name: Option<String>,
 }
 
 impl Access {

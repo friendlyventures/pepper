@@ -499,6 +499,7 @@ fn group_app_shared_tab_is_visible_without_posting_and_honors_revocation() -> Re
             "Shop together".into(),
             false,
         )),
+        None,
     )?;
     let app = || host.group_app_details(bot, Some(grant)).map(|v| v.unwrap());
     let setup = |enabled| -> Result<serde_json::Value> {
@@ -610,6 +611,7 @@ fn migrate_tab(instances: bool) -> Result<()> {
             "Shop together".into(),
             instances,
         )),
+        None,
     )?;
     let request = |host: &Store| -> Result<_> {
         let app = host.group_app_details(bot, Some(grant))?.unwrap();
@@ -673,6 +675,7 @@ fn group_app_instances_keep_separate_identity_and_private_feedback() -> Result<(
     host.declare_group_app(
         &session,
         Some(("shared".into(), "List".into(), "Shop together".into(), true)),
+        None,
     )?;
     let app = host.group_app_details(bot, Some(grant))?.unwrap();
     assert_eq!(app["instances"], true);

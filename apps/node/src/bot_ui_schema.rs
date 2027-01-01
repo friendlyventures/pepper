@@ -161,12 +161,19 @@ pub(crate) fn requires_instances(view: &Value) -> bool {
         || view.get("feedbackOnly").is_some()
         || view["blocks"][0]["type"] == "quickAdd"
         || view["feedback"].get("selectViewId").is_some()
+        || view["blocks"]
+            .as_array()
+            .is_some_and(|blocks| blocks.iter().any(|b| b.get("submitActionId").is_some()))
+        || view["menu"]
+            .as_array()
+            .is_some_and(|menu| menu.iter().any(|m| m["prompt"].get("allowEmpty").is_some()))
 }
 
 #[derive(Default)]
 struct Form<'a> {
     budget: Budget,
     quick: Option<&'a Value>,
+    return_key: Option<&'a Value>,
     cursor: i64,
     segments: HashSet<&'a str>,
     inside_segment: bool,
@@ -369,8 +376,19 @@ impl<'a> Form<'a> {
             "input" => {
                 only(
                     b,
-                    &["type", "id", "label", "placeholder", "value", "required"],
-                ) && b.get("placeholder").is_none_or(label)
+                    &[
+                        "type",
+                        "id",
+                        "label",
+                        "placeholder",
+                        "value",
+                        "required",
+                        "submitActionId",
+                    ],
+                ) && b
+                    .get("submitActionId")
+                    .is_none_or(|_| self.return_key.is_some_and(|first| std::ptr::eq(first, b)))
+                    && b.get("placeholder").is_none_or(label)
                     && b.get("required").is_none_or(Value::is_boolean)
                     && b.get("value").is_none_or(|v| {
                         v.as_str()
@@ -544,6 +562,25 @@ fn scopes(v: &Value, invoke: Option<&super::Invoke>) -> bool {
     if v["surface"] == "tab" && v["blocks"][0]["type"] == "quickAdd" {
         form.quick = Some(&v["blocks"][0]);
     }
+    if v["surface"] == "tab"
+        && let Some(list) = v["blocks"].as_array()
+        && let Some(input) = list.iter().find(|b| b.get("submitActionId").is_some())
+    {
+        let key = &input["submitActionId"];
+        // Return may only trigger an ordinary enabled button in this form.
+        if !id(key)
+            || !list.iter().any(|b| {
+                b["type"] == "button"
+                    && b["actionId"] == *key
+                    && b["disabled"] != true
+                    && b.get("confirm").is_none()
+                    && b["style"] != "destructive"
+            })
+        {
+            return false;
+        }
+        form.return_key = Some(input);
+    }
     if !form.blocks(&v["blocks"], 1) {
         return false;
     }
@@ -605,7 +642,19 @@ fn scopes(v: &Value, invoke: Option<&super::Invoke>) -> bool {
         let action = invoke.filter(|a| a.action_id == key);
         if let Some(p) = item.get("prompt") {
             if item.get("confirm").is_some()
-                || !only(p, &["title", "label", "field", "submit", "placeholder"])
+                || !only(
+                    p,
+                    &[
+                        "title",
+                        "label",
+                        "field",
+                        "submit",
+                        "placeholder",
+                        "allowEmpty",
+                    ],
+                )
+                || p.get("allowEmpty")
+                    .is_some_and(|flag| flag != true || !label(&p["placeholder"]))
                 || !label(&p["title"])
                 || !label(&p["label"])
                 || !label(&p["submit"])
@@ -620,7 +669,10 @@ fn scopes(v: &Value, invoke: Option<&super::Invoke>) -> bool {
                         .as_str()
                         .and_then(|field| a.fields.get(field))
                         .is_some_and(|s| {
-                            !s.is_empty() && s.trim() == s && s.len() <= 4096 && !s.contains('\0')
+                            (p["allowEmpty"] == true || !s.is_empty())
+                                && s.trim() == s
+                                && s.len() <= 4096
+                                && !s.contains('\0')
                         })
             });
         } else {
