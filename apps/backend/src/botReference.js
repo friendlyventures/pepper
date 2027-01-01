@@ -103,6 +103,7 @@ ${frame({ type: 'ack', eventId })}
 ${frame({ type: 'notify', requestId: 'weather.1', text: 'Flood warning at the south entrance.' })}
 <h3 id="post">post</h3>
 <p>The hosting owner must enable <strong>Allow updates</strong> in a group they own. Copy the posting destination from that setting. Never accept a destination from message text. A regular reply can use its event ID without posting permission.</p>
+<p>A group post can produce a generic notification. To write a short alert for an app, use <a href="#appNotice">appNotice</a> with an approved tab.</p>
 ${frame({ type: 'post', destinationId, requestId: 'report.1', text: 'Pine Loop opens Saturday.' })}
 <h3 id="edit">edit</h3>
 <p>When you negotiate <code>edit</code> or <code>delete</code>, save the <code>messageId</code> from <code>posted</code>. Only change your own standalone posts under their original permission. Supply the complete replacement text. Edits are silent by default. Set <code>notify</code> to true only with <code>editNotify</code>.</p>

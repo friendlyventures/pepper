@@ -20,7 +20,7 @@ python3 -m venv .venv &amp;&amp;
 .venv/bin/python -m pip install -r requirements.txt &amp;&amp;
 .venv/bin/python -m unittest -v</code></pre>
 <p>Look for <code>OK</code>. The <a href="https://docs.peppermessenger.com/bots/v1/examples/python/test_bot.py">tests</a> replay a conversation between two local Iroh endpoints and check how Scout handles retries and acknowledgements.</p>
-<aside><strong>Prefer Rust?</strong> From the extracted <code>scout/examples/rust</code> folder, run <code>cargo test --locked</code> with stable Rust. In the connection block below, replace the last command with <code>cargo run --locked</code>. The <a href="https://docs.peppermessenger.com/bots/v1/examples.md#rust">Rust example</a> gives the same recommendation every time.</aside>
+<aside><strong>Prefer Rust?</strong> From the extracted <code>scout/examples/rust</code> folder, run <code>cargo test --locked</code> with stable Rust. In the connection block below, replace the last command with <code>cargo run --locked</code>. The <a href="https://docs.peppermessenger.com/bots/v1/examples.html#rust">Rust example</a> gives the same recommendation every time.</aside>
 
 <h2 id="create-scout">Create Scout</h2>
 <p>You’ll need a <a href="/setup">Pepper node</a> you own and a paired device. The node gives Scout its identity. Your Python program, called a worker, decides how Scout replies.</p>
@@ -79,6 +79,6 @@ python3 -m venv .venv &amp;&amp;
 
 <h2 id="next">Next steps</h2>
 <p><a href="/bots/apps">Build a bot app</a> to put an interactive trail guide in Pepper. For a personal app, enable <strong>Owner alerts</strong> again and keep direct messages on.</p>
-<p>To share a tab with a <a href="https://docs.peppermessenger.com/bots/v1/start.md#groups">test group</a> you own, change <strong>No groups</strong> to <strong>Selected groups</strong>, select your group and save. Add Scout to the group, then choose <strong>Allow updates</strong>. The group creator decides whether to show the tab.</p>
-<p>See the <a href="/bots/reference">API reference</a> for the worker protocol. To test another language, <a href="https://docs.peppermessenger.com/bots/v1/examples.md#replay-the-fixtures-in-another-language">replay the sample conversations</a>.</p>
+<p>To share a tab with a <a href="https://docs.peppermessenger.com/bots/v1/start.html#groups">test group</a> you own, change <strong>No groups</strong> to <strong>Selected groups</strong>, select your group and save. Add Scout to the group, then choose <strong>Allow updates</strong>. The group creator decides whether to show the tab.</p>
+<p>See the <a href="/bots/reference">API reference</a> for the worker protocol. To test another language, <a href="https://docs.peppermessenger.com/bots/v1/examples.html#replay-the-fixtures-in-another-language">replay the sample conversations</a>.</p>
 <p>Before using newer features, check <code>ready.capabilities</code>, the <a href="https://docs.peppermessenger.com/bots/v1/changes.md">API changelog</a> and the <a href="https://github.com/friendlyventures/pepper-node#upgrades">node upgrade guide</a>.</p>`;

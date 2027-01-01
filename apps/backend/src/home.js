@@ -139,7 +139,7 @@ export const home = linux => /* HTML */ `
       ${brand}
       <div>
         <a href="/why">Why Pepper?</a>
-        <a href="https://docs.peppermessenger.com/bots/">Bots</a>
+        <a href="/bots">Bots</a>
         <a href="/changelog">Changelog</a>
         <a href="/support.html">Support</a>
         <a href="/privacy.html">Privacy</a>

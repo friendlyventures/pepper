@@ -20,6 +20,10 @@ The Liquid Glass component retains its separate MIT notice in
 
 ## Website
 
+The Bot API illustration (`scout.webp`) is original AI-generated artwork
+for Pepper. It shows a fictional trail guide and uses the repository’s
+Apache License 2.0.
+
 `scripts/build-icons.mjs` generates `favicon.ico` and `apple-touch-icon.png`
 in `apps/backend/site-media/` from the Pepper mark in `packages/brand/mark.mjs`.
 
