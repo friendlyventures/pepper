@@ -51,6 +51,7 @@ fn action_error(error: anyhow::Error) -> End {
 
 struct Options {
     ui: bool,
+    apps: bool,
     owner_photos: bool,
     edit: bool,
     delete: bool,
@@ -333,6 +334,8 @@ pub(crate) async fn serve(
                 })?;
             let options = Options {
                 ui: capabilities.iter().any(|s| s == "ui.v1"),
+                apps: capabilities.iter().any(|s| s == "ui.v1")
+                    && capabilities.iter().any(|s| s == "ui.apps.v1"),
                 owner_photos,
                 edit: capabilities.iter().any(|s| s == "edit"),
                 delete: capabilities.iter().any(|s| s == "delete"),
@@ -394,14 +397,16 @@ async fn next(
     hub: &Hub,
     session: &Arc<Session>,
     cursor: &mut usize,
-    ui: bool,
+    options: &Options,
     out: &mut SendStream,
 ) -> Result<Option<Pending>> {
     let mut stores = hub.stores();
     // Give actions their own turn even when another participant continuously
     // sends commands. Only the bot owner's archive can queue UI actions.
     let actions = stores.len();
-    if ui && let Some(owner) = hub.store(hub.owner()) {
+    if options.ui
+        && let Some(owner) = hub.store(hub.owner())
+    {
         stores.push(owner);
     }
     let bot = session.id;
@@ -443,6 +448,12 @@ async fn next(
             .and_then(|s| s.parse().ok())
             .ok_or(End::Unavailable)?;
         let action = frame["kind"] == "action";
+        if action && !options.apps {
+            frame
+                .as_object_mut()
+                .ok_or(End::Invalid)?
+                .remove("requestId");
+        }
         let feedback = frame["kind"] == "reaction";
         if feedback && !reactions {
             return Err(End::Forbidden);
@@ -567,6 +578,9 @@ async fn run(
     }
     if options.ui {
         capabilities.push("ui.v1");
+        if options.apps {
+            capabilities.push("ui.apps.v1");
+        }
     }
     if options.edit {
         capabilities.push("edit");
@@ -580,7 +594,7 @@ async fn run(
         json!({"type":"ready","botId":bot,"capabilities":capabilities}),
     )
     .await?;
-    let mut pending = next(hub, session, &mut cursor, options.ui, out).await?;
+    let mut pending = next(hub, session, &mut cursor, &options, out).await?;
     let mut upload = Upload::default();
     loop {
         // Keep the same read alive across queue wakeups, including partial UTF-8.
@@ -593,7 +607,7 @@ async fn run(
                 _ = tokio::time::sleep_until(deadline) => return Err(End::Unavailable),
                 changed = updates.changed(), if pending.is_none() => {
                     changed.map_err(|_| End::Unavailable)?;
-                    pending = next(hub, session, &mut cursor, options.ui, out).await?;
+                    pending = next(hub, session, &mut cursor, &options, out).await?;
                 }
                 result = &mut request => break result?,
             }
@@ -684,7 +698,11 @@ async fn run(
                 let response=owner_db.run(move |s|{
                     let (request_id,result)=match command {
                         Request::Ui{request_id,target,view,notify}=>{
-                            let result=s.publish_ui(&lease,&request_id,&target,&view,notify);
+                            let result=if !options.apps && crate::store::bot_ui::requires_apps(&view){
+                                Err(Denied::Invalid.into())
+                            } else {
+                                s.publish_ui(&lease,&request_id,&target,&view,notify)
+                            };
                             (request_id,result)
                         }
                         Request::Withdraw{request_id,target,surface,view_id}=>{
@@ -847,7 +865,7 @@ async fn run(
                         .map_err(action_error)?;
                 }
                 write(out, json!({"type":"acked","eventId":event_id})).await?;
-                pending = next(hub, session, &mut cursor, options.ui, out).await?;
+                pending = next(hub, session, &mut cursor, &options, out).await?;
             }
         }
     }

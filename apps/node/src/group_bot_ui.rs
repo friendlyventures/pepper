@@ -210,6 +210,7 @@ impl Store {
         peer: EndpointId,
         base: Hash,
         version: Option<Uuid>,
+        apps: bool,
     ) -> Result<Option<Page>> {
         let creator = key_creator(g)?;
         if creator == self.account.id {
@@ -220,6 +221,16 @@ impl Store {
             for mut view in self.ui_views(g, peer)? {
                 if !self.view_allowed(g, &view)? {
                     continue;
+                }
+                if !apps {
+                    // A legacy home validates the entire page atomically.
+                    // Preserve established buttons unless media needs a fallback.
+                    let fields = view.as_object_mut().ok_or(Denied::Invalid)?;
+                    fields.remove("menu");
+                    fields.remove("feedback");
+                    if crate::store::bot_ui::requires_apps(&view) {
+                        view["blocks"] = json!([{"type":"text","text":view["fallback"]}]);
+                    }
                 }
                 // Only creator preferences can activate an approved tab.
                 // Old homes reject unknown view keys, so give them a regular tab.
@@ -379,6 +390,7 @@ impl Store {
                     && view["botName"].as_str().is_some_and(valid_name)
                     && view["created"].as_i64().is_some_and(|n| n > 0)
                     && view.get("archive").is_none()
+                    && (view.get("feedback").is_none() || view["private"] == true)
                     && view["private"].is_boolean()
                     && (view["private"] == false || view["surface"] != "tab")
                     && view["open"].is_boolean()

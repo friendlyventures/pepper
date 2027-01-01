@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 #[path = "bot_ui_schema.rs"]
 mod schema;
-pub(crate) use schema::valid_ui_view;
+pub(crate) use schema::{requires_apps, valid_ui_view};
 
 const DAY: i64 = 86_400_000;
 const OPEN_WINDOW: i64 = 300_000;
@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS bot_ui_actions(
  payload BLOB NOT NULL,scope TEXT NOT NULL,member TEXT NOT NULL,destination TEXT NOT NULL,
  created INTEGER NOT NULL,grant_digest BLOB NOT NULL UNIQUE,frame TEXT,UNIQUE(actor,request)
 );
+CREATE TABLE IF NOT EXISTS bot_ui_feedback(
+ event TEXT PRIMARY KEY REFERENCES bot_ui_actions(event) ON DELETE CASCADE,
+ view TEXT NOT NULL,revision INTEGER NOT NULL,expires INTEGER NOT NULL,UNIQUE(view,revision)
+) STRICT;
 CREATE TRIGGER IF NOT EXISTS erase_bot_ui AFTER INSERT ON retirement BEGIN
  DELETE FROM bot_ui_actions;
  DELETE FROM bot_ui_archive;
@@ -309,6 +313,34 @@ impl Store {
             |r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).optional()?;
         let (mut id, mut revision, old) =
             existing.unwrap_or_else(|| (Uuid::new_v4().to_string(), 0, String::new()));
+        if let Some(feedback) = view.get("feedback") {
+            // The opaque actor grant and the echoed request must identify the
+            // same action. The owner target is already bound to one actor.
+            ensure!(actor.is_some() || target == "owner", Denied::Invalid);
+            let stamp = now();
+            let consumed = tx.execute(
+                "INSERT OR IGNORE INTO bot_ui_feedback
+                 SELECT event,?,?,created+60000 FROM bot_ui_actions WHERE actor=? AND request=?
+                 AND bot=? AND peer=? AND destination=? AND scope=? AND member=?
+                 AND created>? AND created<=? AND (?='owner' OR grant_digest=?)",
+                params![
+                    id,
+                    revision + 1,
+                    actor.unwrap_or(self.account.id).to_string(),
+                    feedback["requestId"].as_str().ok_or(Denied::Invalid)?,
+                    bot.to_string(),
+                    live.peer,
+                    dest,
+                    live.scope,
+                    live.member,
+                    stamp - 60_000,
+                    stamp,
+                    target,
+                    digest(target.as_bytes())
+                ],
+            )?;
+            ensure!(consumed == 1, Denied::BotUnavailable);
+        }
         if !withdraw && surface == "tab" {
             let current = self.declared_app_tab(bot, &live)?;
             if view["appOnly"] == true {
@@ -355,7 +387,7 @@ impl Store {
             revision += 1;
             tx.execute("DELETE FROM bot_ui_views WHERE id=?", [&id])?;
             self.ui_published(&live.peer, actor, &id, revision, false)?;
-        } else if body != old || open || notify {
+        } else if body != old || open || notify || view.get("feedback").is_some() {
             revision += 1;
             let stamp = now();
             tx.execute("INSERT INTO bot_ui_views(id,bot,peer,actor,surface,view_id,body,revision,created,scope,member,destination,notify,updated)
@@ -458,6 +490,12 @@ impl Store {
                 continue;
             }
             let mut v: Value = serde_json::from_str(&row.get::<_, String>(3)?)?;
+            if v.get("feedback").is_some() && !self.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM bot_ui_feedback WHERE view=? AND revision=? AND expires>?)",
+                params![row.get::<_,String>(0)?,row.get::<_,i64>(4)?,now()],
+                |r|r.get::<_,bool>(0))? {
+                v.as_object_mut().ok_or(Denied::Invalid)?.remove("feedback");
+            }
             if v["appOnly"] == true {
                 v["supportsAppOnly"] = json!(true);
                 if dest != "owner" {
@@ -575,7 +613,7 @@ impl Store {
             let row = self
                 .db
                 .query_row(
-                    "SELECT event,frame,destination,actor,scope,member FROM bot_ui_actions
+                    "SELECT event,frame,destination,actor,scope,member,request FROM bot_ui_actions
                 WHERE bot=? AND frame IS NOT NULL ORDER BY created,rowid LIMIT 1",
                     [bot.to_string()],
                     |r| {
@@ -586,16 +624,18 @@ impl Store {
                             r.get::<_, String>(3)?,
                             r.get::<_, String>(4)?,
                             r.get::<_, String>(5)?,
+                            r.get::<_, String>(6)?,
                         ))
                     },
                 )
                 .optional()?;
-            let Some((event, body, dest, actor, scope, member)) = row else {
+            let Some((event, body, dest, actor, scope, member, request)) = row else {
                 return Ok(None);
             };
             match self.ui_destination(bot, &dest, Some(actor.parse()?)) {
                 Ok(live) if live.scope == scope && live.member == member => {
                     let mut frame: Value = serde_json::from_str(&body)?;
+                    frame["requestId"] = json!(request);
                     frame["actorGrant"] = json!(self.ui_grant(&event));
                     return Ok(Some(frame));
                 }
