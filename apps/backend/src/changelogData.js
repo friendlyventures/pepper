@@ -1,6 +1,32 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-01', id: 'node-app-actions', builds: { node: '1.1.24' },
+    changes: [
+      'Adding an item to a shared list or checking one off moves the group up in Chats on your devices. Other members keep their own chat order.',
+      'Opening an app or refreshing it in the background leaves your chat order unchanged.',
+      'For groups hosted on another node, both your node and the group host need Pepper Node 1.1.24 or later to record this activity.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'chats-search',
+    builds: { ios: 'App update · Internal TestFlight 1.1.22 (41)', android: 'App update · Google Play internal 1.1.22 (31)', mac: '1.1.59', windows: '1.1.52', linux: '1.1.29' },
+    changes: [
+      'When you search in Chats, the search field moves into the header to make room for more conversations.',
+      'Close search to return to the same spot in your list.',
+      'When you search for an item in an app, suggestions show its icon or an illustrated initial.',
+      'With Pepper Node 1.1.23 or later, a new app alert moves its conversation up in Chats. Reading it keeps the conversation in place.',
+      'With Pepper Node 1.1.24 or later, taking an action in an app moves its chat up for you without adding an unread badge.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'node-app-activity', builds: { node: '1.1.23' },
+    changes: [
+      'Pepper remembers when each account last received an alert from an app so your devices can sort Chats consistently.',
+      'Silent updates leave the order of your chats alone. Pinned chats stay at the top.',
+    ],
+  },
+  {
     date: '2027-01-01', id: 'multiple-reactions',
     builds: { ios: '1.1.22 · Internal TestFlight build 41', android: '1.1.22 · Google Play internal build 31', mac: '1.1.58', windows: '1.1.51', linux: '1.1.28' },
     changes: [
