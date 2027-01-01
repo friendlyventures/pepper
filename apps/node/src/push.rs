@@ -35,6 +35,11 @@ CREATE TABLE IF NOT EXISTS push_jobs (
 CREATE INDEX IF NOT EXISTS push_due ON push_jobs(due);
 ";
 
+pub(super) fn mute_changed(db: &Connection, peer: &str, now_ms: i64) -> Result<()> {
+    let _ = super::mutes::is_muted(db, peer, now_ms)?;
+    Ok(())
+}
+
 pub(super) fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch(SCHEMA)?;
     // Existing registrations can wake voice-only workers. Require explicit
@@ -421,6 +426,7 @@ impl Store {
         // until the client retries from there, even if the response is lost.
         let mut page = self.sync(if after > issued { i64::MAX } else { after })?;
         page.pins = Some(self.pin_snapshot(&device)?);
+        page.mutes = Some(self.mute_snapshot(&device, now())?);
         page.pin_layout = Some(pin_layout);
         page.forwarding = Some(forwarding);
         page.media_quality = Some(media_quality);

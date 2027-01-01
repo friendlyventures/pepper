@@ -64,6 +64,8 @@ pub(crate) use link_previews::LegacyPreview;
 mod media;
 #[path = "media_quality.rs"]
 mod media_quality;
+#[path = "mutes.rs"]
+mod mutes;
 #[path = "news.rs"]
 mod news;
 #[path = "peer_media.rs"]
@@ -334,6 +336,8 @@ pub struct Page {
     pub quick_reactions: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pins: Option<pins::Snapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mutes: Option<mutes::Snapshot>,
     #[serde(rename = "canReorderPins")]
     pub can_reorder_pins: bool,
     #[serde(rename = "pinLayout", skip_serializing_if = "Option::is_none")]
@@ -947,6 +951,7 @@ impl Store {
         }
         reactions::initialize_ranking(&db)?;
         db.execute_batch(bot_ui_device::SCHEMA)?;
+        db.execute_batch(mutes::SCHEMA)?;
         db.execute_batch(forward::SCHEMA)?;
         db.execute_batch(images::FALLBACK_SCHEMA)?;
         if !db.column_exists(None, "account", "hide_forward_sender")? {
@@ -1549,6 +1554,7 @@ impl Store {
             can_read_time: true,
             quick_reactions: reactions::quick(&self.db, self.account.id)?,
             pins: None,
+            mutes: None,
             can_reorder_pins: true,
             pin_layout: None,
             forwarding: None,

@@ -105,6 +105,7 @@ const ACCOUNT_ROUTES: &[&str] = &[
     "/v1/account/delete/finish",
     "/v1/activity",
     "/v1/presence",
+    "/v1/mutes",
     "/v1/pins",
     "/v1/pin-layout",
     "/v1/drafts",
@@ -379,6 +380,12 @@ async fn account_request(
             let token = bearer(&headers)?;
             let request = account_body(body)?;
             db.run(move |s| s.sync_drafts(&token, request)).await?
+        }
+        "/v1/mutes" => {
+            let token = bearer(&headers)?;
+            let request = account_body(body)?;
+            db.run(move |s| s.update_mutes(&token, request)).await?;
+            json!({"ok":true})
         }
         "/v1/pins" => {
             let token = bearer(&headers)?;
