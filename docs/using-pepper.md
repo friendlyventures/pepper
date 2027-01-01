@@ -117,7 +117,7 @@ Some bots open directly into an app. A feed reader, for example, can show recent
 - **Check the audience.** A group bot can send a personal result marked **Only you**. The bot and the nodes processing it can read it. Other group members do not receive it. An ordinary message you type in the group still goes to the group.
 - **Manage tabs.** A group creator can approve a tab from a bot with permission to post updates. Choose whether to receive alerts for a tab. Looking at the page leaves unread chat messages alone.
 
-If a bot offers **App only**, the group creator can approve its tab and choose that mode in group info. Everyone on updated nodes opens the app directly. Personal results remain available under **Updates**. To bring back the conversation and its existing history, open group info and choose **Restore chat**. People on older home nodes may still send messages while the app is open.
+If a bot offers a standalone app, the group creator can open group info, choose **App only** beside the app and confirm. You can skip **Add tab**. Everyone on updated nodes opens the app directly. Personal results remain available under **Updates**. To bring back the conversation and its existing history, open group info and choose **Restore chat**. On Pepper Node 1.1.12 or later, this also restores the previous set of tabs. On 1.1.11 the switch adds a tab first, so it can remain after you restore the chat or if the switch is interrupted. People on older home nodes may still send messages while the app is open.
 
 These controls require an updated bot, Pepper app and Pepper Node. Bot operators can see what you submit. Avoid entering passwords, recovery codes or payment details.
 
