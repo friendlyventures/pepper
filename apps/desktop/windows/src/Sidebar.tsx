@@ -124,14 +124,14 @@ function ChatRow({ person, last, active, rail, select, tile, shadow, searching }
   shadow?: string; searching?: boolean;
 }) {
   const chat = useChat();
-  const { setPinned } = chat;
+  const { setPinned, mutedUntil, setMutedUntil } = chat;
   const timestamp = useChatTimestamp();
   const app = appInbox(chat, person.id);
   const time = app ? timestamp(app.createdAt) : last && timestamp(chatActivityAt(last));
   const { present, isPinned, pinnedRow, unread, writing, pin, outgoing, draft, preview, label, caption } =
     inboxRow(chat, person, last, rail, !!tile, time, searching);
   const pinEnabled = !!setPinned && !person.deleted;
-  const mute = chatMuteMenu(chat, person);
+  const mute = useMemo(() => chatMuteMenu({ mutedUntil, setMutedUntil }, person), [mutedUntil, setMutedUntil, person]);
   const hasMenu = pinEnabled || !!mute;
   async function show(button: HTMLButtonElement, x: number, y: number) {
     const labels = mute?.choices.map(c => c.label);

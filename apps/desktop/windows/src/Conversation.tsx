@@ -65,6 +65,7 @@ import { BubblePhoto, Gallery, type PhotoSelection } from './chatPhotos';
 import { AttachmentRow, stopVoicePreview } from './AttachmentRow';
 import { showAlertChoices, timesMenu } from './shell';
 import { chatMuteMenu } from '../../../mobile/chatMuteMenu';
+import { notificationLabel } from '../../shared/chatMute';
 import { openWebLink } from './openWebLink';
 import { botSendError, canReactToMessage, canSendBotPhoto } from '../../../mobile/bots';
 import { deliveryCaption } from '../../shared/botContacts';
@@ -997,7 +998,7 @@ function AppPage({ peer, destination, back, sidebar, covered, focused, obscured,
     useAppPage(chat, peer, destination, focused && !details && !covered && !obscured);
   const app = bot.app;
   const mute = chatMuteMenu(chat, peer);
-  const notificationLabel = mute ? 'Notifications, ' + (mute.muted ? mute.status : view?.alerts ? 'On' : 'Tab muted') : bell;
+  const bellLabel = notificationLabel(mute, !!view?.alerts, bell);
   async function notifications(button: HTMLButtonElement) {
     if (!view || !app || app.pending) return;
     const toggle = () => app.alerts(view, !view.alerts);
@@ -1044,7 +1045,7 @@ function AppPage({ peer, destination, back, sidebar, covered, focused, obscured,
         <ChevronRight size={14}/>
       </button>
       {view && app && <button key={peer.id + ':' + view.id} className="chat-round chat-glass"
-        aria-label={notificationLabel} title={notificationLabel} aria-haspopup={mute ? 'menu' : undefined}
+        aria-label={bellLabel} title={bellLabel} aria-haspopup={mute ? 'menu' : undefined}
         disabled={!!app.pending} onClick={event => void notifications(event.currentTarget)}>
         <Glass/>{view.alerts && !mute?.muted ? <Bell size={17}/> : <BellOff size={17}/>}
       </button>}

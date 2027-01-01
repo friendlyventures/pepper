@@ -3,6 +3,7 @@ import { navigatePane } from './navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Bell, BellOff, Camera, ChevronLeft, ChevronRight, File, Headphones, Image, Link2, Mic, PanelLeft, Phone, Search, Video, X } from 'lucide-react';
 import { chatMuteMenu } from '../../../mobile/chatMuteMenu';
+import { chatMuteHint } from '../../shared/chatMute';
 import { isCallContact, type CallRecord } from '../../../mobile/calling';
 import { callEventTime, recordLabel } from '../../shared/callDisplay';
 import { callOptions, useCallPrompt, useCalls, type CallPrompt } from '../../shared/useCalls';
@@ -217,6 +218,7 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
   const previous = useRef<{ kind: SharedKind; scroll: number } | undefined>(undefined);
   const [kind, select] = useState<SharedKind>();
   const mute = !kind && member !== 'member' && chatMuteMenu(chat, peer);
+  const muteHint = chatMuteHint(peer, !!appOnly);
   const [portrait, setPortrait] = useState<string>();
   const [draft, setDraft] = useState<string | null>();
   const [selected, setSelected] = useState<string>();
@@ -408,10 +410,10 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
         {mute && <button key={peer.id + ':notifications'} className="win-shared-kind win-chat-notifications"
           aria-haspopup="menu" onClick={event => void showAlertChoices(event.currentTarget, mute.choices)}>
           {mute.muted ? <BellOff size={19}/> : <Bell size={19}/>}
-          <span>Chat notifications{!peer.bot && !appOnly && <small>
-            {peer.group ? 'Muting includes mentions and replies. Calls still ring.' : 'Calls still ring when muted.'}
-          </small>}</span>
-          <span>{mute.status}</span><ChevronRight size={14}/>
+          <span>Chat notifications<span>{mute.status}</span>
+            {muteHint && <small>{muteHint}</small>}
+          </span>
+          <ChevronRight size={14}/>
         </button>}
         {page.bio && <div className="win-peer-bio">Bio<div dir="auto">{page.bio}</div></div>}
         {!kind && member && groupId && messageMember && !peer.bot &&
