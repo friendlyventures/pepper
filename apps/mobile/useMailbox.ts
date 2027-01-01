@@ -32,7 +32,7 @@ import { botBadges } from './botBadges';
 import { isGroupId, peerId } from './groups';
 import { describeRequest, type PendingContact } from './groupContact';
 import { staticLocationBody } from './location';
-import { botInviteFailure, botProfileConflict, canAddBot, canReactToMessage, canSendBotPhoto, canSendBotVoice, currentGroupBotChoice, editableBotVersion, groupBotPosting } from './bots';
+import { botInviteFailure, botProfileConflict, canAddBot, canReactToMessage, canSendBotPhoto, canSendBotVoice, currentGroupBotChoice, editableBotVersion, groupAppSetup, groupBotPosting, initialNameError } from './bots';
 import { createForwarder, ForwardRejected, type ForwardRequest } from './forwarding';
 import { clearGifCache } from './inlineGif';
 import { clearShareTargets, donateShare } from './shares';
@@ -2164,6 +2164,21 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     if (canGroups || !isGroupId(peer)) writeTyping.current(peer, active);
   }, [canGroups]);
 
+  const [groupAppVisit, setGroupAppVisit] = useState<ChatsProps['groupAppVisit']>();
+  const visitGroupApp = useCallback((group: string, bot: string, grant?: string) => {
+    const peer = mail.snapshot().contacts.find(p => p.id === group);
+    const seat = peer && groupAppSetup(peer, bot, device.account.id);
+    const app = peer?.group?.members.find(p => p.id === bot)?.bot?.groupApp;
+    if (session.current !== 'open' || !app || !seat || seat.enabled || (grant && grant !== seat.grant)) return;
+    let pending = true;
+    const until = Date.now() + 2500;
+    setGroupAppVisit({ group, bot, revision: app.revision, viewId: app.viewId, consume() {
+      if (!pending || Date.now() >= until) return false;
+      pending = false;
+      return true;
+    } });
+  }, [device]);
+
   const bots = useMemo<ChatsProps['bots']>(() => {
     if (connection === 'revoked') return;
     return {
@@ -2241,6 +2256,44 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           }
         }
       },
+      async setupGroupApp(reviewed) {
+        if (session.current !== 'open') throw new GroupCreationError('This session has ended.');
+        const { group, id } = reviewed;
+        const target = mail.snapshot().contacts.find(p => p.id === group);
+        const current = target && groupAppSetup(target, id, device.account.id);
+        if (!current || current.grant !== reviewed.grant || current.groupApp !== reviewed.groupApp ||
+            current.enabled !== reviewed.enabled || current.botAdditionRevision !== reviewed.botAdditionRevision) {
+          throw new GroupCreationError('Group access changed. Review the app again.');
+        }
+        if (botWrites.current.has(id)) throw new GroupCreationError('A change is already in progress.');
+        const naming = current.enabled && target?.group?.members.find(m => m.id === id)?.bot?.groupApp?.creation;
+        if (naming ? typeof reviewed.initialName !== 'string' || initialNameError(reviewed.initialName) : reviewed.initialName !== undefined) {
+          throw new GroupCreationError('Check the app name and review access again.');
+        }
+        const key = JSON.stringify([current, reviewed.initialName]);
+        const requestId = botInvites.current.get(key) ?? randomUUID();
+        botInvites.current.set(key, requestId);
+        botWrites.current.add(id);
+        try {
+          await changeGroup(device, group, { action: 'setupGroupApp', id, requestId, grant: current.grant,
+            botAdditionRevision: current.botAdditionRevision, groupApp: current.groupApp, enabled: current.enabled, initialName: reviewed.initialName });
+          botInvites.current.delete(key);
+          if (session.current === 'open') await refreshGroups.current().catch(() => {});
+          if (current.enabled) visitGroupApp(group, id, current.grant);
+        } catch (error) {
+          const status = error instanceof NodeError ? error.status : undefined;
+          if (rejected(error) || status === 412 || status === 428) botInvites.current.delete(key);
+          if (session.current === 'open') void refreshGroups.current().catch(() => {});
+          throw new GroupCreationError(status === 403 ? 'Only the group owner can manage this app.'
+            : status === 409 ? 'Check the group’s tabs before setting up this app again.'
+            : status === 412 ? 'Group access changed. Review the app again.'
+            : status === 400 ? 'Update your node to manage this group app.'
+            : 'Couldn’t confirm the app change. Check the group and your connection before trying again.');
+        } finally {
+          botWrites.current.delete(id);
+          if (session.current === 'open') wake.current();
+        }
+      },
       async addToGroup(id, group, reviewed) {
         if (session.current !== 'open') throw new GroupCreationError('This session has ended.');
         const person = mail.directContact(id);
@@ -2263,6 +2316,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           await addGroupBot(device, id, group, requestId, accessRevision, reviewed);
           botInvites.current.delete(key);
           if (session.current === 'open') await refreshGroups.current().catch(() => {});
+          if (reviewed?.bot.groupApp) visitGroupApp(group, id);
         } catch (error) {
           const status = error instanceof NodeError ? error.status : undefined;
           if (rejected(error) || status === 412 || status === 428) botInvites.current.delete(key);
@@ -2279,7 +2333,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         }
       },
     };
-  }, [device, connection, data.contacts]);
+  }, [device, connection, data.contacts, visitGroupApp]);
 
   const groups = useMemo<GroupActions | undefined>(() => {
     if (!canGroups || connection === 'revoked') return;
@@ -2313,7 +2367,10 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         }
         for (const { id } of bots) botWrites.current.add(id);
         try {
-          return await commit(() => createGroup(device, members, name || undefined, photo, selection));
+          const created = await commit(() => createGroup(device, members, name || undefined, photo, selection));
+          const apps = bots.filter(b => b.groupApp);
+          if (apps.length === 1) visitGroupApp(created.id, apps[0].id);
+          return created;
         } catch (error) {
           if (rejected(error)) {
             throw new GroupCreationError(error.status === 409
@@ -2326,6 +2383,24 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         }
       },
       respond: (group, accept) => commit(() => changeGroup(device, group, { action: 'respond', accept })),
+      async useBotPhoto(group, id, botAdditionRevision, photoRevision) {
+        const target = mail.snapshot().contacts.find(p => p.id === group);
+        const room = target?.group;
+        if (target?.deleted || !room || !room.members.some(p => p.id === device.account.id && !p.deleted && !p.bot) ||
+            !botAdditionRevision || !photoRevision ||
+            room.botAdditionRevision !== botAdditionRevision || room.photoRevision !== photoRevision ||
+            !room.members.some(p => p.id === id && !p.deleted && p.bot?.canUseGroupPhoto === true)) {
+          throw new GroupCreationError('The photo or group changed. Choose a current member’s photo.');
+        }
+        try {
+          await commit(() => changeGroup(device, group, { action: 'useBotPhoto', id, botAdditionRevision, photoRevision }));
+        } catch (error) {
+          if (session.current === 'open') void refreshGroups.current().catch(() => {});
+          throw new GroupCreationError(error instanceof NodeError && error.status === 403
+            ? 'Only current group members can choose a photo.'
+            : 'Couldn’t confirm the photo change. Check the current group photo before trying again.');
+        }
+      },
       setPhoto: (group, photo) => commit(() => changeGroup(device, group, { action: 'setPhoto', photo })),
       async rename(group, title) {
         const name = title.trim();
@@ -2344,7 +2419,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       remove: (group, member) => commit(() => changeGroup(device, group, { action: 'remove', member })),
       leave: group => commit(() => changeGroup(device, group, { action: 'leave' })),
     };
-  }, [canGroups, canCreateGroupPhoto, connection, data.invitations, device]);
+  }, [canGroups, canCreateGroupPhoto, connection, data.invitations, device, visitGroupApp]);
 
   const invitationControls = useMemo(() => ({
     listInvites: () => listInvites(device),
@@ -2365,7 +2440,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   [downloads, path, loadImage]);
   return {
     ...displayed, transfers, cancelUpload, groups, bots, connection, reconnect: retryConnection, retryingSend, prepareSend, send, sendPhotos, loadImage, readCachedPhoto, react, retry, discardFailed, endSession, typing, online, lastSeen, markRead, markReactionsSeen, setTyping,
-    unreadByPeer: badges.unreadByPeer, botUI: visibleBotUI,
+    unreadByPeer: badges.unreadByPeer, botUI: visibleBotUI, groupAppVisit,
     calls: connection !== 'revoked' && calling?.device === device ? calling.actions : undefined,
     cameraQuality: connection !== 'revoked' && calling?.device === device && calling.actions.video ? cameraQuality : undefined,
     photoSources: connection === 'revoked' ? undefined : photoSources,

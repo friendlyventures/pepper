@@ -18,6 +18,7 @@ function sameItem(item: BotMenuItem, panel: Panel) {
   if ('blocks' in item) return !('actionId' in panel) && item.label === panel.label;
   return 'actionId' in panel && item.actionId === panel.actionId && item.label === panel.label &&
     item.prompt?.field === panel.prompt?.field && item.prompt?.title === panel.prompt?.title &&
+    item.prompt?.allowEmpty === panel.prompt?.allowEmpty && item.prompt?.placeholder === panel.prompt?.placeholder &&
     item.prompt?.label === panel.prompt?.label && item.prompt?.submit === panel.prompt?.submit &&
     item.confirm === panel.confirm && item.destructive === panel.destructive;
 }
@@ -189,7 +190,7 @@ export function useBotAppKit(bot: BotConversation | undefined, view: BotView | u
     submit() {
       if (!action || disabled || lock.current) return;
       const input = local.draft.trim();
-      if (prompt && (!input || input.includes('\0') || new TextEncoder().encode(input).length > 4096)) {
+      if (prompt && ((!input && !prompt.allowEmpty) || input.includes('\0') || new TextEncoder().encode(input).length > 4096)) {
         patch({ error: input ? 'Enter valid text up to 4,096 bytes.' : 'Enter a value.' });
         return;
       }

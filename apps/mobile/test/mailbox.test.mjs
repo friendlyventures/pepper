@@ -10,7 +10,7 @@ import ts from 'typescript';
 import { clip } from './motionPhotoFixture.mjs';
 import { videoReplayKey, registerVideoEviction, videoVictims } from '../videoReplay.ts';
 import { contactOnline, contactTyping, deletionMode, editBody, GroupAttachmentError, GroupCreationError } from '../model.ts';
-import { botDelivery, botSendError, canAddBot, canReactToMessage, groupBotPosting } from '../bots.ts';
+import { botDelivery, botSendError, canAddBot, canReactToMessage, groupAppSetup, groupBotPhotos, groupBotPosting } from '../bots.ts';
 import { chatActivityAt, chatRecents, draftGroupAvatar, groupAvatarInitials, groupAvatarTiles, inboxActivityAt, listChats, reactionPills } from '../groups.ts';
 import { galleryItems, galleryKey, galleryWindow } from '../mediaGallery.ts';
 import { readWindow } from '../readWindow.ts';
@@ -2459,7 +2459,7 @@ test('existing group review separates hosting, membership, posting and tab acces
   assert.equal(review().allowUpdates, false);
   assert.equal(review().canAllowUpdates, true);
   assert.match(review().explanation, /this group only/);
-  assert.match(review().explanation, /Trails/);
+  assert.match(review().details, /Trails/);
   assert.match(review().updatesHint, /separate approval/);
   review().setUpdates(true);
   assert.equal(review().allowUpdates, true);
@@ -2549,6 +2549,91 @@ test('adding to an existing group retries only the reviewed action after a lost 
   assert.ok(writes.every(w => w.path === '/v1/groups' && w.body.action === 'addBot'));
   mail.applyGroupPage(device, groupPage);
   await assert.rejects(add(reviewed), /changed/);
+});
+
+test('group app setup binds the seat on retries and never grants posting', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const roster = (enabled, revision, grant = 'seat') => {
+    const groupApp = { name: 'Household', viewId: 'household', description: 'Shop', revision, enabled };
+    const member = { ...scout, bot: { ...scout.bot, assigned: false, groupApp, posting: { grant, destinationId: null } } };
+    return { ...groupPage, groups: [{ ...room, group: { ...room.group, members: [account, member], botAdditionRevision: 'r' } }] };
+  };
+  let page = roster(false, 'offer');
+  mail.applyGroupPage(device, page);
+  const command = groupAppSetup(page.groups[0], scout.id, account.id);
+  assert.equal(groupAppSetup(page.groups[0], scout.id, peer.id), undefined);
+  const writes = [];
+  respond = ({ path, body }) => {
+    if (path.startsWith('/v1/sync?')) return new Promise(() => {});
+    if (path === '/v1/groups' && body.action === 'sync') return { status: 200, body: page };
+    writes.push({ path, body });
+    if (writes.length === 1) throw new Error('Lost confirmation');
+    page = body.enabled ? roster(true, 'active') : roster(false, 'revoked');
+    return { status: 200, body: { ok: true } };
+  };
+  const { bots } = useMailbox(device, assert.fail, () => {}, {});
+  await assert.rejects(bots.setupGroupApp(command), /confirm/);
+  await bots.setupGroupApp(command);
+  assert.equal(writes.length, 2);
+  const requestId = writes[0].body.requestId;
+  assert.ok(requestId);
+  assert.deepEqual(writes[0], { path: '/v1/groups', body: { action: 'setupGroupApp', requestId, ...command } });
+  assert.deepEqual(writes[1], writes[0]);
+  await assert.rejects(bots.setupGroupApp(command), /changed/);
+  const current = () => mail.snapshot().contacts.find(p => p.id === room.id);
+  const remove = groupAppSetup(current(), scout.id, account.id);
+  assert.equal(remove.enabled, false);
+  await bots.setupGroupApp(remove);
+  assert.equal(writes[2].body.enabled, false);
+  assert.notEqual(writes[2].body.requestId, requestId);
+  assert.equal(groupBotPosting(current(), scout.id, account.id).destinationId, null);
+  mail.applyGroupPage(device, roster(true, 'active', 'new seat'));
+  await assert.rejects(bots.setupGroupApp(remove), /changed/);
+  assert.equal(writes.length, 3);
+});
+
+test('a live member photo follows the group revision without messages and cannot undo a custom override', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  capabilities = true;
+  const roster = (photoRevision, photoVersion, linked, seat = 'roster') => {
+    const member = { ...scout, bot: { ...scout.bot, assigned: false, canUseGroupPhoto: linked ? !!photoVersion : true } };
+    return { ...groupPage, groups: [{ ...room, group: { ...room.group, members: [account, peer, member],
+      photoRevision, photoVersion, photoBot: linked ? member.id : undefined, botAdditionRevision: seat } }] };
+  };
+  const base = roster('manual', 0, false);
+  mail.applyGroupPage(device, base);
+  const writes = [];
+  respond = ({ path, body }) => {
+    if (path.startsWith('/v1/sync?')) return new Promise(() => {});
+    if (path === '/v1/groups' && body.action === 'sync') return { status: 200, body: roster('following', 0, true) };
+    writes.push({ path, body });
+    return { status: 200, body: { ok: true } };
+  };
+  const chat = useMailbox(device, assert.fail, () => {}, {});
+  const current = () => mail.snapshot().contacts.find(p => p.id === room.id);
+  assert.equal(groupBotPhotos({ ...chat, account: peer }, current()).length, 1);
+  assert.deepEqual(groupBotPhotos({ ...chat, account: { id: 'outsider' } }, current()), []);
+  assert.deepEqual(groupBotPhotos(chat, room), []);
+  const [entry] = groupBotPhotos(chat, current());
+  assert.equal(entry.member.id, scout.id);
+  await entry.choose();
+  assert.deepEqual(writes, [{ path: '/v1/groups', body: { action: 'useBotPhoto', group: room.id,
+    id: scout.id, botAdditionRevision: 'roster', photoRevision: 'manual' } }]);
+  assert.equal(groupBotPhotos(chat, current())[0].selected, true);
+  mail.applyGroupPage(device, roster('v2', 200, true));
+  assert.ok(mail.saveGroupPhoto(room.id, { version: 200, photo: 'portrait' }));
+  assert.equal(current().photo, 'portrait');
+  mail.applyGroupPage(device, roster('v3', 0, true));
+  assert.equal(current().photo, undefined);
+  assert.equal(current().group.photoBot, scout.id);
+  assert.equal(mail.saveGroupPhoto(room.id, { version: 200, photo: 'late' }), false);
+  mail.applyGroupPage(device, roster('custom', 302, false));
+  assert.ok(mail.saveGroupPhoto(room.id, { version: 302, photo: 'custom' }));
+  assert.equal(current().photo, 'custom');
+  await assert.rejects(entry.choose(), /changed/);
+  mail.applyGroupPage(device, roster('manual', 0, false, 'different seat'));
+  await assert.rejects(entry.choose(), /changed/);
+  assert.equal(writes.length, 1);
 });
 
 test('only confirmed group grants use the bot route, retries reuse the request and a stale sync cannot undo a block', async t => {

@@ -32,9 +32,13 @@ export type BotView = {
   archive?: boolean;
   open: boolean;
   openRequestId?: string;
+  feedbackOnly?: true;
   notify: boolean;
   unread: boolean;
   alerts: boolean;
+  /** Group creator's scoped app grant. Absent on ordinary published tabs. */
+  groupAppRevision?: string;
+  instanceOf?: string;
   approved: boolean;
   canApprove: boolean;
   /** May be offered to a group creator. This flag alone never hides Chat. */
@@ -54,11 +58,18 @@ export type BotConversation = {
   messages: BotView[];
   notices: BotView[];
   approvals: BotView[];
+  pendingGroupApps?: BotView[];
+  /** In-memory request to supersede a temporary Chat destination once. */
+  tabVisit?: { view: BotView; local: boolean; consume: () => boolean };
   loading: boolean;
   pending?: string;
   error?: string;
+  quickAdd?: (view: BotView) => {
+    pending: number; error: string; draft: string; setDraft(value: string): void;
+    send(value: string): boolean; retry(): void; discard(): void;
+  };
   /** Only explicit tab choices persist. Jumps to messages temporarily show Chat. */
-  select: (tab?: BotView) => void;
+  select: (tab?: BotView, local?: boolean) => void;
   /** Release queued activity reads when the tab is covered or left. */
   seen: (view: BotView) => void | (() => void);
   /** Take a live keyboard request once, including requests we suppress. */

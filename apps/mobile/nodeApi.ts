@@ -11,7 +11,7 @@ import { isLargeVideo, pairedRequest } from './mediaSupport';
 import { maxVideoBytes, outgoingMediaInfo } from './model';
 import type { Inbox, ReactionAlert } from './pushInbox';
 import { isGroupId } from './groups';
-import type { BotProfileEdit, ChatAttachment, ChatImage, ContactChange, ContactInvitation, DeleteScope, Device, Group, GroupBotInvite, GroupBotPosting, GroupBotSelection, GroupInvite, LinkPreview, MediaInfo, Person, Mention, Message, MessageRef, NodePath, PersonInvite } from './model';
+import type { BotProfileEdit, ChatAttachment, ChatImage, ContactChange, ContactInvitation, DeleteScope, Device, Group, GroupAppSetup, GroupBotInvite, GroupBotPosting, GroupBotSelection, GroupInvite, LinkPreview, MediaInfo, Person, Mention, Message, MessageRef, NodePath, PersonInvite } from './model';
 import { accountDevice, irohId, validDisplayName } from './pairing';
 import { createPasskey, expectedAccountId, getPasskey, PasskeyError } from './passkeys';
 import type { ObserveTransfer } from './transfers';
@@ -242,7 +242,8 @@ async function dispatch<T>(id: string, path: string, token?: string, body?: obje
     (path === '/v1/messages/image' && body && 'largeFile' in body) ||
     (path === '/v1/groups' && body && 'action' in body &&
       (body.action === 'sync' || body.action === 'photo' || body.action === 'read' || body.action === 'delivered' ||
-        body.action === 'createWithBots' || body.action === 'addBot' || body.action === 'reaction' || body.action === 'preview' ||
+        body.action === 'createWithBots' || body.action === 'addBot' || body.action === 'setupGroupApp' ||
+        body.action === 'useBotPhoto' || body.action === 'reaction' || body.action === 'preview' ||
         (body.action === 'send' && !('image' in body && body.image))));
   // Call sync has its own serial queue. Use the same bridge grace period
   // after the native deadline so a missing callback cannot block later rings.
@@ -444,6 +445,8 @@ export async function createGroup(device: Device, members: string[], title?: str
 }
 
 type GroupChange =
+  | { action: 'useBotPhoto'; id: string; botAdditionRevision: string; photoRevision: string }
+  | ({ action: 'setupGroupApp'; requestId: string } & Omit<GroupAppSetup, 'group'>)
   | { action: 'respond'; accept: boolean }
   | { action: 'rename'; title: string }
   | { action: 'setPhoto'; photo: string | null }

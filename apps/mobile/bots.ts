@@ -1,4 +1,4 @@
-import type { BotProfile, GroupBotChoice, ChatsProps, Message, Person } from './model';
+import type { BotProfile, GroupApp, GroupAppSetup, GroupBotChoice, ChatsProps, Message, Person } from './model';
 
 const statuses: Record<BotProfile['status'], string> = {
   new: 'Not connected yet',
@@ -72,20 +72,51 @@ export function canSelectGroupBot(person: Person) {
     (bot.groupCreation === 'allowed' || (bot.groupCreation === 'approve' && !!editableBotVersion(person)));
 }
 
+export function declaredGroupApp(person?: Person) {
+  const app = person?.bot?.groupApp;
+  if (app && [app.name, app.viewId, app.revision].every(v => typeof v === 'string' && v.trim()) &&
+      typeof app.description === 'string' && (app.instances === undefined || app.instances === true) &&
+      (app.creation === undefined || (app.instances === true && app.creation && [app.creation.label, app.creation.placeholder, app.creation.submit]
+        .every(v => typeof v === 'string' && v.trim() && !initialNameError(v))))) return app;
+}
+
+export function sameGroupApp(before?: GroupApp, after?: GroupApp) {
+  return before?.revision === after?.revision && before?.name === after?.name && before?.viewId === after?.viewId &&
+    before?.description === after?.description && before?.enabled === after?.enabled && before?.instances === after?.instances &&
+    before?.creation?.label === after?.creation?.label && before?.creation?.placeholder === after?.creation?.placeholder &&
+    before?.creation?.submit === after?.creation?.submit;
+}
+
+export function inviteApp(person: Person) {
+  const app = declaredGroupApp(person);
+  if (app && app.enabled === undefined && editableBotVersion(person) && canSelectGroupBot(person)) return app;
+}
+
+export function initialNameError(value: string) {
+  return /\p{Cc}/u.test(value) || new TextEncoder().encode(value.trim()).length > 80
+    ? 'Choose a shorter name on one line.' : '';
+}
+
 export function currentGroupBotChoice(person: Person | undefined, choice: GroupBotChoice) {
   return !!person && canSelectGroupBot(person) && choice.id === person.id &&
     choice.operator === person.bot?.operator && choice.allowGroup === (person.bot?.groupCreation === 'approve') &&
     choice.profileVersion === person.bot?.groupCreationVersion && choice.accessRevision === person.bot?.accessRevision &&
-    (choice.allowUpdates === false || (choice.allowUpdates === true && !!editableBotVersion(person)));
+    (choice.groupApp === undefined || (typeof choice.groupApp === 'string' && choice.groupApp === inviteApp(person)?.revision)) &&
+    (choice.groupApp && inviteApp(person)?.creation
+      ? typeof choice.initialName === 'string' && !initialNameError(choice.initialName) : choice.initialName === undefined) &&
+    (choice.allowUpdates === false || (choice.allowUpdates === true && !!editableBotVersion(person) && !inviteApp(person)));
 }
 
-export function groupBotChoice(person: Person, allowUpdates = false): GroupBotChoice | undefined {
+export function groupBotChoice(person: Person, allowUpdates = false, withApp = false, name = ''): GroupBotChoice | undefined {
   const { bot } = person;
+  const app = inviteApp(person);
   if (!canSelectGroupBot(person) || !bot?.accessRevision || !bot.groupCreationVersion ||
-      (allowUpdates && !editableBotVersion(person))) return;
+      (allowUpdates && (!editableBotVersion(person) || app)) || (withApp && (!app || (app.creation && initialNameError(name))))) return;
   return {
     id: person.id, operator: bot.operator, profileVersion: bot.groupCreationVersion,
     accessRevision: bot.accessRevision, allowGroup: bot.groupCreation === 'approve', allowUpdates,
+    ...(withApp && app && { groupApp: app.revision }),
+    ...(withApp && app?.creation && { initialName: name.trim() }),
   };
 }
 
@@ -117,14 +148,17 @@ export function botInviteRestriction(person: Person, contacts: Person[], localId
   return 'This contact isn’t available for groups. Ask its operator to check group access.';
 }
 
-export function groupBotReview({ name, bot }: Person, approval: boolean) {
-  const audience = approval ? 'Allow ' + name + ' in this group only. Everyone here will see it.'
-    : 'Everyone here will see ' + name + '.';
+export function groupBotReview({ name, bot }: Person, approval: boolean, app?: GroupApp, groupName = 'this group') {
+  const scope = approval ? 'Allow ' + name + ' in this group only.' : 'Everyone here will see ' + name + '.';
   return {
-    explanation: audience + ' It receives mentions, replies and reactions to its posts, but can’t read past messages or attachments. ' +
-      (bot?.operator || 'An external operator') + ' runs ' + name + ' and may process this data outside Pepper, including with AI.',
-    updatesHint: 'Let ' + name + ' post without a mention or reply. Shared tabs need this and separate approval.',
-    confirmLabel: approval ? 'Approve and add' : 'Add to group',
+    explanation: app ? (app.description + ' Everyone in ' + groupName + ' can use the shared tabs. ' +
+      (approval ? 'Only this group gets access. ' : '') + name + ' can’t post updates unless you allow it.').trim() : scope,
+    details: name + ' receives mentions, replies and reactions to its posts, but can’t read past messages or attachments. ' +
+      (app ? 'It also receives actions in its shared tabs. ' : '') +
+      (bot?.operator || 'An external operator') + ' runs it and may process this data outside Pepper, including with AI.',
+    updatesHint: 'Let ' + name + ' post without a mention or reply. Shared tabs need separate approval.',
+    confirmLabel: app ? app.creation?.submit ?? 'Set up app' : approval ? 'Approve and add' : 'Add to group',
+    chatOnlyLabel: app ? 'Chat only' : undefined,
   };
 }
 
@@ -142,7 +176,7 @@ export function sameReview(choice: ReturnType<typeof reviewPair>, current: Retur
     choice.bot.name === current.bot.name && choice.target.name === current.target.name &&
     before?.operator === after?.operator && before?.accessRevision === after?.accessRevision &&
     before?.profileVersion === after?.profileVersion && before?.groupCreation === after?.groupCreation &&
-    before?.groupCreationVersion === after?.groupCreationVersion &&
+    before?.groupCreationVersion === after?.groupCreationVersion && sameGroupApp(before?.groupApp, after?.groupApp) &&
     choice.target.group?.creator === current.target.group?.creator &&
     choice.target.group?.botAdditionRevision === current.target.group?.botAdditionRevision &&
     choice.target.group?.botAccessRevision === current.target.group?.botAccessRevision;
@@ -175,6 +209,39 @@ export function groupBotPosting(group: Person | undefined, id: string, localId: 
   const member = group.group.members.find(p => p.id === id && !p.deleted);
   const posting = member?.bot?.posting;
   if (posting?.grant && (posting.destinationId === null || posting.destinationId)) return posting;
+}
+
+// Setup uses the existing seat, never an address from a direct contact
+// or a posting destination. Changing this grant does not change posting.
+export function groupAppSetup(group: Person, id: string, localId: string): GroupAppSetup | undefined {
+  const member = group.group?.members.find(p => p.id === id && !p.deleted);
+  const app = declaredGroupApp(member);
+  const posting = groupBotPosting(group, id, localId);
+  const revision = group.group?.botAdditionRevision;
+  if (!app || typeof app.enabled !== 'boolean' || !posting || !revision ||
+      !member?.bot || !['connected', 'offline'].includes(member.bot.status)) return;
+  return { group: group.id, id, grant: posting.grant, botAdditionRevision: revision,
+    groupApp: app.revision, enabled: !app.enabled };
+}
+
+export function groupBotDetails({ name, bot }: Person) {
+  return name + ' receives new text that mentions or replies to it and reactions to its posts. It can’t read other messages or attachments. ' +
+    (bot?.operator || 'An external operator') + ' runs it and may process this data outside Pepper, including with AI.';
+}
+
+// The node follows a particular active seat, even if the bot temporarily
+// has no portrait. A direct contact photo never grants this capability.
+export function groupBotPhotos(chat: ChatsProps, person?: Person) {
+  const group = person?.group;
+  const follow = chat.groups?.useBotPhoto;
+  if (!person || person.deleted || !group || !follow || chat.connection === 'revoked' ||
+      !group.members.some(p => p.id === chat.account.id && !p.deleted && !p.bot)) return [];
+  const { botAdditionRevision, photoRevision, photoBot } = group;
+  if (!botAdditionRevision || !photoRevision) return [];
+  return group.members.filter(m => !m.deleted && m.bot && (m.bot.canUseGroupPhoto || m.id === photoBot)).map(member => ({
+    member, label: 'Use ' + member.name + '’s photo', selected: member.id === photoBot,
+    choose: () => follow(person.id, member.id, botAdditionRevision, photoRevision),
+  }));
 }
 
 export const groupBotAccess = 'Bots see new text that mentions or replies to them and reactions to their own posts.';
