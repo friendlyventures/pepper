@@ -2671,6 +2671,32 @@ test('mutes survive mailbox upgrade, offline edits and old nodes without leaking
   } finally { hooks.deregister(); }
 });
 
+test('mute edits cannot cross membership changes or mask paired choices after expiring offline', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const update = (peers, scopes) => ({ ...page, contacts: [peer, scout], messages: [], mutes: { peers, scopes, ack: 0 } });
+  mail.applyGroupPage(device, groupPage);
+  mail.applyPage(device, update({}));
+  mail.setMutedUntil(room.id, -1);
+  mail.setMutedUntil(peer.id, 2000);
+  t.mock.timers.tick(1000);
+  const scope = 'a'.repeat(32);
+  mail.applyPage(device, update({ peer: -1, scout: -1 }, { [room.id]: scope, scout: scope }));
+  assert.deepEqual(mail.mutedUntil(), { peer: -1, scout: -1 });
+  assert.deepEqual(mail.nextMuteChanges(), []);
+  mail.setMutedUntil(room.id, -1);
+  mail.setMutedUntil(scout.id, 0);
+  assert.deepEqual(mail.nextMuteChanges(), [
+    { peer: room.id, seq: 3, until: -1, scope }, { peer: scout.id, seq: 4, until: 0, scope },
+  ]);
+  const rotated = 'b'.repeat(32);
+  mail.applyPage(device, update({ scout: -1 }, { [room.id]: rotated, scout: rotated }));
+  assert.deepEqual(mail.nextMuteChanges(), []);
+  assert.deepEqual(mail.mutedUntil(), { scout: -1 });
+  assert.throws(() => mail.applyPage(device, update({ peer: Number.MAX_SAFE_INTEGER })), /deadline/);
+  assert.throws(() => mail.applyPage(device, update({}, { scout: '' })), /scope/);
+  assert.deepEqual(mail.mutedUntil(), { scout: -1 });
+});
+
 test('mute sync retries the original deadline and follows a paired edit at an unchanged cursor after a lost reply', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   mail.ackReceipts(mail.nextReceipts());

@@ -36,7 +36,7 @@ export function rejected(error: unknown): error is NodeError {
 }
 
 export type Deletion = MessageRef & { submissionId?: string };
-export type MuteChange = { peer: string; until: number; seq: number };
+export type MuteChange = { peer: string; until: number; seq: number; scope?: string };
 export type PinChange = { peer: string; pinned: boolean; seq: number; legacy?: boolean; move?: { before: string | null } };
 export type PinSnapshot = { peers: string[]; ack: number };
 export type NewsChange = { subscription?: { subscribed: boolean; seq: number }; readThrough?: number };
@@ -108,7 +108,7 @@ export type Page = {
   inbox?: Inbox;
   reactionAlerts?: ReactionAlert[];
   quickReactions?: string[];
-  mutes?: { peers: Record<string, number>; ack: number };
+  mutes?: { peers: Record<string, number>; ack: number; scopes?: Record<string, string> };
   pins?: PinSnapshot;
   canReorderPins?: boolean;
   news?: { subscribed: boolean; readThrough: number; ack: number };

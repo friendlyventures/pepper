@@ -58,7 +58,7 @@ db.execSync(`
   -- One row per chat. A pending choice keeps its sequence, including
   -- an explicit unmute, until the node acknowledges it in a sync page.
   CREATE TABLE IF NOT EXISTS chat_mutes (
-    peer TEXT PRIMARY KEY, until INTEGER NOT NULL, seq INTEGER
+    peer TEXT PRIMARY KEY, until INTEGER NOT NULL, seq INTEGER, scope TEXT
   ) WITHOUT ROWID;
   CREATE TRIGGER IF NOT EXISTS discard_mutes AFTER DELETE ON device BEGIN
     DELETE FROM chat_mutes;
@@ -1105,6 +1105,9 @@ function reconcileMediaQuality(snapshot: Page['mediaQuality'], row: Row) {
   };
 }
 
+const maxMuteUntil = 8_640_000_000_000_000; // Largest representable JS Date.
+type MuteRow = { peer: string; until: number; seq: number | null; scope: string | null };
+
 export function mutedUntil(): Readonly<Record<string, number>> {
   const active = db.getAllSync<{ peer: string; until: number }>(
     'SELECT peer, until FROM chat_mutes WHERE until=-1 OR until>?', Date.now());
@@ -1112,7 +1115,7 @@ export function mutedUntil(): Readonly<Record<string, number>> {
 }
 
 export function setMutedUntil(peer: string, until: number) {
-  if (!Number.isSafeInteger(until) || until < -1 || until > 8_640_000_000_000_000 || (until > 0 && until <= Date.now())) return false;
+  if (!Number.isSafeInteger(until) || until < -1 || until > maxMuteUntil || (until > 0 && until <= Date.now())) return false;
   // Recheck the persisted roster in case an open menu outlived its grant.
   if (isGroupId(peer)) {
     if (!joined(peer)) return false;
@@ -1123,14 +1126,18 @@ export function setMutedUntil(peer: string, until: number) {
   let saved = false;
   db.withTransactionSync(() => {
     if (!db.runSync('UPDATE device SET muteSeq=muteSeq+1 WHERE canMute=1').changes) return;
-    db.runSync('INSERT OR REPLACE INTO chat_mutes(peer,until,seq) SELECT ?,?,muteSeq FROM device', peer, until);
+    // Preserve the scope of this particular assignment or membership.
+    db.runSync(`INSERT INTO chat_mutes(peer,until,seq) SELECT ?,?,muteSeq FROM device WHERE canMute=1
+      ON CONFLICT(peer) DO UPDATE SET until=excluded.until,seq=excluded.seq`, peer, until);
     saved = true;
   });
   return saved;
 }
 
 export function nextMuteChanges(): MuteChange[] {
-  return db.getAllSync<MuteChange>('SELECT peer,until,seq FROM chat_mutes WHERE seq IS NOT NULL ORDER BY seq LIMIT 64');
+  return db.getAllSync<MuteRow & { seq: number }>(
+    'SELECT * FROM chat_mutes WHERE seq IS NOT NULL ORDER BY seq LIMIT 64',
+  ).map(({ scope, ...change }) => scope ? { ...change, scope } : change);
 }
 
 function reconcileMutes(mutes: Page['mutes'], row: Row) {
@@ -1140,24 +1147,40 @@ function reconcileMutes(mutes: Page['mutes'], row: Row) {
     if (row.canMute) return () => db.runSync('UPDATE device SET canMute=0');
     return;
   }
-  const { peers, ack } = mutes;
+  const { peers, ack, scopes = {} } = mutes;
   if (!Number.isSafeInteger(ack) || ack < 0 || !peers || typeof peers !== 'object' || Array.isArray(peers) ||
-      Object.entries(peers).some(([peer, until]) => !peer || !Number.isSafeInteger(until) || (until !== -1 && until <= 0))) {
-    throw new Error('Invalid mute snapshot');
+      !scopes || typeof scopes !== 'object' || Array.isArray(scopes)) throw new Error('Invalid mute snapshot');
+  const next = new Map<string, MuteRow>();
+  for (const [peer, scope] of Object.entries(scopes)) {
+    if (!peer || typeof scope !== 'string' || !/^[a-f0-9]{32}$/.test(scope)) throw new Error('Invalid mute scope');
+    next.set(peer, { peer, until: 0, seq: null, scope });
   }
-  // A page can predate a local edit. Overlay only unconfirmed choices.
-  // Groups have their own sync cursor and may arrive after their mutes.
-  const next = new Map(Object.entries(peers));
-  const rows = db.getAllSync<{ peer: string; until: number; seq: number | null }>('SELECT peer,until,seq FROM chat_mutes');
-  for (const { peer, until, seq } of rows) {
-    if (seq !== null && seq > ack) next.set(peer, until);
+  for (const [peer, until] of Object.entries(peers)) {
+    if (!peer || !Number.isSafeInteger(until) || until > maxMuteUntil || (until !== -1 && until <= 0)) {
+      throw new Error('Invalid mute deadline');
+    }
+    next.set(peer, { peer, until, seq: null, scope: next.get(peer)?.scope ?? null });
   }
-  if (row.canMute && ack <= row.muteSeq && next.size === rows.length &&
-      rows.every(({ peer, until, seq }) => (seq === null || seq > ack) && next.get(peer) === until)) return;
+  // Group rosters can lag this page. An old edit must never cross a rejoin
+  // or hide a newer paired choice after its original deadline passed.
+  const now = Date.now();
+  const rows = db.getAllSync<MuteRow>('SELECT * FROM chat_mutes');
+  for (const item of rows) {
+    const { peer, until, seq, scope } = item;
+    if (seq !== null && seq > ack && (until <= 0 || until > now) && (next.get(peer)?.scope ?? null) === scope) {
+      next.set(peer, item);
+    }
+  }
+  if (row.canMute && ack <= row.muteSeq && next.size === rows.length && rows.every(({ peer, until, seq, scope }) => {
+    const item = next.get(peer);
+    return item?.until === until && item.seq === seq && item.scope === scope;
+  })) return;
   return () => {
     db.runSync('UPDATE device SET canMute=1, muteSeq=max(muteSeq,?)', ack);
-    db.runSync('DELETE FROM chat_mutes WHERE seq IS NULL OR seq<=?', ack);
-    db.runSync('INSERT OR IGNORE INTO chat_mutes(peer,until) SELECT key,value FROM json_each(?)', JSON.stringify(peers));
+    db.runSync('DELETE FROM chat_mutes');
+    db.runSync(`INSERT INTO chat_mutes(peer,until,seq,scope)
+      SELECT json_extract(value,'$.peer'),json_extract(value,'$.until'),json_extract(value,'$.seq'),json_extract(value,'$.scope')
+      FROM json_each(?)`, JSON.stringify([...next.values()]));
   };
 }
 
