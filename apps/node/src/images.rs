@@ -1323,6 +1323,62 @@ impl Store {
             _ => Err(Denied::NoImage.into()),
         }
     }
+
+    // A device can draw an uncached voice message without downloading audio.
+    // Resolve the same visible row and membership as a full media request.
+    pub(crate) fn voice_waveform(
+        &self,
+        group: Option<&str>,
+        target: MessageRef,
+    ) -> Result<Vec<u8>> {
+        let (metadata, bytes) = self.device_media(group, target)?;
+        ensure!(
+            matches!(metadata, Dimensions::Attachment(Attachment::Voice { .. })),
+            Denied::NoImage
+        );
+        metadata.validate(&bytes)?;
+        Ok(voice_peaks(&bytes[44..]))
+    }
+}
+
+// Match memoPeaks in apps/mobile/voicePeaks.ts. Bound CPU even for two-minute
+// recordings, and round the normalized levels once to a byte per column.
+fn voice_peaks(pcm: &[u8]) -> Vec<u8> {
+    let samples = pcm.len() / 2;
+    let mut columns = [0.0_f64; 48];
+    let mut max = 128.0_f64;
+    for (i, level) in columns.iter_mut().enumerate() {
+        let start = samples * i / 48;
+        let end = samples * (i + 1) / 48;
+        let mut sum = 0_u32;
+        let mut count = 0;
+        let width = ((end - start) / 8).max(1);
+        for at in (start..end).step_by(width) {
+            for sample in pcm[2 * at..2 * end.min(at + width.min(128))].chunks_exact(2) {
+                sum += u32::from(i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs());
+                count += 1;
+            }
+        }
+        *level = f64::from(sum) / f64::from(count.max(1));
+        max = max.max(*level);
+    }
+    columns
+        .map(|v| ((v / max).sqrt() * 255.0).round() as u8)
+        .to_vec()
+}
+
+#[test]
+fn short_waveform_counts_each_sample_once() {
+    // 480 ms at 16 kHz gives 160 frames per column. A 20-frame pulse in
+    // the first column has sqrt(1/8) the height of the full second column.
+    let mut pcm = vec![0; 160 * 48 * 2];
+    for sample in pcm[..40].chunks_exact_mut(2) {
+        sample.copy_from_slice(&i16::MIN.to_le_bytes());
+    }
+    for sample in pcm[320..640].chunks_exact_mut(2) {
+        sample.copy_from_slice(&i16::MIN.to_le_bytes());
+    }
+    assert_eq!(&voice_peaks(&pcm)[..3], &[90, 255, 0]);
 }
 
 #[cfg(test)]

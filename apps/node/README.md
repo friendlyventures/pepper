@@ -295,6 +295,18 @@ Only the author can change a message or caption in an active chat. Edits keep th
 
 Sync shows the latest text and `editedAt` in Unix milliseconds. Both archives retain the original message for delivery and retry verification. The recipient can see the original before the edit arrives, including in notification previews. If the other node is offline or needs an upgrade, the latest edit waits without blocking new messages.
 
+## Voice transcripts
+
+Recognition runs on a sender's paired device. A shared transcript belongs to the original message in each participant's archive. Include it in the same privacy and backup policy as audio. The node accepts text from the author's authenticated devices and cannot verify its accuracy. A transcript is never a new chat message or a bot command.
+
+When `/v1/sync` advertises `supportsVoiceTranscripts`, read `voiceTranscriptSharing: {enabled,revision}`. A null choice means the user hasn't decided. Only an explicit opt-in enables sharing. To update the choice, post `{enabled,revision}` to `/v1/messages/transcript-sharing`. Adopt the returned state and refresh on a conflict. Disabling sharing cancels open requests and preserves completed text.
+
+For a new voice recording, send the enabled choice's `voiceTranscriptRevision` alongside the original message fields. For a group, also include the original `voiceTranscriptGrant` from the group snapshot. Never refresh these values on retries. A missing or stale choice or membership stamp skips transcription. Replies to bots and forwards cannot enroll a recording.
+
+Only the sender's devices receive `needsVoiceTranscript` for eligible messages. For up to 24 hours, they can post `{sender,id,recipient,text}` to `/v1/messages/transcript`. Use the original recipient or group ID. Send plain text of at most 8,192 UTF-8 bytes. The first accepted text wins. Use the returned `voiceTranscript` even if it differs from the submission.
+
+Supporting peers exchange transcripts directly with the author's node. Group delivery requires the original participant grants to remain active. Joining later does not grant access to earlier transcripts. Devices receive the text on the original message through normal sync. Deleting the message also removes its transcript from the affected archive.
+
 ## Chat photos, GIFs and video
 
 Sending two to six still photos together creates a photo set. Each photo retains its own delivery, reply, reaction and deletion identity. Older receiving apps display separate photos. No timestamp matching or wire format upgrade is required.
@@ -379,6 +391,7 @@ JSON requests and responses. Send `Content-Type: application/json` with POST and
 | `POST /v1/groups` with `action:"setPhoto"` | Include `group` and `photo`, a base64 portrait (same format as `/v1/profile`), or explicit `null` to remove it. Returns `{ok:true}` |
 | `POST /v1/groups` with `action:"photo"` | Include `group` to fetch `{photo,version}`. Group sync exposes only `group.photoVersion`, an opaque cache key. Zero restores the default avatar. An absent key indicates an older node. |
 | `POST /v1/image` | `{sender,id}` returns `{jpeg}` for an attachment in the authorized account’s archive, or 404 if none exists |
+| `POST /v1/file-preview` | When sync advertises `supportsVoiceWaveforms`, `{sender,id,group?,voice:true}` returns `{waveform}` with 48 levels from 0 to 255 for a visible voice message. This read does not mark it as heard or download the audio. |
 | `POST /v1/contacts` | `{action:"invite"}` returns `{code,expiresAt}`. Use `{action:"request",peer,name,code}` to claim one. For a protected link use `inviteProtected` and `requestProtected` with the separate six-digit `pin` string. `listInvites` returns outstanding invitations without secrets. `revokeInvite` takes the invitation `id`. When sync reports `canRequestGroupContacts`, use `{action:"requestGroup",peer,group}` to ask another member to connect. The recipient decides with `{action:"approve",peer}` or `{action:"decline",peer}`. |
 | `POST /v1/presence` | `{active}` renews or withdraws the authenticated device’s 35-second foreground lease. Only send this when sync includes `online`. |
 | `POST /v1/activity` | `{peer,typing?,receipts?:[{id,read}],reaction?,linkPreview?}`. Up to 100 receipts for messages from this contact. For a preview, send `linkPreview: {id,preview:{href,title,description?}}` for your own message. Set `preview` to `null` to remove it permanently |

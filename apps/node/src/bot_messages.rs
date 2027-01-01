@@ -1672,6 +1672,7 @@ pub(crate) mod tests {
             &group,
             Uuid::new_v4(),
             Outgoing {
+                voice_transcript_revision: None,
                 body: "Pilot hello".to_string(),
                 mentions: vec![serde_json::from_value(
                     json!({"id":id,"start":0,"length":5}),
@@ -2058,6 +2059,7 @@ pub(crate) mod tests {
                 bot,
                 Uuid::new_v4(),
                 Outgoing {
+                    voice_transcript_revision: None,
                     body: "Stale".into(),
                     image: None,
                     mentions: vec![],

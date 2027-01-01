@@ -43,6 +43,10 @@ mod drafts;
 mod edits;
 #[path = "mentions.rs"]
 mod mentions;
+#[path = "transcript_peer.rs"]
+pub(crate) mod transcript_peer;
+#[path = "transcripts.rs"]
+pub(crate) mod transcripts;
 pub use edits::EditRequest;
 pub(crate) use mentions::Mention;
 #[path = "forward.rs"]
@@ -181,6 +185,8 @@ impl MessageRef {
 }
 
 pub(crate) struct Outgoing {
+    // Device-only consent snapshot, never part of the immutable event.
+    pub(crate) voice_transcript_revision: Option<i64>,
     pub(crate) mentions: Vec<Mention>,
     pub(crate) body: String,
     pub(crate) reply_to: Option<MessageRef>,
@@ -231,6 +237,10 @@ fn event_bytes(row: &rusqlite::Row<'_>) -> rusqlite::Result<Vec<u8>> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_transcript: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub needs_voice_transcript: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub mentions: Vec<Mention>,
     pub id: Uuid,
@@ -270,6 +280,10 @@ impl Message {
         let body = row.get::<_, Option<String>>(10)?.unwrap_or(event.body);
         Ok(Self {
             mentions: mentions::decode(row.get(18)?)?,
+            voice_transcript: row.get(19)?,
+            needs_voice_transcript: row
+                .get::<_, Option<i64>>(20)?
+                .is_some_and(|expires| expires > now()),
             id: event.id,
             sender: event.sender,
             recipient: event.recipient,
@@ -296,6 +310,10 @@ impl Message {
 
 #[derive(Serialize)]
 pub struct Page {
+    #[serde(rename = "supportsVoiceTranscripts")]
+    pub supports_voice_transcripts: bool,
+    #[serde(rename = "voiceTranscriptSharing")]
+    pub voice_transcript_sharing: transcripts::Sharing,
     #[serde(rename = "callsVersion")]
     calls_version: u8,
     #[serde(rename = "callsMedia")]
@@ -370,6 +388,8 @@ pub struct Page {
     pub can_read_edit_alerts: bool,
     #[serde(rename = "canSendVideos")]
     pub can_send_videos: bool,
+    #[serde(rename = "supportsVoiceWaveforms")]
+    pub supports_voice_waveforms: bool,
     #[serde(rename = "canSendAttachments")]
     pub can_send_attachments: bool,
     #[serde(rename = "canEdit")]
@@ -914,6 +934,7 @@ impl Store {
         db.execute_batch(repair::SCHEMA)?;
         db.execute_batch(groups::SCHEMA)?;
         db.execute_batch(peer_media::SCHEMA)?;
+        db.execute_batch(transcripts::SCHEMA)?;
         if !db.column_exists(None, "group_bot_receipts", "message")? {
             db.execute_batch("ALTER TABLE group_bot_receipts ADD COLUMN message TEXT;")?;
         }
@@ -990,6 +1011,7 @@ impl Store {
         // disk or a pending cleanup must not block opening the chat archive.
         Self::maintain_media_db(&db);
         group_activity::initialize(&db)?;
+        db.execute_batch(transcript_peer::SCHEMA)?;
         activity::human_profiles::prune(&db)?;
         push::initialize(&mut db)?;
         let (name, secret) = db.query_row("SELECT name, secret FROM account", [], |row| {
@@ -1155,6 +1177,7 @@ impl Store {
             peer,
             submission,
             Outgoing {
+                voice_transcript_revision: None,
                 mentions,
                 body,
                 reply_to,
@@ -1208,6 +1231,7 @@ impl Store {
         access_revision: Option<&str>,
     ) -> Result<Message> {
         let Outgoing {
+            voice_transcript_revision,
             mentions,
             body,
             reply_to,
@@ -1348,6 +1372,23 @@ impl Store {
         let wire = serde_json::to_vec(&event)?;
         tx.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,(SELECT COALESCE(MAX(changed),0)+1 FROM messages))",
             params![event.id.to_string(), sender, recipient, sequence, wire, submission_key, status])?;
+        if !bot
+            && event.forwarded_from.is_none()
+            && matches!(
+                event.image,
+                Some(images::Dimensions::Attachment(
+                    images::Attachment::Voice { .. }
+                ))
+            )
+        {
+            transcripts::enroll(
+                tx,
+                &sender,
+                &event.id.to_string(),
+                &recipient,
+                voice_transcript_revision,
+            )?;
+        }
         if bot {
             if let Some(media) = &event.image {
                 let allowed = match media {
@@ -1545,6 +1586,8 @@ impl Store {
         let mut typing_remaining_ms = self.typing();
         self.append_bot_typing(&mut typing_remaining_ms, time)?;
         let mut page = Page {
+            supports_voice_transcripts: true,
+            voice_transcript_sharing: transcripts::sharing(&self.db)?,
             calls_version: 1,
             calls_media: 1,
             calls_continuation: 1,
@@ -1582,6 +1625,7 @@ impl Store {
             can_send_png_photos: true,
             can_read_edit_alerts: true,
             can_send_videos: true,
+            supports_voice_waveforms: true,
             can_send_attachments: true,
             can_edit: true,
             can_delete: true,
@@ -1622,8 +1666,11 @@ impl Store {
             activity::MESSAGES
         ))?;
         let mut rows = stmt.query([after])?;
+        let mut transcript_bytes = 0;
         while let Some(row) = rows.next()? {
-            if page.messages.len() + page.deletions.len() == 100 {
+            if page.messages.len() + page.deletions.len() == 100
+                || transcript_bytes >= transcripts::PAGE_BYTES
+            {
                 page.more = true;
                 break;
             }
@@ -1634,7 +1681,9 @@ impl Store {
                     submission_id: row.get(2)?,
                 });
             } else {
-                page.messages.push(Message::from_row(row)?);
+                let message = Message::from_row(row)?;
+                transcript_bytes += message.voice_transcript.as_ref().map_or(0, String::len);
+                page.messages.push(message);
             }
             page.cursor = row.get(3)?;
         }

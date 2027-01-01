@@ -920,6 +920,7 @@ impl Store {
             g,
             operation,
             super::Outgoing {
+                voice_transcript_revision: None,
                 body: body.to_owned(),
                 reply_to: reply,
                 image: upload,
@@ -955,6 +956,7 @@ impl Store {
         kind: Kind,
     ) -> Result<()> {
         let super::Outgoing {
+            voice_transcript_revision,
             body,
             reply_to: reply,
             image: upload,
@@ -1001,7 +1003,23 @@ impl Store {
         if let Some(target) = reply {
             ensure!(tx.query_row("SELECT EXISTS(SELECT 1 FROM group_messages WHERE group_id=? AND sender=? AND id=?)",params![g,target.sender.to_string(),target.id.to_string()],|r|r.get::<_,bool>(0))?,Denied::Invalid);
         }
+        let voice = kind == Kind::Message
+            && matches!(
+                photo.as_ref().map(|p| &p.dimensions),
+                Some(images::Dimensions::Attachment(
+                    images::Attachment::Voice { .. }
+                ))
+            );
         self.author_post(g, operation, (body, mentions), reply, photo, kind)?;
+        // Enrol only a new local submission, never signed history or a retry.
+        if voice && voice_transcript_revision.is_some() {
+            let id: String = tx.query_row(
+                "SELECT id FROM group_messages WHERE group_id=? AND sender=? AND operation=?",
+                params![g, author.to_string(), operation.to_string()],
+                |r| r.get(0),
+            )?;
+            super::transcripts::enroll(tx, &author.to_string(), &id, g, voice_transcript_revision)?;
+        }
         schedule(tx, g, author)?;
         Ok(())
     }

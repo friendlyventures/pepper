@@ -251,6 +251,7 @@ impl Forward {
         };
         Ok(Copy {
             content: Outgoing {
+                voice_transcript_revision: None,
                 mentions: vec![],
                 body,
                 reply_to: None,

@@ -180,6 +180,7 @@ impl Store {
             g,
             Uuid::new_v4(),
             super::super::Outgoing {
+                voice_transcript_revision: None,
                 body: String::new(),
                 reply_to: None,
                 image: None,
