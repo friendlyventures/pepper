@@ -14,7 +14,7 @@ import { useChat } from '../chatContext';
 import { messagePreview } from '../chatPreview';
 import { locationCoordinates, messageLocation, staticLocationBody } from '../location';
 import { canForward } from '../forwarding';
-import { groupAuthor, reactionPills } from '../groups';
+import { groupAuthor, mineReactions, reactionPills } from '../groups';
 import type { MessagePart, WebLink } from '../links/messageLinks';
 import { messageCopy, messageLinkRanges } from '../links/messageCopy';
 import { sharedSpeech } from '../searchIndex';
@@ -46,7 +46,7 @@ const iosSelection = Platform.OS === 'ios' && nativeSelection;
 const Menu = Platform.OS === 'ios' || Platform.OS === 'android'
   ? requireNativeView<ViewProps & {
       ref: Ref<{ nativeTag: number | null }>;
-      body: string; choices: string[]; mine: string; canReply: boolean; canForward: boolean; canRetry: boolean; canEdit: boolean;
+      body: string; choices: string[]; mine: string; mineAll: string[]; canReply: boolean; canForward: boolean; canRetry: boolean; canEdit: boolean;
       accountId: string; outgoing: boolean; canRemovePreview: boolean; railLeft?: number; railRight?: number;
       canDelete: boolean; canSelect?: boolean; selectAlbumCount?: number; mediaCopyLabel: string;
       copyOnly: boolean; canCopyText: boolean; copyLinks: { start: number; length: number; href: string; preview: boolean }[];
@@ -144,7 +144,7 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
   const bubbleRef = useRef<{ nativeTag: number | null }>(null);
   const target = region === 'caption' ? 'caption' : undefined;
   const copyOnly = region === 'result' && !contact;
-  const mine = (target ? item.captionReactions : item.reactions)?.mine;
+  const selectedReactions = target ? item.captionReactions : item.reactions;
   const pills = contact ? reactionPills(item, account, contact, target) : [];
   const reduceMotion = useReducedMotion();
   const writable = !!contact && !contact.deleted && connection !== 'revoked';
@@ -274,7 +274,7 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
 
   function choose({ nativeEvent: event }: NativeSyntheticEvent<Action>) {
     switch (event.action) {
-      case 'react': return setReaction(mine === event.emoji ? null : event.emoji);
+      case 'react': return setReaction(event.emoji);
       case 'reply': reply?.(); break;
       case 'forward': forward?.(); break;
       case 'select': select?.(); break;
@@ -339,7 +339,7 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
           if (actionName === 'edit') return edit?.();
           if (actionName === 'delete') return requestDelete();
           const pill = pills.find(p => actionName === 'toggle-' + p.emoji);
-          if (pill) return setReaction(pill.mine ? null : pill.emoji);
+          if (pill) return setReaction(pill.emoji);
           const link = links[actions.findIndex(action => action.name === actionName)];
           if (link) openLink(link);
         }}
@@ -351,7 +351,7 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
             muted: color.muted, primary: color.primary, selection: color.selection, error: color.error,
           } },
         })}
-        choices={enabled ? quickReactions : []} mine={mine ?? ''}
+        choices={enabled ? quickReactions : []} mine={selectedReactions?.mine ?? ''} mineAll={mineReactions(selectedReactions)}
         {...nativeSelection && { canSelect: !!select, selectAlbumCount }}
         {...iosSelection && { selectionScale: fontScale, selectionRuns: runs }}
         canReply={!!reply} canForward={!!forward} canEdit={!!edit} canDelete={canDelete} canRetry={canRetry} canRemovePreview={canRemovePreview} onAction={choose}>
@@ -381,7 +381,7 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
   </View>;
   const quickReact = enabled && !outgoing && author?.bot && !selecting && !region &&
     parts.every(part => typeof part === 'string') && quickReactions.length
-    ? () => setReaction(mine === quickReactions[0] ? null : quickReactions[0]) : undefined;
+    ? () => setReaction(quickReactions[0]) : undefined;
   const message = region === 'photo' ? children(reactions, menu) : menu(children(reactions, undefined, quickReact));
   const body = Platform.OS === 'android' && item.image?.kind === 'gif'
     ? <DeletingClip.Provider value={dialog === 'delete'}>{message}</DeletingClip.Provider> : message;

@@ -12,7 +12,7 @@ import { PhotoStack, stackSize, stackWidth } from './PhotoStack';
 import { RowCheck, Selection, SelectionBar, SelectionTitle, useChatSelection, useSelectionMotion } from './SelectionBar';
 import { galleryKey, hasChatMessage, inConversation } from '../../../mobile/mediaGallery';
 import { canForward } from '../../../mobile/forwarding';
-import { groupRun, peerId, reactionPills, showGroupAuthor } from '../../../mobile/groups';
+import { groupRun, mineReactions, peerId, reactionPills, showGroupAuthor } from '../../../mobile/groups';
 import { reactionPillHeight, ReactionPills } from '../../../mobile/ReactionPills';
 import { renderPhoto, usePhotoGallery } from './PhotoGallery';
 import { photoQuote, photoQuoteSize, photoReplyTarget } from '../../shared/photoReply';
@@ -617,7 +617,7 @@ function Bubble({ cardBody, item: row, slide, selectPhoto, before, after, peer, 
     copyMedia: item.image && loadImage ? (item.image.kind ? 'video' : 'photo') : undefined,
     copy: copyText, caption: !!(item.image || item.attachment),
     deleteScope: saved && deleteScope ? 'saved' : deleteScope, peerName: peer.name, errorColor: c.error,
-    reaction: item.reactions?.mine, quickReactions, accountId: account.id, menuId, showingTimes: times.shown, inlineTimes: times.inline,
+    reaction: item.reactions?.mine, mineAll: mineReactions(item.reactions), quickReactions, accountId: account.id, menuId, showingTimes: times.shown, inlineTimes: times.inline,
     createdAt: item.createdAt, status: saved ? 'saved' : mine ? status : 'received',
     receiptLabel: saved ? 'Saved' : mine ? deliveryCaption(peer, item, delivery) : 'Received',
     receiptColor: item.status === 'read' ? c.primary : item.status === 'failed' ? c.error : c.muted,
@@ -629,7 +629,7 @@ function Bubble({ cardBody, item: row, slide, selectPhoto, before, after, peer, 
     copyMedia: undefined, deleteScope: undefined,
     edit: captionStored && mine && !!edit && !caption.forwardedFrom,
     reply: captionStored && !!canReply && !!reply,
-    react: reactOnCaption, reaction: caption.captionReactions?.mine,
+    react: reactOnCaption, reaction: caption.captionReactions?.mine, mineAll: mineReactions(caption.captionReactions),
   } : menuOptions;
   async function performAction(action: string | null, target?: 'caption', href?: string) {
     if (action === 'showTimes' || action === 'hideTimes') return times.show(action === 'showTimes');
@@ -677,8 +677,7 @@ function Bubble({ cardBody, item: row, slide, selectPhoto, before, after, peer, 
         setError(cause instanceof Error ? cause.message : 'Couldn’t delete this message.');
       }
     } else {
-      const selected = target ? captionMenu.reaction : menuOptions.reaction;
-      setReaction(selected === action ? null : action, target);
+      setReaction(action, target);
     }
   }
   async function showMenu(target?: 'caption') {

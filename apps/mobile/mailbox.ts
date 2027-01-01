@@ -5,7 +5,7 @@ import { openDatabaseSync } from 'expo-sqlite';
 import type { CameraQuality } from './cameraQuality';
 import { columns, memoPeaks } from './voicePeaks';
 import { evictVideo } from './videoReplay';
-import { isGroupId, peerId } from './groups';
+import { isGroupId, mineReactions, peerId, reactionLimit, withReaction } from './groups';
 import { movePinnedBefore } from './pins';
 import { staticLocationBody } from './location';
 import { cachedAppOnly } from './botUiSession';
@@ -23,7 +23,7 @@ import { defaultQuickReactions, mayConvertPhoto, mediaInfo, mediaUri, outgoingMe
 import { isMediaQuality, type MediaQuality, type MediaQualityDefaults } from './mediaQuality';
 import { isLargeVideo, type MediaFeatures } from './mediaSupport';
 import { stillPhotoBase64 } from './motionPhoto';
-import type { Deletion, DraftPage, DraftRequest, ForwardingChange, GroupPage, MediaQualityChange, MuteChange, NewsChange, Page, PinChange, PinLayoutChange, PinSnapshot } from './nodeApi';
+import type { Deletion, DraftPage, DraftRequest, ForwardingChange, GroupPage, MediaQualityChange, MuteChange, NewsChange, Page, PinChange, PinLayoutChange, PinSnapshot, ReactionChange } from './nodeApi';
 import type { NotificationReply } from './notificationReply';
 import type { BotProfileEdit, ChatAttachment, ChatImage, ComposerDraft, Device, Group, GroupInvite, LinkPreview, Person, Mention, Message, MessageRef } from './model';
 
@@ -142,6 +142,21 @@ db.execSync(`
     AND (json_extract(new.message,'$.body') IS NOT json_extract(old.message,'$.body')
       OR json_extract(new.message,'$.editedAt') IS NOT json_extract(old.message,'$.editedAt')) BEGIN
     DELETE FROM pending_caption_reactions WHERE sender=old.sender AND id=old.id;
+  END;
+  -- A delta is never safe to replay as a legacy replacement after a downgrade.
+  CREATE TABLE IF NOT EXISTS pending_reaction_changes (
+    sequence INTEGER PRIMARY KEY, sender TEXT NOT NULL, id TEXT NOT NULL, peer TEXT NOT NULL,
+    emoji TEXT NOT NULL, selected INTEGER NOT NULL, caption INTEGER NOT NULL, requestId TEXT UNIQUE NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS reaction_changes_by_message ON pending_reaction_changes(sender,id);
+  CREATE TRIGGER IF NOT EXISTS discard_reaction_changes AFTER DELETE ON history BEGIN
+    DELETE FROM pending_reaction_changes WHERE sender=old.sender AND id=old.id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS discard_stale_caption_changes AFTER UPDATE OF message ON history
+    WHEN EXISTS(SELECT 1 FROM pending_reaction_changes WHERE sender=old.sender AND id=old.id AND caption=1)
+    AND (json_extract(new.message,'$.body') IS NOT json_extract(old.message,'$.body')
+      OR json_extract(new.message,'$.editedAt') IS NOT json_extract(old.message,'$.editedAt')) BEGIN
+    DELETE FROM pending_reaction_changes WHERE sender=old.sender AND id=old.id AND caption=1;
   END;
   CREATE TABLE IF NOT EXISTS pending_previews (
     sender TEXT NOT NULL, id TEXT NOT NULL, peer TEXT NOT NULL,
@@ -321,6 +336,9 @@ if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'ca
 if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'supportsCaptionReactions'")) {
   db.execSync('ALTER TABLE device ADD COLUMN supportsCaptionReactions INTEGER NOT NULL DEFAULT 0');
 }
+if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'supportsMultipleReactions'")) {
+  db.execSync('ALTER TABLE device ADD COLUMN supportsMultipleReactions INTEGER NOT NULL DEFAULT 0');
+}
 if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'muteSeq'")) {
   db.withTransactionSync(() => db.execSync(`
     ALTER TABLE device ADD COLUMN muteSeq INTEGER NOT NULL DEFAULT 0;
@@ -461,7 +479,7 @@ type Row = MediaQualityDefaults & {
   hideSender: number; forwardingSeq: number; forwardingPending: number;
   photoQualitySeq: number; videoQualitySeq: number;
   photoQualityPending: number; videoQualityPending: number;
-  supportsMentions: number; supportsCaptionReactions: number; canReactToBots: number; canReact: number; canReply: number; canLinkPreview: number; canSavedLinkPreview: number; canSendImages: number; canSendPngPhotos: number; canSendVideos: number;
+  supportsMentions: number; supportsCaptionReactions: number; supportsMultipleReactions: number; canReactToBots: number; canReact: number; canReply: number; canLinkPreview: number; canSavedLinkPreview: number; canSendImages: number; canSendPngPhotos: number; canSendVideos: number;
 };
 
 function current() {
@@ -646,6 +664,10 @@ db.execSync(`
   CREATE TEMP VIEW saved_messages AS
     SELECT h.conversation AS peer, h.stamp, h.rowid AS sequence, h.sender, h.id, h.message,
       p.peer IS NOT NULL AS pending, p.emoji, c.peer IS NOT NULL AS pendingCaption, c.emoji AS captionEmoji,
+      (SELECT json_group_array(json_array(emoji,selected,caption)) FROM (
+        SELECT emoji,selected,caption FROM pending_reaction_changes
+        WHERE sender=h.sender AND id=h.id ORDER BY sequence
+      )) AS reactionChanges,
       CASE WHEN l.body IS NULL THEN l.peer IS NOT NULL
         WHEN l.preview IS NOT NULL THEN 2 ELSE 0 END AS pendingPreview, l.preview
     FROM history h LEFT JOIN pending_reactions p USING(sender,id)
@@ -655,15 +677,20 @@ db.execSync(`
 
 type Position = { stamp: number; sequence: number };
 export type Stored = Position & {
-  pendingCaption: number; captionEmoji: string | null;
+  pendingCaption: number; captionEmoji: string | null; reactionChanges: string | null;
   message: string; pending: number; emoji: string | null; pendingPreview: number; preview: string | null;
 };
 
-function decode({ message, pending, emoji, pendingCaption, captionEmoji, pendingPreview, preview }: Stored): Message {
+function decode({ message, pending, emoji, pendingCaption, captionEmoji, reactionChanges, pendingPreview, preview }: Stored): Message {
   const item: Message = JSON.parse(message);
   if (pending) setMine(item, emoji);
   if (!item.body) delete item.captionReactions;
   else if (pendingCaption) setMine(item, captionEmoji, 'caption');
+  if (reactionChanges && reactionChanges !== '[]') {
+    for (const [symbol, selected, caption] of JSON.parse(reactionChanges)) {
+      if (!caption || item.body) setMine(item, symbol, caption ? 'caption' : undefined, !!selected);
+    }
+  }
   // 2 is an in-flight local paste, never a removal or a new fetch job.
   delete item.previewPending;
   if (pendingPreview === 2 && !item.linkPreview && !item.linkPreviewRemoved && !item.editedAt) item.previewPending = true;
@@ -729,11 +756,11 @@ function albumSiblings(peer: string, messages: Message[]) {
           AND substr(json_extract(h.message,'$.submissionId'),15,2)='8a'
           AND json_extract(h.message,'$.submissionId')=refs.submission
     )
-    SELECT m.stamp,m.sequence,m.message,m.pending,m.emoji,m.pendingCaption,m.captionEmoji,m.pendingPreview,m.preview,saved.album
+    SELECT m.stamp,m.sequence,m.message,m.pending,m.emoji,m.pendingCaption,m.captionEmoji,m.reactionChanges,m.pendingPreview,m.preview,saved.album
       FROM saved CROSS JOIN saved_messages m
       WHERE m.sender=saved.sender AND m.id=saved.id AND m.peer=?
     UNION ALL
-    SELECT q.stamp,q.rowid,q.message,0,NULL,0,NULL,0,NULL,refs.album
+    SELECT q.stamp,q.rowid,q.message,0,NULL,0,NULL,NULL,0,NULL,refs.album
       FROM refs CROSS JOIN queue q
       WHERE q.submissionId=refs.submission AND q.peer=?
   `, JSON.stringify(missing), peer, peer, peer);
@@ -748,16 +775,16 @@ function albumSiblings(peer: string, messages: Message[]) {
 export function messageWindow(peer: string, { anchor = end, before, after }: WindowRequest) {
   const { stamp, sequence } = anchor;
   const left = db.getAllSync<Stored>(`
-    SELECT stamp,sequence,message,pending,emoji,pendingCaption,captionEmoji,pendingPreview,preview
+    SELECT stamp,sequence,message,pending,emoji,pendingCaption,captionEmoji,reactionChanges,pendingPreview,preview
       FROM saved_messages WHERE peer=? AND (stamp,sequence)<(?,?)
-    UNION ALL SELECT stamp,sequence,message,0,NULL,0,NULL,pendingPreview,preview
+    UNION ALL SELECT stamp,sequence,message,0,NULL,0,NULL,NULL,pendingPreview,preview
       FROM queued_messages WHERE peer=? AND (stamp,sequence)<(?,?)
     ORDER BY stamp DESC,sequence DESC LIMIT ?
   `, peer, stamp, sequence, peer, stamp, sequence, before + 6);
   const right = anchor === end ? [] : db.getAllSync<Stored>(`
-    SELECT stamp,sequence,message,pending,emoji,pendingCaption,captionEmoji,pendingPreview,preview
+    SELECT stamp,sequence,message,pending,emoji,pendingCaption,captionEmoji,reactionChanges,pendingPreview,preview
       FROM saved_messages WHERE peer=? AND (stamp,sequence)>=(?,?)
-    UNION ALL SELECT stamp,sequence,message,0,NULL,0,NULL,pendingPreview,preview
+    UNION ALL SELECT stamp,sequence,message,0,NULL,0,NULL,NULL,pendingPreview,preview
       FROM queued_messages WHERE peer=? AND (stamp,sequence)>=(?,?)
     ORDER BY stamp,sequence LIMIT ?
   `, peer, stamp, sequence, peer, stamp, sequence, after + 6);
@@ -1505,7 +1532,7 @@ export function snapshot() {
   // recent incoming message even when the newest message is our own.
   const messages = db.getAllSync<Stored>(`
     WITH contacts AS (SELECT value AS person FROM json_each(?))
-    SELECT stamp,sequence,message,pending,emoji,pendingCaption,captionEmoji,pendingPreview,preview FROM saved_messages WHERE sequence IN (
+    SELECT stamp,sequence,message,pending,emoji,pendingCaption,captionEmoji,reactionChanges,pendingPreview,preview FROM saved_messages WHERE sequence IN (
       SELECT (SELECT rowid FROM history WHERE conversation=person ORDER BY stamp DESC,rowid DESC LIMIT 1) FROM contacts
       UNION SELECT (SELECT rowid FROM history WHERE conversation=person AND json_extract(message,'$.status')='received'
         ORDER BY stamp DESC,rowid DESC LIMIT 1) FROM contacts
@@ -1513,7 +1540,7 @@ export function snapshot() {
         CROSS JOIN history h ON h.sender=a.sender AND h.id=a.peer||':'||a.id
         WHERE a.peer=person ORDER BY a.entry DESC LIMIT 1) FROM contacts WHERE person GLOB 'group:*'
     )
-    UNION ALL SELECT stamp,sequence,message,0,NULL,0,NULL,pendingPreview,preview FROM queued_messages WHERE sequence IN (
+    UNION ALL SELECT stamp,sequence,message,0,NULL,0,NULL,NULL,pendingPreview,preview FROM queued_messages WHERE sequence IN (
       SELECT (SELECT rowid FROM queue WHERE peer=person ORDER BY stamp DESC,rowid DESC LIMIT 1) FROM contacts
     )
     ORDER BY stamp,sequence
@@ -1557,6 +1584,7 @@ export function snapshot() {
     canSendLargeFiles: !!row.canSendAttachments && !!row.canSendLargeFiles && largeFilesAvailable(),
     quickReactions: row.quickReactions ? JSON.parse(row.quickReactions) as string[] : defaultQuickReactions,
     supportsCaptionReactions: !!row.supportsCaptionReactions,
+    supportsMultipleReactions: !!row.supportsMultipleReactions,
     canReactToBots: !!row.canReactToBots,
     canReact: !!row.canReact, canReply: !!row.canReply, canLinkPreview: !!row.canLinkPreview,
     canSendImages: !!row.canSendImages, canSendVideos: !!row.canSendVideos,
@@ -2512,6 +2540,7 @@ export function finishBio(device: Device, bio: string, accepted: boolean) {
 function stopBotSends(id: string) {
   db.runSync('DELETE FROM pending_reactions WHERE peer=?', id);
   db.runSync('DELETE FROM pending_caption_reactions WHERE peer=?', id);
+  db.runSync('DELETE FROM pending_reaction_changes WHERE peer=?', id);
   db.runSync("UPDATE queue SET failed=1,message=json_set(message,'$.status','failed') WHERE peer=? AND failed=0", id);
   db.runSync('DELETE FROM pending_previews WHERE peer=?', id);
 }
@@ -2616,6 +2645,7 @@ export function applyPage(device: Device, page: Page) {
   const canReact = Number(page.canReact === true);
   const canReactToBots = Number(canReact && page.canReactToBots === true);
   const supportsMentions = Number(page.supportsMentions === true);
+  const supportsMultipleReactions = Number(canReact && page.supportsMultipleReactions === true);
   const supportsCaptionReactions = Number(canReact && page.supportsCaptionReactions === true);
   const canReply = Number(page.canReply === true);
   const canLinkPreview = Number(page.canLinkPreview === true);
@@ -2641,6 +2671,7 @@ export function applyPage(device: Device, page: Page) {
   const syncMediaQuality = reconcileMediaQuality(page.mediaQuality, row);
   if (!syncSharing && bios === row.bios && !bioConfirmed && !syncMutes && !syncPins && !syncPinLayout && !syncNews && !syncForwarding && !syncMediaQuality && !renamed && !removedPhotos.length && page.cursor === row.cursor && contacts === row.contacts && !page.messages.length && !page.deletions?.length &&
       canReorderPins === row.canReorderPins && canReactToBots === row.canReactToBots && supportsMentions === row.supportsMentions && supportsCaptionReactions === row.supportsCaptionReactions &&
+      supportsMultipleReactions === row.supportsMultipleReactions &&
       quickReactions === row.quickReactions && canReact === row.canReact && canReply === row.canReply && canLinkPreview === row.canLinkPreview && canSavedLinkPreview === row.canSavedLinkPreview &&
       canSendImages === row.canSendImages && canSendPngPhotos === row.canSendPngPhotos && canSendVideos === row.canSendVideos &&
       canSendExtendedMedia === row.canSendExtendedMedia && canSendMotionPhotos === row.canSendMotionPhotos && canSendHdrVideo === row.canSendHdrVideo &&
@@ -2692,58 +2723,96 @@ export function applyPage(device: Device, page: Page) {
       retireChatState(peer.id);
       db.runSync('DELETE FROM pending_reactions WHERE peer=?', peer.id);
       db.runSync('DELETE FROM pending_caption_reactions WHERE peer=?', peer.id);
+      db.runSync('DELETE FROM pending_reaction_changes WHERE peer=?', peer.id);
       db.runSync('DELETE FROM pending_previews WHERE peer=?', peer.id);
       retireReceipts(peer.id);
       db.runSync('DELETE FROM photos WHERE id=?', peer.id);
       db.runSync("DELETE FROM queue WHERE json_extract(message, '$.recipient')=?", peer.id);
     }
-    db.runSync('UPDATE device SET contacts=?, cursor=?, canReact=?, canReactToBots=?, canReply=?, canLinkPreview=?, canSavedLinkPreview=?, canSendImages=?, canSendPngPhotos=?, canSendVideos=?, canSendExtendedMedia=?, canSendMotionPhotos=?, canSendHdrVideo=?, canSendLargeVideo=?, canSendAttachments=?, canSendLargeFiles=?, canSaveMessages=?, quickReactions=?, supportsCaptionReactions=?, supportsMentions=?',
-      contacts, page.cursor, canReact, canReactToBots, canReply, canLinkPreview, canSavedLinkPreview, canSendImages, canSendPngPhotos, canSendVideos, canSendExtendedMedia, canSendMotionPhotos, canSendHdrVideo, canSendLargeVideo, canSendAttachments, canSendLargeFiles, canSaveMessages, quickReactions, supportsCaptionReactions, supportsMentions);
+    db.runSync('UPDATE device SET contacts=?, cursor=?, canReact=?, canReactToBots=?, canReply=?, canLinkPreview=?, canSavedLinkPreview=?, canSendImages=?, canSendPngPhotos=?, canSendVideos=?, canSendExtendedMedia=?, canSendMotionPhotos=?, canSendHdrVideo=?, canSendLargeVideo=?, canSendAttachments=?, canSendLargeFiles=?, canSaveMessages=?, quickReactions=?, supportsCaptionReactions=?, supportsMultipleReactions=?, supportsMentions=?',
+      contacts, page.cursor, canReact, canReactToBots, canReply, canLinkPreview, canSavedLinkPreview, canSendImages, canSendPngPhotos, canSendVideos, canSendExtendedMedia, canSendMotionPhotos, canSendHdrVideo, canSendLargeVideo, canSendAttachments, canSendLargeFiles, canSaveMessages, quickReactions, supportsCaptionReactions, supportsMultipleReactions, supportsMentions);
   });
   releaseFiles();
   return true;
 }
 
-type Reaction = MessageRef & { peer: string; emoji: string | null; target?: 'caption' };
+type Reaction = ReactionChange & { peer: string };
 
-function setMine(message: Message, emoji: string | null, scope?: 'caption') {
+function setMine(message: Message, emoji: string | null, scope?: 'caption', selected?: boolean) {
   const key = scope === 'caption' ? 'captionReactions' : 'reactions';
-  const reactions = message[key];
-  message[key] = emoji || reactions?.theirs || reactions?.others?.length
-    ? { ...reactions, mine: emoji ?? undefined } : undefined;
+  message[key] = withReaction(message[key], emoji, selected);
 }
 
 export function queueReaction(device: Device, peer: string, message: Message, emoji: string | null, scope?: 'caption') {
   const { sender, id } = target(device.account.id, peer, message, scope === 'caption' ? message : undefined);
   const key = storageId(peer, id);
-  if (scope === 'caption') {
-    db.runSync('INSERT OR REPLACE INTO pending_caption_reactions VALUES (?,?,?,?)', sender, key, peer, emoji);
-  } else {
-    db.runSync('INSERT OR REPLACE INTO pending_reactions VALUES (?,?,?,?)', sender, key, peer, emoji);
+  // Rapid taps can precede a React render. Resolve against the saved
+  // message with all pending changes applied.
+  const row = db.getFirstSync<Stored & { multiple: number }>(
+    'SELECT *, (SELECT supportsMultipleReactions FROM device) AS multiple FROM saved_messages WHERE sender=? AND id=?',
+    sender, key);
+  if (!row) throw new Error('Message unavailable.');
+  const item = decode(row);
+  const mine = mineReactions(scope ? item.captionReactions : item.reactions);
+  if (row.multiple) {
+    const symbol = emoji ?? mine.at(-1);
+    if (!symbol) return true;
+    const selected = !mine.includes(symbol);
+    if (selected && mine.length >= reactionLimit) return false;
+    db.runSync('INSERT INTO pending_reaction_changes(sender,id,peer,emoji,selected,caption,requestId) VALUES (?,?,?,?,?,?,?)',
+      sender, key, peer, symbol, Number(selected), Number(!!scope), randomUUID());
+    return true;
   }
+  if (mine.length > 1 || (row.reactionChanges && row.reactionChanges !== '[]')) {
+    throw new Error('Update your node to edit multiple reactions.');
+  }
+  const replacement = emoji === mine[0] ? null : emoji;
+  if (scope === 'caption') {
+    db.runSync('INSERT OR REPLACE INTO pending_caption_reactions VALUES (?,?,?,?)', sender, key, peer, replacement);
+  } else {
+    db.runSync('INSERT OR REPLACE INTO pending_reactions VALUES (?,?,?,?)', sender, key, peer, replacement);
+  }
+  return true;
 }
 
-export function nextReaction() {
+export function nextReaction(): Reaction | null {
+  // Finish pre-upgrade replacements before any per-emoji changes.
   const normal = db.getFirstSync<Reaction>('SELECT * FROM pending_reactions ORDER BY rowid LIMIT 1');
-  return wireJob(normal ?? db.getFirstSync<Reaction>(`
+  const legacy = normal ?? db.getFirstSync<Reaction>(`
     SELECT *, 'caption' AS target FROM pending_caption_reactions
-    WHERE (SELECT supportsCaptionReactions FROM device)=1 ORDER BY rowid LIMIT 1`));
+    WHERE (SELECT supportsCaptionReactions FROM device)=1 ORDER BY rowid LIMIT 1`);
+  if (legacy) return wireJob(legacy);
+  const change = db.getFirstSync<MessageRef & {
+    peer: string; emoji: string; selected: number; caption: number; requestId: string;
+  }>(`
+    SELECT sender,id,peer,emoji,selected,caption,requestId FROM pending_reaction_changes
+    WHERE (SELECT supportsMultipleReactions FROM device)=1
+      AND (caption=0 OR (SELECT supportsCaptionReactions FROM device)=1)
+    ORDER BY sequence LIMIT 1`);
+  if (!change) return null;
+  const { selected, caption, ...job } = change;
+  return wireJob<Reaction>({ ...job, selected: !!selected, ...(caption ? { target: 'caption' } : {}) });
 }
 
-export function finishReaction({ sender, id: wireId, peer, emoji, target }: Reaction, accepted: boolean) {
+export function finishReaction({ sender, id: wireId, peer, emoji, target, selected, requestId }: Reaction,
+  accepted: boolean, confirmed?: Message['reactions'] | null) {
   const id = storageId(peer, wireId);
   let current = false;
   db.withTransactionSync(() => {
     // An older response must not clear a newer tap, including explicit removal.
-    const result = target === 'caption'
-      ? db.runSync('DELETE FROM pending_caption_reactions WHERE sender=? AND id=? AND emoji IS ?', sender, id, emoji)
-      : db.runSync('DELETE FROM pending_reactions WHERE sender=? AND id=? AND emoji IS ?', sender, id, emoji);
+    const result = requestId
+      ? db.runSync(`DELETE FROM pending_reaction_changes WHERE sender=? AND id=? AND peer=? AND emoji=?
+          AND caption=? AND selected=? AND requestId=?`, sender, id, peer, emoji, Number(!!target), Number(selected), requestId)
+      : target === 'caption'
+        ? db.runSync('DELETE FROM pending_caption_reactions WHERE sender=? AND id=? AND emoji IS ?', sender, id, emoji)
+        : db.runSync('DELETE FROM pending_reactions WHERE sender=? AND id=? AND emoji IS ?', sender, id, emoji);
     current = !!result.changes;
     if (!current || !accepted) return;
     const row = db.getFirstSync<{ message: string }>('SELECT message FROM history WHERE sender=? AND id=?', sender, id);
     if (!row) return;
     const message: Message = JSON.parse(row.message);
-    setMine(message, emoji, target);
+    if (confirmed !== undefined) message[target ? 'captionReactions' : 'reactions'] = confirmed ?? undefined;
+    else setMine(message, emoji, target, selected);
     db.runSync('UPDATE history SET message=? WHERE sender=? AND id=?', JSON.stringify(message), sender, id);
   });
   return current;

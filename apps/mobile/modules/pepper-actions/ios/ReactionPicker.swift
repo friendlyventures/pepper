@@ -24,11 +24,11 @@ final class ReactionPicker: UIView, UICollectionViewDataSource, UICollectionView
   private let buttons = UIStackView()
   private let layout = UICollectionViewFlowLayout()
   private lazy var grid = UICollectionView(frame: .zero, collectionViewLayout: layout)
-  private let mine: String
+  private let mine: [String]
   private var index = 0
   var select: ((String, UILabel?) -> Void)?
 
-  init(mine: String, quick: [String]) {
+  init(mine: [String], quick: [String]) {
     self.quick = quick
     self.mine = mine
     var groups = ReactionCatalog.groups
@@ -148,7 +148,7 @@ final class ReactionPicker: UIView, UICollectionViewDataSource, UICollectionView
   func collectionView(_ collectionView: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
     let cell = grid.dequeueReusableCell(withReuseIdentifier: "emoji", for: path) as! EmojiCell
     let emoji = items[path.item]
-    cell.configure(emoji, selected: emoji == mine)
+    cell.configure(emoji, selected: mine.contains(emoji))
     return cell
   }
 

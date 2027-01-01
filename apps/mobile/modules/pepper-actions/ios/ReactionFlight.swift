@@ -54,7 +54,7 @@ final class ReactionFlight: UILabel {
       guard destination.accessibilityIdentifier == marker, destination.isDescendant(of: bubble) else {
         return removeFromSuperview()
       }
-    } else if bubble.mine == text, let glyph = findGlyph(in: bubble), !glyph.bounds.isEmpty {
+    } else if let text, bubble.selectedReactions.contains(text), let glyph = findGlyph(in: bubble), !glyph.bounds.isEmpty {
       destination = glyph
       // Hide just the glyph. The pill and its avatars reveal underneath.
       // Never change a recycled Fabric view's model opacity.

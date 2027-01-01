@@ -2,6 +2,11 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.58 beta
+
+- When you type in an app, the field now has a single rounded border.
+- On Pepper Node 1.1.22 or later, you can leave more than one reaction on a message. Add a heart and a party popper, then tap either one to remove just that reaction.
+
 ## Pepper 1.1.57 beta
 
 - Shopping tiles stay the same size when you check off an item or bring it back. Quick updates finish without a spinner.

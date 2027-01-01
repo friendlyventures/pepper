@@ -481,7 +481,7 @@ final class MessageMenu: NSObject {
         }
         let lift = options["messageLift"] as? [String: CGFloat] ?? [:]
         let menu = Actions(options: options, recent: Self.recent, wave: lift["wave"] ?? 0) { action in
-            if action.count == 1 && action != options["reaction"] as? String {
+            if action.count == 1 && !selectedReactions(options).contains(action) {
                 Self.recent = [action] + Self.recent.filter { $0 != action }.prefix(23)
             }
             Self.dismiss(action)
@@ -714,6 +714,12 @@ private final class ActionPanel: NSPanel {
     }
 }
 
+private func selectedReactions(_ options: [String: Any]) -> [String] {
+    if let all = options["mineAll"] as? [String] { return all }
+    guard let legacy = options["reaction"] as? String, !legacy.isEmpty else { return [] }
+    return [legacy]
+}
+
 private struct Actions: View {
     let options: [String: Any]
     let recent: [String]
@@ -724,12 +730,13 @@ private struct Actions: View {
     @State private var hover: String?
     @State private var expanded = false
 
-    private var selected: String { options["reaction"] as? String ?? "" }
+    private var selected: [String] { selectedReactions(options) }
     private var quick: [String] { options["quickReactions"] as? [String] ?? [] }
     private var reactions: [String] {
-        let choices = quick
-        guard !selected.isEmpty, !choices.contains(selected) else { return choices }
-        return [selected] + choices.dropLast()
+        let extras = selected.filter { !quick.contains($0) }
+        let remaining = max(0, quick.count - selected.count)
+        let unselected = quick.filter { !selected.contains($0) }.prefix(remaining)
+        return Array((extras + quick.filter { selected.contains($0) || unselected.contains($0) }).prefix(quick.count))
     }
 
     var expandedHeight: CGFloat {
@@ -788,11 +795,12 @@ private struct Actions: View {
                 .scaleEffect(hover == value ? 1.12 : 1)
                 .animation(.easeOut(duration: 0.1), value: hover)
                 .frame(width: 31, height: 31)
-                .background(Color.accentColor.opacity(selected == value ? 0.25 : 0), in: Circle())
+                .background(Color.accentColor.opacity(selected.contains(value) ? 0.25 : 0), in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel((selected == value ? "Remove reaction " : "React with ") + value)
+        .accessibilityLabel((selected.contains(value) ? "Remove reaction " : "React with ") + value)
+        .accessibilityAddTraits(selected.contains(value) ? .isSelected : [])
         .onHover { highlight(value, $0) }
     }
 
@@ -840,7 +848,7 @@ private struct Actions: View {
                         .onHover { highlight("more", $0) }
                     }
                     if expanded {
-                        ReactionPicker(quick: quick, recent: recent, choose: choose, emoji: emoji)
+                        ReactionPicker(quick: quick + selected.filter { !quick.contains($0) }, recent: recent, choose: choose, emoji: emoji)
                     }
                 }
                 .padding(.horizontal, 7).padding(.vertical, 6).surface(radius: 22)

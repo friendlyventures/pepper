@@ -135,7 +135,7 @@ function Row({ pills, colors, onReact, reduceMotion, media, photoBadge: still, P
         accessibilityLabel={photoBadge && onReact ? (mine ? 'Remove ' + emoji + ' reaction' : 'React with ' + emoji) : emoji + ', ' + label}
         accessibilityValue={photoBadge && onReact ? { text: count === people.length ? count + ', ' + label : label } : undefined}
         accessibilityState={{ selected: mine, disabled: !onReact }}
-        onPress={event => { event.stopPropagation(); onReact?.(mine ? null : emoji); }}
+        onPress={event => { event.stopPropagation(); onReact?.(emoji); }}
         style={({ pressed }) => [compact ? styles.compact : styles.pill, { backgroundColor: tint, opacity: pressed ? 0.72 : 1 },
           photoBadge && styles.badge, photoBadge && { backgroundColor: colors.background, borderColor: colors.line }]}>
         {/* Only the active album card receives onReact. The native menu

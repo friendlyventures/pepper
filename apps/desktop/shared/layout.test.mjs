@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { emptyNotice, receiptPlacement } from './transcript.ts';
 import { pinKeyTarget, pinNeighborSlot, pinOffset, pinReturn } from './pinOrder.ts';
-import { emojiPickerHeight, jumpOffset, messageMenuLayout, observedPage, readableRow, restoreOffset, removedRowKeys, rebaseTranscript, transcriptMetrics, transcriptRange } from './layout.ts';
+import { emojiPickerHeight, reactionChoices, jumpOffset, messageMenuLayout, observedPage, readableRow, restoreOffset, removedRowKeys, rebaseTranscript, transcriptMetrics, transcriptRange } from './layout.ts';
 import { withNews, newsRowKey } from './news.ts';
 import { accountNavigation, filterLayout, inboxLayout, inboxWidthChanged, pinGrid, rowHeight, sidebarWidth, windowMode } from './inboxLayout.ts';
 
@@ -107,6 +107,15 @@ test('search and reply targets stay visible behind a tall draft and the glass he
   assert.equal(jumpOffset({ y: 700, height: 80 }, 600, 50, 150), 490);
   assert.equal(jumpOffset({ y: 700, height: 800 }, 600, 50, 150), 650);
   assert.equal(jumpOffset({ y: 50, height: 80 }, 600, 50, 150), 0);
+});
+
+test('the desktop reaction strip keeps selected shortcuts when promoting multiple custom reactions', () => {
+  const quick = ['❤️', '👍', '😁', '🎉', '🤯', '👎', '💯'];
+  assert.deepEqual(reactionChoices(quick, []), quick);
+  assert.deepEqual(reactionChoices(quick, ['🎉', '💯']), quick);
+  assert.deepEqual(reactionChoices(quick, ['⭐', '💯', '🐝', '🎉']), ['⭐', '🐝', '❤️', '👍', '😁', '🎉', '💯']);
+  assert.deepEqual(reactionChoices(quick, [...quick, '⭐']), ['⭐', ...quick.slice(0, -1)]);
+  assert.deepEqual(reactionChoices([], ['⭐']), []);
 });
 
 test('reaction menus keep the strip in place and search inside the transcript at either edge', () => {

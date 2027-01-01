@@ -51,7 +51,7 @@ function Entry({ bot, view, block, bottom = 0 }: Props & { block: Catalog }) {
     minHeight: height, minWidth: 0, flex: 1, paddingHorizontal: 12, borderRadius: 12,
     color: c.text, backgroundColor: c.surface, borderWidth: 1, borderColor: focused ? c.primary : c.line,
   };
-  const input = <TextInput ref={field} accessibilityLabel={block.placeholder} placeholder={block.placeholder}
+  const input = <TextInput {...(desktop && { enableFocusRing: false })} ref={field} accessibilityLabel={block.placeholder} placeholder={block.placeholder}
     placeholderTextColor={c.muted} value={entry.text}
     multiline={android} numberOfLines={1}
     onChangeText={text => {

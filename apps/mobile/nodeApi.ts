@@ -121,6 +121,7 @@ export type Page = {
   supportsVoiceTranscripts?: boolean;
   voiceTranscriptSharing?: { enabled: boolean | null; revision: number };
   supportsCaptionReactions?: boolean;
+  supportsMultipleReactions?: boolean;
   supportsMentions?: boolean;
   canReply?: boolean;
   canLinkPreview?: boolean;
@@ -463,6 +464,25 @@ type GroupChange =
 export async function changeGroup(device: Device, group: string, change: GroupChange) {
   const result = await request<{ ok: boolean }>(device.url, '/v1/groups', device.token, { group, ...change });
   if (result?.ok !== true) throw new Error('Group update was not confirmed.');
+}
+
+export type ReactionChange = MessageRef & {
+  emoji: string | null; target?: 'caption'; selected?: boolean; requestId?: string;
+};
+
+export async function sendReaction(device: Device, peer: string, reaction: ReactionChange) {
+  if (reaction.selected === undefined) {
+    if (isGroupId(peer)) await changeGroup(device, peer, { action: 'reaction', ...reaction });
+    else await activity(device, peer, { reaction });
+    return;
+  }
+  const group = isGroupId(peer);
+  const result = await request<{ ok: boolean; reactions: Message['reactions'] | null }>(device.url,
+    group ? '/v1/groups' : '/v1/activity', device.token,
+    group ? { group: peer, action: 'reaction', ...reaction } : { peer, reaction });
+  if (result?.ok !== true) throw new Error('Reaction was not confirmed.');
+  // The same request may have landed before a newer edit on a paired device.
+  return result.reactions;
 }
 
 export function activity(device: Device, peer: string, update: {

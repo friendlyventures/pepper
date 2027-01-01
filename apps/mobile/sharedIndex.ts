@@ -105,7 +105,7 @@ export function createSharedIndex(db: ReturnType<typeof openDatabaseSync>, decod
     const [stamp, sequence, ordinal] = before ? before.split(':').map(Number) : [Number.MAX_SAFE_INTEGER, 0, 0];
     const size = Math.max(1, Math.min(100, Math.floor(limit)));
     const rows = db.getAllSync<Indexed>(`
-      SELECT s.stamp,s.sequence,s.ordinal,s.url,h.message,h.pending,h.emoji,h.pendingCaption,h.captionEmoji,h.pendingPreview,h.preview
+      SELECT s.stamp,s.sequence,s.ordinal,s.url,h.message,h.pending,h.emoji,h.pendingCaption,h.captionEmoji,h.reactionChanges,h.pendingPreview,h.preview
       FROM shared_items s CROSS JOIN saved_messages h ON h.sender=s.sender AND h.id=s.id
       WHERE s.conversation=? AND s.kind=? AND (s.stamp,s.sequence,s.ordinal)<(?,?,?)
       ORDER BY s.stamp DESC,s.sequence DESC,s.ordinal DESC LIMIT ?

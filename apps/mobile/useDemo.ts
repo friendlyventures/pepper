@@ -1,6 +1,7 @@
 import { randomUUID } from 'expo-crypto';
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 
+import { mineReactions, reactionLimit, withReaction } from './groups';
 import { albumIds } from './albums';
 import { createLinkPreview } from './links/preview';
 import { createComposerPreviews, type PreparedPreview } from './links/composerPreview';
@@ -148,13 +149,16 @@ export function useDemoEcho(
   }
 
   return {
-    canReact: true, supportsCaptionReactions: true,
+    canReact: true, supportsCaptionReactions: true, supportsMultipleReactions: true,
     react(target: Message, emoji: string | null, scope?: 'caption') {
       const key = scope === 'caption' ? 'captionReactions' : 'reactions';
-      setMessages(previous => previous.map(message =>
-        message.sender === target.sender && message.id === target.id && message.recipient === target.recipient
-          ? { ...message, [key]: emoji ? { mine: emoji } : undefined }
-          : message));
+      setMessages(previous => previous.map(message => {
+        if (message.sender !== target.sender || message.id !== target.id || message.recipient !== target.recipient) return message;
+        const mine = mineReactions(message[key]);
+        const selected = !!emoji && !mine.includes(emoji);
+        if (selected && mine.length >= reactionLimit) return message;
+        return { ...message, [key]: withReaction(message[key], emoji, emoji ? selected : undefined) };
+      }));
     },
     send, composerPreviews, typing, canSendImages: true, canSendVideos: true, loadImage, sendAttachment: send, loadAttachment,
     pinned, composerDrafts, saveComposerDraft, hideSenderByDefault, setHideSenderByDefault,

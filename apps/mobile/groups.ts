@@ -119,13 +119,38 @@ export function appInbox(chat: Pick<ChatsProps, 'botUI'>, peer: string) {
 
 export type ReactionPill = { emoji: string; people: Person[]; count: number; mine: boolean };
 
+export const reactionLimit = 8;
+
+export function mineReactions(reactions: Message['reactions']): string[] {
+  return reactions?.mineAll ?? (reactions?.mine ? [reactions.mine] : []);
+}
+
+// Older nodes replace one scalar. New nodes set membership independently, so
+// replaying an optimistic change over a paired-device update is idempotent.
+export function withReaction(reactions: Message['reactions'], emoji: string | null,
+  selected?: boolean): Message['reactions'] {
+  const mine = mineReactions(reactions);
+  let next = mine;
+  if (selected === undefined) next = emoji ? [emoji] : [];
+  else if (!selected) next = mine.filter(entry => entry !== emoji);
+  else if (emoji && !mine.includes(emoji)) next = [...mine, emoji];
+  if (!next.length && !reactions?.theirs && !reactions?.others?.length) return undefined;
+  const result = { ...reactions };
+  if (next.length) result.mine = next[next.length - 1];
+  else delete result.mine;
+  if (next.length > 1) result.mineAll = next;
+  else delete result.mineAll;
+  return result;
+}
+
 export function reactionPills(message: Message, account: Person, peer: Person, target?: 'caption'): ReactionPill[] {
   const reactions = target === 'caption' ? message.captionReactions : message.reactions;
   if (!reactions) return [];
-  const { mine, theirs, others = [], reactors } = reactions;
+  const { theirs, theirsAll, others = [], reactors } = reactions;
+  const mine = mineReactions(reactions);
   const pills = new Map<string, ReactionPill>();
   function add(emoji: string, person?: Person) {
-    const pill: ReactionPill = pills.get(emoji) ?? { emoji, people: [], count: 0, mine: mine === emoji };
+    const pill: ReactionPill = pills.get(emoji) ?? { emoji, people: [], count: 0, mine: mine.includes(emoji) };
     if (person) pill.people.push(person);
     pill.count++;
     pills.set(emoji, pill);
@@ -137,13 +162,15 @@ export function reactionPills(message: Message, account: Person, peer: Person, t
       const id = known ? reactors[i] : undefined;
       add(emoji, peer.group?.members.find(member => member.id === id));
     });
-  } else if (theirs) add(theirs, peer);
-  if (mine) {
-    const existing = pills.get(mine);
+  } else {
+    for (const emoji of theirsAll ?? (theirs ? [theirs] : [])) add(emoji, peer);
+  }
+  for (const emoji of mine) {
+    const existing = pills.get(emoji);
     if (existing) {
       existing.people.unshift(account);
       existing.count++;
-    } else add(mine, account);
+    } else add(emoji, account);
   }
   return [...pills.values()];
 }
