@@ -31,6 +31,22 @@ struct AttachmentsTest {
     precondition(abs(player.duration - 1) < 0.001)
     precondition((try? VoiceWave.decode(wave.dropLast(2).base64EncodedString())) == nil)
 
+    // A CAF read can end at a packet boundary. The short final block must
+    // survive, including the last audible sample before Stop.
+    let tailURL = directory.appendingPathComponent("tail.caf")
+    let frames: AVAudioFrameCount = 71_278
+    do {
+      let file = try AVAudioFile(forWriting: tailURL, settings: VoiceWave.settings,
+                                 commonFormat: .pcmFormatInt16, interleaved: true)
+      let pcm = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames)!
+      pcm.frameLength = frames
+      for i in 0..<Int(frames) { pcm.int16ChannelData![0][i] = i == Int(frames) - 1 ? 0x1234 : 0 }
+      try file.write(from: pcm)
+    }
+    let complete = try VoiceWave.encode(tailURL)
+    precondition(complete.count == 44 + Int(frames) * 2)
+    precondition(complete.suffix(2) == Data([0x34, 0x12]))
+
     let output = directory.appendingPathComponent("download.dat")
     let data = Data(repeating: 0xaa, count: AttachmentData.maxSize)
     try AttachmentData.save(data.base64EncodedString(), size: data.count, to: output)

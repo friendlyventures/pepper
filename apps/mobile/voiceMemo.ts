@@ -26,6 +26,17 @@ interface MemoPlayer {
 
 const columns = 48;
 
+// Opening a chat can mount many rows together. Share the in-flight OS model
+// query without keeping a stale result after a language asset changes.
+const capabilities = new WeakMap<MemoPlayer, Promise<boolean>>();
+function transcriptionAvailable(io: MemoPlayer) {
+  const pending = capabilities.get(io);
+  if (pending) return pending;
+  const query = io.canTranscribeVoice().finally(() => capabilities.delete(io));
+  capabilities.set(io, query);
+  return query;
+}
+
 // Pepper voice attachments use a 44-byte header and 16-bit little-endian mono
 // PCM. Read a distributed sample of each column without expanding a 4 MiB file
 // on the JS thread. Do not fetch anything for the sake of drawing the waveform.
@@ -151,7 +162,7 @@ export function useVoiceMemo({ io, durationMs, load, peek, identity, blocked, pr
   useEffect(() => {
     if (!eligible) return;
     let closed = false;
-    void io.canTranscribeVoice().then(supported => {
+    void transcriptionAvailable(io).then(supported => {
       if (!closed) setCanTranscribe(supported);
     }).catch(() => {});
     return () => { closed = true };
