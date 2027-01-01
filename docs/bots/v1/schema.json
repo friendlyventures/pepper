@@ -335,6 +335,27 @@
               "not": {"required": ["image", "mask"]},
               "additionalProperties": false,
               "properties": {
+                "edit": {
+                  "type": "object",
+                  "description": "ui.instances.v1 and ui.tiles.v1, tab body only. Assign a unique edit action ID. An enabled tile submits only the prompt field for this action.",
+                  "additionalProperties": false,
+                  "required": ["actionId", "prompt"],
+                  "properties": {
+                    "actionId": {"$ref": "#/$defs/uiKey"},
+                    "prompt": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["title", "label", "field", "value", "submit"],
+                      "properties": {
+                        "title": {"$ref": "#/$defs/uiLabel"},
+                        "label": {"$ref": "#/$defs/uiLabel"},
+                        "field": {"$ref": "#/$defs/uiKey"},
+                        "value": {"$ref": "#/$defs/uiLine"},
+                        "submit": {"$ref": "#/$defs/uiLabel"}
+                      }
+                    }
+                  }
+                },
                 "mask": {"type": "string", "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$", "minLength": 300, "maxLength": 3072, "description": "ui.tiles.v1. Standard padded base64. Each byte encodes a two-bit alpha level in the high bits and run length minus one in the low six bits. Runs span exactly 120 by 120 pixels in row-major order. Use instead of image."},
                 "icon": {"type": "string", "maxLength": 32, "pattern": "\\S"},
                 "detail": {"type": "string", "maxLength": 128, "pattern": "\\S"},

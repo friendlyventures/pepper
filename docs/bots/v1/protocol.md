@@ -554,6 +554,16 @@ Negotiate `ui.tiles.v1` to illustrate ordinary buttons and let people filter a g
 
 Use a unique control ID for `browse` and include only tile buttons in that grid. The optional `tile` fields are `checked` (boolean), `detail` (128 UTF-8 bytes), `icon` (32 UTF-8 bytes) and either an [inline JPEG](#building-a-view) in `image` or a theme-tinted `mask`. A mask covers exactly 120 × 120 pixels in row order. Each byte describes a run of identical pixels. The high two bits set opacity to 0, ⅓, ⅔ or 1. Add one to the low six bits to get the run length (1–64). Runs may cross row boundaries and must cover exactly 14,400 pixels. Encode at most 2,304 bytes using standard padded base64 (300–3,072 characters). The existing view limits apply. Keep the label useful without artwork and supply a meaningful text fallback for older clients.
 
+### Edit a quantity
+
+If the node also accepts `ui.instances.v1`, include `tile.edit` on an enabled tile in the body of a tab. Use a separate, unique action ID. A tap still invokes the original button. The tile’s edit action opens a prompt with the current value. Cancel sends nothing.
+
+```json
+{"type":"ui","target":"cga_0123456789abcdef0123456789abcdef","requestId":"4444444444444444444444444444444444444444444444444444444444444444","notify":false,"view":{"surface":"tab","id":"shopping","title":"Groceries","fallback":"Basil, 3 bunches","blocks":[{"type":"button","actionId":"toggle.1","label":"Basil","tile":{"detail":"3 bunches","edit":{"actionId":"quantity.1","prompt":{"title":"Edit basil","label":"Quantity","field":"quantity","value":"3 bunches","submit":"Save"}}}}]}}
+```
+
+All five prompt fields are required. Use up to 256 UTF-8 bytes each for the title, label and submit button. The original and submitted values must each fit on one nonempty line of up to 4,096 UTF-8 bytes, with no surrounding whitespace or control characters. Saving four bunches invokes `quantity.1` with only `{"quantity":"4 bunches"}` in `fields`. No other form values or search text accompany this action. A disabled button cannot be edited. Peers without instance support still receive the ordinary button.
+
 ## Events
 
 Read `kind` first. Only message events carry `text`. Workers have no access to chat history, quoted content, member lists or human typing or chat read receipts. App activity covers only the bot’s own views.
