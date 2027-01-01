@@ -287,11 +287,14 @@ export function createBotUI(options: Options) {
 
   // A mailbox hint may arrive before the matching snapshot, or another
   // paired device may have changed which app is active during confirmation.
-  function currentOffer(p: Peer, view: BotView) {
-    if (!live(p) || !p.creator || !p.fresh || !p.page || p.page.revision < (revision ?? 0)) return;
-    const offer = valid(p, view, true);
-    if (offer?.supportsAppOnly && offer.viewId === view.viewId &&
-        !p.page.views.some(v => v.appOnly && v.id !== offer.id)) return offer;
+  function currentOffer(p: Peer, view: BotView, phase: 'authorize' | 'receipt') {
+    if (!live(p) || !p.creator || !p.fresh || !p.page || p.page.views.some(v => v.appOnly && v.id !== view.id)) return;
+    const offer = p.page.views.find(v => v.id === view.id && v.botId === view.botId && v.viewId === view.viewId);
+    if (!offer?.supportsAppOnly || !offer.canApprove || offer.revision < view.revision) return;
+    // Only a receipt can include a later repaint of the same app. Each
+    // outgoing write still requires the exact offer the creator confirmed.
+    if (phase === 'authorize' && (offer.revision !== view.revision || p.page.revision < (revision ?? 0))) return;
+    return offer;
   }
 
   async function submit(p: Peer, view: BotView, command: BotCommand) {
@@ -300,7 +303,7 @@ export function createBotUI(options: Options) {
       throw new Error('This view has changed. Try again.');
     }
     const appOnly = p.page?.views.find(v => v.appOnly);
-    if (command.action === 'appOnly' && (!currentOffer(p, view) || current.approved !== view.approved ||
+    if (command.action === 'appOnly' && (!currentOffer(p, view, 'authorize') || current.approved !== view.approved ||
         current.directAppOnly !== view.directAppOnly || !!current.appOnly === command.enabled)) {
       throw new Error('Check the latest group settings and try again.');
     }
@@ -330,15 +333,15 @@ export function createBotUI(options: Options) {
           // device's approval or continue on a changed tab, role or revision.
           const approval = await options.request({ action: 'approve', peer, id, enabled: true });
           if (!live(p) || !apply(p, approval, false)) throw new Error();
-          const offered = currentOffer(p, view);
-          if (!offered?.approved) throw new Error();
-          if (offered.appOnly) return;
-          added = true;
-          if (!options.active()) throw new Error();
+          const offered = currentOffer(p, view, 'receipt');
+          if (offered?.appOnly) return;
+          added = !!offered?.approved;
+          if (!added || !options.active() || !currentOffer(p, view, 'authorize')) throw new Error();
         }
         const result = await options.request(action);
-        if (!live(p) || !apply(p, result, false)) throw new Error();
-        const updated = currentOffer(p, view);
+        if (!live(p)) throw new Error();
+        apply(p, result, false);
+        const updated = currentOffer(p, view, 'receipt');
         // Restore may return a temporary app to the pending list without
         // permanently adding a tab. Only activation requires approval.
         if (!updated || !!updated.appOnly !== enabled) throw new Error();

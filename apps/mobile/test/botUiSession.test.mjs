@@ -265,8 +265,10 @@ test('a pending group app takes one confirmation and one pending state on both n
     assert.deepEqual(a.writes.at(-1), atomic
       ? { action: 'activateApp', id: offer.id, peer: group.id, revision: offer.revision }
       : { action: 'appOnly', id: offer.id, peer: group.id, enabled: true });
-    activate.resolve({ ...page, revision: 3, views: [{ ...approved, appOnly: true }, other] });
+    // A bot may publish new content between the mode switch and its receipt.
+    activate.resolve({ ...page, revision: 3, views: [{ ...approved, appOnly: true, revision: 2 }, other] });
     await pending;
+    assert.equal(a.app().appOnly.revision, 2);
     assert.equal(a.app().pending, undefined);
     assert.deepEqual(appOnlyOptions(a.app()).map(v => v.id), [offer.id]);
     await assert.rejects(a.app().setAppOnly(other, true));
@@ -276,7 +278,7 @@ test('a pending group app takes one confirmation and one pending state on both n
 
 test('Restore chat retires a temporary placement without adding the app to the tab bar', async () => {
   const active = { ...tab, supportsAppOnly: true, appOnly: true };
-  const offered = { ...tab, supportsAppOnly: true, directAppOnly: true, approved: false };
+  const offered = { ...tab, supportsAppOnly: true, directAppOnly: true, approved: false, revision: 2 };
   const page = { ok: true, ack: 0, revision: 1, selected: tab.id, views: [active] };
   const a = client('phone', cmd => cmd.action === 'appOnly'
     ? { ...page, revision: 2, selected: null, views: [offered] } : page, group);
