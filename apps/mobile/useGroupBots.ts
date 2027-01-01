@@ -1,7 +1,7 @@
 import { randomUUID } from 'expo-crypto';
 import { useRef, useState } from 'react';
 
-import { canSelectGroupBot, currentGroupBotChoice, editableBotVersion } from './bots';
+import { currentGroupBotChoice, editableBotVersion, groupBotChoice, groupBotReview } from './bots';
 import { GroupCreationError, type ChatsProps, type GroupActions, type GroupBotChoice, type Person } from './model';
 
 type Review = { person: Person; choice: GroupBotChoice };
@@ -48,34 +48,24 @@ export function useGroupBots(chat: ChatsProps, creating: boolean) {
       setChoices(items => items.filter(item => item.choice.id !== person.id));
       return;
     }
-    const { bot } = person;
-    if (!creating || !chat.bots || !canSelectGroupBot(person) || !bot?.accessRevision || !bot.groupCreationVersion) return;
-    setPending({
-      person: { ...person, bot: { ...bot } },
-      choice: { id: person.id, operator: bot.operator, profileVersion: bot.groupCreationVersion, accessRevision: bot.accessRevision,
-        allowGroup: bot.groupCreation === 'approve', allowUpdates: false },
-    });
+    const choice = groupBotChoice(person);
+    if (!creating || !chat.bots || !person.bot || !choice) return;
+    setPending({ person: { ...person, bot: { ...person.bot } }, choice });
   }
 
   function reviewFor(item: Review) {
     const { person, choice } = item;
     const stale = !current(item);
     const canAllowUpdates = !!editableBotVersion(person);
-    const access = choice.allowGroup ? 'Allow ' + person.name + ' in this group only. ' : '';
+    const review = groupBotReview(person, choice.allowGroup);
     return {
-      person, stale, canAllowUpdates,
+      ...review, person, stale, canAllowUpdates,
       title: 'Add ' + person.name + '?',
-      explanation: stale ? 'Access changed. Go back and review the available contacts.' :
-        access + 'Everyone in the group will see ' + person.name + '. ' +
-        'It receives new text that mentions or replies to it and reactions to its posts. ' +
-        'It can’t read other messages or attachments. Its operator, ' + (person.bot?.operator || 'an external provider') +
-        ', may process this data outside Pepper, including with AI services.',
+      explanation: stale ? 'Access changed. Go back and review the available contacts.' : review.explanation,
       allowUpdates: choice.allowUpdates,
-      updatesHint: 'Let ' + person.name + ' post to everyone in this group without waiting for a reply or mention.',
       setUpdates(value: boolean) {
         if (!stale && canAllowUpdates) setPending({ person, choice: { ...choice, allowUpdates: value } });
       },
-      confirmLabel: choice.allowGroup ? 'Approve and add' : 'Add to group',
       confirm() {
         if (stale) return;
         setChoices(items => items.some(p => p.choice.id === choice.id) ? items : [...items, item]);

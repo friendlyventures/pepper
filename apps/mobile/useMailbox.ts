@@ -32,7 +32,7 @@ import { botBadges } from './botBadges';
 import { isGroupId, peerId } from './groups';
 import { describeRequest, type PendingContact } from './groupContact';
 import { staticLocationBody } from './location';
-import { botProfileConflict, canAddBot, canReactToMessage, canSendBotPhoto, canSendBotVoice, currentGroupBotChoice, editableBotVersion, groupBotPosting } from './bots';
+import { botInviteFailure, botProfileConflict, canAddBot, canReactToMessage, canSendBotPhoto, canSendBotVoice, currentGroupBotChoice, editableBotVersion, groupBotPosting } from './bots';
 import { createForwarder, ForwardRejected, type ForwardRequest } from './forwarding';
 import { clearGifCache } from './inlineGif';
 import { clearShareTargets, donateShare } from './shares';
@@ -2226,7 +2226,12 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           // authoritative roster also tells us whether the change stuck.
           await setGroupBotPosting(device, id, group, current, enabled);
         } catch (error) {
-          if (rejected(error)) throw new Error('Check the group permissions and make sure everyone’s node is up to date.');
+          if (rejected(error)) {
+            // Turning updates off never depends on another member being online.
+            throw new Error(enabled && error.status === 409
+              ? 'Review group access. Members’ and invitees’ nodes must be online and support updates.'
+              : 'Check the current group permission and review this change again.');
+          }
           throw new Error('Couldn’t confirm this change. Check your connection and review the permission again.');
         } finally {
           botWrites.current.delete(id);
@@ -2236,32 +2241,40 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           }
         }
       },
-      async addToGroup(id, group) {
-        if (session.current !== 'open') throw new Error('This session has ended.');
+      async addToGroup(id, group, reviewed) {
+        if (session.current !== 'open') throw new GroupCreationError('This session has ended.');
         const person = mail.directContact(id);
         const target = mail.snapshot().contacts.find(p => p.id === group);
         const accessRevision = data.contacts.find(p => p.id === id)?.bot?.accessRevision;
+        const addition = target?.group?.botAdditionRevision;
         if (!accessRevision || person?.bot?.accessRevision !== accessRevision ||
-            !target || !canAddBot(person, target, device.account.id) || botWrites.current.has(id)) {
-          throw new Error('Check your bot contact and group members before trying again.');
+            !target || !canAddBot(person, target, device.account.id) ||
+            addition !== reviewed?.botAdditionRevision || (reviewed && !currentGroupBotChoice(person, reviewed.bot))) {
+          throw new GroupCreationError('Check the contact and group. Access changed since your review.');
         }
-        // Only an explicit confirmation can grant access. Reuse the same
-        // request ID after a lost response, never queue an unattended grant.
-        const key = group + '/' + id + '/' + accessRevision;
+        if (botWrites.current.has(id)) throw new GroupCreationError('A change is already in progress.');
+        // Retry only on explicit confirmation of the same decision. A
+        // different roster or posting choice needs a different receipt.
+        const key = JSON.stringify([group, id, accessRevision, reviewed]);
         const requestId = botInvites.current.get(key) ?? randomUUID();
         botInvites.current.set(key, requestId);
+        botWrites.current.add(id);
         try {
-          await addGroupBot(device, id, group, requestId, accessRevision);
+          await addGroupBot(device, id, group, requestId, accessRevision, reviewed);
           botInvites.current.delete(key);
           if (session.current === 'open') await refreshGroups.current().catch(() => {});
         } catch (error) {
-          if (rejected(error)) {
-            botInvites.current.delete(key);
-            if (error.status === 409) throw new Error('Check that every member’s node supports group bots and try again.');
-            throw new Error('Couldn’t add this bot. Check your contact and group permissions.');
+          const status = error instanceof NodeError ? error.status : undefined;
+          if (rejected(error) || status === 412 || status === 428) botInvites.current.delete(key);
+          if (session.current === 'open' && status && [403, 409, 412, 428, 429].includes(status)) {
+            // The contact and the roster sync independently of new messages.
+            // Discard an older direct read and refresh both before re-review.
+            botRevision.current++;
+            void refreshGroups.current().catch(() => {});
           }
-          throw new Error('Couldn’t confirm the addition. Check your connection and try again.');
+          throw new GroupCreationError(botInviteFailure(status, !!reviewed, !!editableBotVersion(person)));
         } finally {
+          botWrites.current.delete(id);
           if (session.current === 'open') wake.current();
         }
       },

@@ -9,7 +9,7 @@ import { setImmediate } from 'node:timers/promises';
 import ts from 'typescript';
 import { clip } from './motionPhotoFixture.mjs';
 import { videoReplayKey, registerVideoEviction, videoVictims } from '../videoReplay.ts';
-import { contactOnline, contactTyping, deletionMode, editBody, GroupAttachmentError } from '../model.ts';
+import { contactOnline, contactTyping, deletionMode, editBody, GroupAttachmentError, GroupCreationError } from '../model.ts';
 import { botDelivery, botSendError, canAddBot, canReactToMessage, groupBotPosting } from '../bots.ts';
 import { chatActivityAt, chatRecents, draftGroupAvatar, groupAvatarInitials, groupAvatarTiles, inboxActivityAt, listChats, reactionPills } from '../groups.ts';
 import { galleryItems, galleryKey, galleryWindow } from '../mediaGallery.ts';
@@ -44,7 +44,7 @@ let nativeTransfer, activeChat, useUpload, useDownload, setDebugMode, foreground
 let indicator, attachCameraQuality, cameraQualitySettings;
 export const createContext = () => ({}), useContext = () => activeChat;
 export const useSyncExternalStore = (_, snapshot) => snapshot();
-let observeSync, useArrivalDivider;
+let observeSync, useArrivalDivider, renderBotInvite;
 export const useCallback = fn => fn, useRef = current => ({ current });
 export const useMemo = fn => fn(), useLayoutEffect = fn => fn();
 export function useState(initial) {
@@ -112,6 +112,7 @@ before(async () => {
     ({ prepareAttachments } = await import('../draftMedia.ts'));
     ({ inboxReceipt, receiptFor } = await import('../receipt.ts'));
     ({ useMailbox, foregroundLease } = await import('../useMailbox.ts'));
+    ({ useBotInvite: renderBotInvite } = await import('../useBotInvite.ts'));
     ({ useDesktopPresence } = await import('../desktopPresence.ts'));
     ({ useUpload, useDownload } = await import('../useUpload.ts'));
     ({ setDebugMode } = await import('../debugMode.ts'));
@@ -2445,6 +2446,109 @@ test('creating with bots retries the same reviewed operation and never falls bac
   mail.applyPage(device, botPage);
   await assert.rejects(groups.create([], 'Trip', undefined, selection), /review/);
   assert.equal(writes.length, 2);
+});
+
+test('existing group review separates hosting, membership, posting and tab access', async () => {
+  const bot = { ...scout, bot: { ...scout.bot, profileVersion: 4, groupCreation: 'approve', groupCreationVersion: 4 } };
+  const target = { ...room, group: { ...room.group, botAdditionRevision: 'roster' } };
+  const calls = [];
+  const bots = { addToGroup: async (...args) => { calls.push(args); } };
+  selection = {};
+  const review = (contact = bot, group = target) =>
+    renderBotInvite({ account, bots, contacts: [contact, group] }, { bot, target });
+  assert.equal(review().allowUpdates, false);
+  assert.equal(review().canAllowUpdates, true);
+  assert.match(review().explanation, /this group only/);
+  assert.match(review().explanation, /Trails/);
+  assert.match(review().updatesHint, /separate approval/);
+  review().setUpdates(true);
+  assert.equal(review().allowUpdates, true);
+  for (const changed of [
+    review({ ...bot, bot: { ...bot.bot, operator: 'New operator' } }),
+    review(bot, { ...target, group: { ...target.group, botAdditionRevision: 'other' } }),
+    review(bot, room),
+  ]) {
+    assert.equal(changed.eligible, false);
+    assert.equal(changed.allowUpdates, false);
+    await assert.rejects(changed.confirm(), GroupCreationError);
+  }
+  review().reset();
+  assert.equal(calls.length, 0);
+  await review().confirm();
+  const choice = { id: scout.id, operator: 'Trails', accessRevision: 'one', profileVersion: 4, allowGroup: true, allowUpdates: false };
+  assert.deepEqual(calls[0], [bot.id, room.id, { botAdditionRevision: 'roster', bot: choice }]);
+  review().setUpdates(true);
+  await review().confirm();
+  assert.deepEqual(calls[1][2].bot, { ...choice, allowUpdates: true });
+  assert.equal(review().allowUpdates, false);
+  const guest = { ...scout, bot: { ...scout.bot, groupCreation: 'allowed', groupCreationVersion: 4 } };
+  const assigned = () => renderBotInvite({ account, bots, contacts: [guest, target] }, { bot: guest, target });
+  assigned().setUpdates(true);
+  assert.equal(assigned().canAllowUpdates, false);
+  await assigned().confirm();
+  assert.deepEqual(calls[2][2].bot, { ...choice, allowGroup: false });
+  const legacy = renderBotInvite({ account, bots, contacts: [bot, room] }, { bot, target: room });
+  assert.equal(legacy.canAllowUpdates, false);
+  assert.doesNotMatch(legacy.explanation, /this group only/);
+  await legacy.confirm();
+  assert.deepEqual(calls[3], [bot.id, room.id]);
+});
+
+test('adding to an existing group retries only the reviewed action after a lost callback', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const bot = { ...scout, bot: { ...scout.bot, profileVersion: 4, groupCreation: 'approve', groupCreationVersion: 4 } };
+  const target = { ...room, group: { ...room.group, botAdditionRevision: 'roster' } };
+  const roster = { ...groupPage, groups: [target] };
+  mail.applyPage(device, { ...botPage, contacts: [peer, bot] });
+  mail.applyGroupPage(device, roster);
+  const reviewed = { botAdditionRevision: 'roster', bot: { id: bot.id, operator: 'Trails',
+    accessRevision: 'one', profileVersion: 4, allowGroup: true, allowUpdates: false } };
+  const writes = [];
+  let status, rosterReads = 0;
+  respond = ({ path, body }) => {
+    if (path.startsWith('/v1/sync?')) return new Promise(() => {});
+    if (path === '/v1/groups' && body.action === 'sync') {
+      rosterReads++;
+      return { status: 200, body: roster };
+    }
+    writes.push({ path, body });
+    return status ? { status, body: { ok: true, botAccessRevision: 'seat' } } : new Promise(() => {});
+  };
+  const chat = useMailbox(device, assert.fail, () => {}, {});
+  const add = selection => chat.bots.addToGroup(bot.id, room.id, selection);
+  await assert.rejects(add(), /changed/);
+  await assert.rejects(add({ ...reviewed, botAdditionRevision: 'previous' }), /changed/);
+  await assert.rejects(add({ ...reviewed, bot: { ...reviewed.bot, operator: 'Previous' } }), /changed/);
+  const first = assert.rejects(add(reviewed), /confirm/);
+  await assert.rejects(add(reviewed), /in progress/);
+  t.mock.timers.tick(17_000);
+  await first;
+  assert.equal(writes.length, 1);
+  const { requestId } = writes[0].body;
+  assert.ok(requestId);
+  assert.deepEqual(writes[0], { path: '/v1/groups', body: { action: 'addBot', group: room.id, requestId, ...reviewed } });
+  status = 503;
+  await assert.rejects(add(reviewed), /reach/);
+  status = 200;
+  await add(reviewed);
+  assert.deepEqual(writes, Array(3).fill(writes[0]));
+  for (const [code, pattern] of [[403, /owner/], [409, /already/], [412, /changed/], [422, /support/],
+    [428, /permission/], [429, /limit/], [400, /Update/], [500, /confirm/]]) {
+    status = code;
+    const before = rosterReads;
+    await assert.rejects(add(reviewed), error => error instanceof GroupCreationError && pattern.test(error.message));
+    if (code === 412) {
+      await setImmediate();
+      assert.ok(rosterReads > before);
+    }
+  }
+  status = 200;
+  await add({ ...reviewed, bot: { ...reviewed.bot, allowUpdates: true } });
+  assert.notEqual(writes.at(-1).body.requestId, writes.at(-2).body.requestId);
+  assert.equal(writes.at(-1).body.bot.allowUpdates, true);
+  assert.ok(writes.every(w => w.path === '/v1/groups' && w.body.action === 'addBot'));
+  mail.applyGroupPage(device, groupPage);
+  await assert.rejects(add(reviewed), /changed/);
 });
 
 test('only confirmed group grants use the bot route, retries reuse the request and a stale sync cannot undo a block', async t => {

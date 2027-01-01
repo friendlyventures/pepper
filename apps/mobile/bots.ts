@@ -66,9 +66,8 @@ export function botDelivery(person: Person, message?: Pick<Message, 'status' | '
 // Never infer access from a DM, group seat, or owner status alone.
 export function canSelectGroupBot(person: Person) {
   const { bot } = person;
-  return !!bot?.assigned && !bot.blocked && !bot.pilot && !person.deleted && !person.saved && !person.group &&
-    ['new', 'connected', 'offline'].includes(bot.status) &&
-    typeof bot.operator === 'string' && !!bot.accessRevision && !!bot.groupCreationVersion && Number.isSafeInteger(bot.groupCreationVersion) && bot.groupCreationVersion > 0 &&
+  return availableContact(person) && typeof bot?.operator === 'string' &&
+    !!bot.groupCreationVersion && Number.isSafeInteger(bot.groupCreationVersion) && bot.groupCreationVersion > 0 &&
     (bot.profileVersion === undefined || bot.profileVersion === bot.groupCreationVersion) &&
     (bot.groupCreation === 'allowed' || (bot.groupCreation === 'approve' && !!editableBotVersion(person)));
 }
@@ -80,16 +79,94 @@ export function currentGroupBotChoice(person: Person | undefined, choice: GroupB
     (choice.allowUpdates === false || (choice.allowUpdates === true && !!editableBotVersion(person)));
 }
 
-// Only a saved contact can grant a new, independent group authorization.
-// A roster entry alone is never evidence of assignment.
-export function canAddBot(person: Person, destination: Person, localId: string) {
-  const { bot, id } = person;
+export function groupBotChoice(person: Person, allowUpdates = false): GroupBotChoice | undefined {
+  const { bot } = person;
+  if (!canSelectGroupBot(person) || !bot?.accessRevision || !bot.groupCreationVersion ||
+      (allowUpdates && !editableBotVersion(person))) return;
+  return {
+    id: person.id, operator: bot.operator, profileVersion: bot.groupCreationVersion,
+    accessRevision: bot.accessRevision, allowGroup: bot.groupCreation === 'approve', allowUpdates,
+  };
+}
+
+// A seat in another group is not a direct contact. Older nodes can still
+// add a previously permitted bot, but cannot extend access in this dialog.
+function availableContact({ bot, saved, group, deleted }: Person) {
+  return !!bot?.assigned && !!bot.accessRevision && !bot.blocked && !bot.pilot && !deleted && !saved && !group &&
+    ['new', 'connected', 'offline'].includes(bot.status);
+}
+
+function hasRoom({ id }: Person, destination: Person, localId: string) {
   const { group } = destination;
-  if (!bot?.assigned || bot.blocked || person.deleted || destination.deleted ||
-      !group || group.creator !== localId || !['new', 'connected', 'offline'].includes(bot.status)) return false;
+  if (!group || destination.deleted || group.creator !== localId) return false;
   const { members, pending = [] } = group;
   return members.length + pending.length < 10 &&
     !members.some(p => p.id === id) && !pending.some(p => p.id === id);
+}
+
+export function canAddBot(person: Person, destination: Person, localId: string) {
+  const revision = destination.group?.botAdditionRevision;
+  return hasRoom(person, destination, localId) && (revision === undefined
+    ? availableContact(person)
+    : typeof revision === 'string' && !!revision && canSelectGroupBot(person));
+}
+
+export function botInviteRestriction(person: Person, contacts: Person[], localId: string) {
+  if (!availableContact(person) || person.bot?.groupCreation !== undefined ||
+      !contacts.some(p => p.group?.botAdditionRevision && hasRoom(person, p, localId))) return;
+  return 'This contact isn’t available for groups. Ask its operator to check group access.';
+}
+
+export function groupBotReview({ name, bot }: Person, approval: boolean) {
+  const audience = approval ? 'Allow ' + name + ' in this group only. Everyone here will see it.'
+    : 'Everyone here will see ' + name + '.';
+  return {
+    explanation: audience + ' It receives mentions, replies and reactions to its posts, but can’t read past messages or attachments. ' +
+      (bot?.operator || 'An external operator') + ' runs ' + name + ' and may process this data outside Pepper, including with AI.',
+    updatesHint: 'Let ' + name + ' post without a mention or reply. Shared tabs need this and separate approval.',
+    confirmLabel: approval ? 'Approve and add' : 'Add to group',
+  };
+}
+
+export function reviewPair(chat: ChatsProps, id: string, group: string) {
+  const bot = chat.contacts.find(p => p.id === id);
+  const target = chat.contacts.find(p => p.id === group);
+  if (chat.bots && bot && target && canAddBot(bot, target, chat.account.id)) return { bot, target };
+}
+
+export function sameReview(choice: ReturnType<typeof reviewPair>, current: ReturnType<typeof reviewPair>) {
+  if (!choice || !current) return false;
+  const before = choice.bot.bot;
+  const after = current.bot.bot;
+  return choice.bot.id === current.bot.id && choice.target.id === current.target.id &&
+    choice.bot.name === current.bot.name && choice.target.name === current.target.name &&
+    before?.operator === after?.operator && before?.accessRevision === after?.accessRevision &&
+    before?.profileVersion === after?.profileVersion && before?.groupCreation === after?.groupCreation &&
+    before?.groupCreationVersion === after?.groupCreationVersion &&
+    choice.target.group?.creator === current.target.group?.creator &&
+    choice.target.group?.botAdditionRevision === current.target.group?.botAdditionRevision &&
+    choice.target.group?.botAccessRevision === current.target.group?.botAccessRevision;
+}
+
+// The legacy endpoint used the same conflict for missing group approval,
+// an incompatible member and an unreachable node. Never infer which one.
+export function botInviteFailure(status: number | undefined, reviewed: boolean, owner: boolean) {
+  if (status === 401 || status === 410) return 'This session has ended. Reconnect to your node.';
+  if (status === 403) return 'Only the group owner can add an assigned contact. Check group ownership and contact access.';
+  if (status === 429) return 'Check the group size limit, including pending invitations.';
+  if (status === 400 || status === 404) return 'Update your node and review group access again.';
+  if (!reviewed && status === 409) {
+    const access = owner ? 'Open Manage node → Bots, choose this bot and check Edit access for this group.' : 'Ask the operator to check group access.';
+    return access + ' Members’ and invitees’ nodes must be online and up to date.';
+  }
+  if (reviewed) {
+    if (status === 428) return 'This contact needs permission for this group. Go back and review access again.';
+    if (status === 412) return 'The contact or group changed. Go back and review access again.';
+    if (status === 409) return 'This contact may already be in the group. Check the members before trying again.';
+    if (status === 422) return 'A member’s or invitee’s node doesn’t support this request. Ask them to update Pepper Node.';
+    if (status === 503) return 'Couldn’t reach a member’s or invitee’s node. Try again when their node is online.';
+  }
+  return 'Couldn’t confirm the addition. Check the group and your connection before trying again.';
 }
 
 // A saved contact and a group seat have independent permissions.

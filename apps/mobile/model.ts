@@ -1,4 +1,4 @@
-type GroupInfo = { creator: string; members: Person[]; title?: string; pending?: Person[]; photoVersion?: number; botAccessRevision?: string; voiceTranscriptGrant?: string };
+type GroupInfo = { creator: string; members: Person[]; title?: string; pending?: Person[]; photoVersion?: number; botAccessRevision?: string; botAdditionRevision?: string; voiceTranscriptGrant?: string };
 export type GroupBotPosting = { grant: string; destinationId: string | null };
 export type BotProfile = {
   // Advertised only on the hosting owner's direct contact, never a group seat.
@@ -29,7 +29,7 @@ export type BotActions = {
   editProfile?: (id: string, edit: BotProfileEdit) => Promise<void>;
   setPosting: (id: string, group: string, reviewed: GroupBotPosting, enabled: boolean) => Promise<void>;
   block: (id: string, blocked: boolean) => Promise<void>;
-  addToGroup: (id: string, group: string) => Promise<void>;
+  addToGroup: (id: string, group: string, reviewed?: GroupBotInvite) => Promise<void>;
 };
 export type Group = Person & { group: GroupInfo };
 export type GroupInvite = { id: string; name: string; inviter: Person };
@@ -46,6 +46,7 @@ export type GroupBotChoice = {
   allowGroup: boolean;
   allowUpdates: boolean;
 };
+export type GroupBotInvite = { botAdditionRevision: string; bot: GroupBotChoice };
 export type GroupBotSelection = { requestId: string; bots: GroupBotChoice[] };
 export class GroupCreationError extends Error {}
 export type GroupActions = {

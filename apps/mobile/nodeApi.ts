@@ -2,7 +2,6 @@ import { requireNativeModule } from 'expo';
 import { toByteArray } from 'base64-js';
 
 import { contactLink } from './contactLink';
-import type { ContactInvitation, NodePath } from './model';
 import type { PendingContact } from './groupContact';
 import type { DesktopPlatform } from './desktopLink';
 import type { NodeLink } from './nodeLink';
@@ -12,7 +11,7 @@ import { isLargeVideo, pairedRequest } from './mediaSupport';
 import { maxVideoBytes, outgoingMediaInfo } from './model';
 import type { Inbox, ReactionAlert } from './pushInbox';
 import { isGroupId } from './groups';
-import type { BotProfileEdit, ChatAttachment, ChatImage, ContactChange, DeleteScope, Device, Group, GroupBotPosting, GroupBotSelection, GroupInvite, LinkPreview, MediaInfo, Person, Mention, Message, MessageRef, PersonInvite } from './model';
+import type { BotProfileEdit, ChatAttachment, ChatImage, ContactChange, ContactInvitation, DeleteScope, Device, Group, GroupBotInvite, GroupBotPosting, GroupBotSelection, GroupInvite, LinkPreview, MediaInfo, Person, Mention, Message, MessageRef, NodePath, PersonInvite } from './model';
 import { accountDevice, irohId, validDisplayName } from './pairing';
 import { createPasskey, expectedAccountId, getPasskey, PasskeyError } from './passkeys';
 import type { ObserveTransfer } from './transfers';
@@ -243,7 +242,8 @@ async function dispatch<T>(id: string, path: string, token?: string, body?: obje
     (path === '/v1/messages/image' && body && 'largeFile' in body) ||
     (path === '/v1/groups' && body && 'action' in body &&
       (body.action === 'sync' || body.action === 'photo' || body.action === 'read' || body.action === 'delivered' ||
-        body.action === 'createWithBots' || body.action === 'reaction' || body.action === 'preview' || (body.action === 'send' && !('image' in body && body.image))));
+        body.action === 'createWithBots' || body.action === 'addBot' || body.action === 'reaction' || body.action === 'preview' ||
+        (body.action === 'send' && !('image' in body && body.image))));
   // Call sync has its own serial queue. Use the same bridge grace period
   // after the native deadline so a missing callback cannot block later rings.
   // Never infer failure of an answer, hangup or other decision from this timer.
@@ -400,7 +400,18 @@ export async function blockBot(device: Device, id: string, blocked: boolean) {
   return result.accessRevision;
 }
 
-export async function addGroupBot(device: Device, id: string, group: string, requestId: string, accessRevision: string) {
+export async function addGroupBot(device: Device, id: string, group: string, requestId: string, accessRevision: string, reviewed?: GroupBotInvite) {
+  if (reviewed) {
+    // Older nodes must reject the whole decision, never silently add a seat
+    // without applying the hosting and posting choices the owner reviewed.
+    const result = await request<{ ok: boolean; botAccessRevision: string }>(device.url, '/v1/groups', device.token, {
+      action: 'addBot', group, requestId, botAdditionRevision: reviewed.botAdditionRevision, bot: reviewed.bot,
+    });
+    if (result?.ok !== true || typeof result.botAccessRevision !== 'string' || !result.botAccessRevision) {
+      throw new Error('Couldn’t confirm group access.');
+    }
+    return;
+  }
   const result = await request<{ ok: boolean }>(device.url, '/v1/bots/group', device.token, { id, group, requestId, accessRevision });
   if (result?.ok !== true) throw new Error('Couldn’t confirm bot membership.');
 }

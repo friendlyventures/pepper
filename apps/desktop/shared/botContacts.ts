@@ -2,6 +2,7 @@ import { botDelivery, botVoiceNotice, canAddBot, canSelectGroupBot, canSendBotPh
 import type { ChatsProps, Message, Person } from '../../mobile/model';
 import type { Draft } from './composer';
 
+export { reviewPair, sameReview } from '../../mobile/bots';
 export { newChatContacts } from '../../mobile/screens/recipients.ts';
 
 export function groupChoices(chat: ChatsProps, target: Person | undefined, selected: string[]) {
@@ -71,17 +72,4 @@ export function deliveryCaption(peer: Person, message: Message, label: string) {
 
 export function botSearchHit(person: Person, message?: Message) {
   return !!(person.bot || message?.botAuthorName || person.group?.members.some(p => p.id === message?.sender && p.bot));
-}
-
-export function reviewPair(chat: ChatsProps, id: string, group: string) {
-  const bot = chat.contacts.find(p => p.id === id);
-  const target = chat.contacts.find(p => p.id === group);
-  if (chat.bots && bot?.bot?.accessRevision && target && canAddBot(bot, target, chat.account.id)) return { bot, target };
-}
-
-export function sameReview(choice: ReturnType<typeof reviewPair>, current: ReturnType<typeof reviewPair>) {
-  return !!(choice && current && choice.bot.id === current.bot.id && choice.target.id === current.target.id &&
-    choice.bot.name === current.bot.name && choice.target.name === current.target.name &&
-    choice.bot.bot?.operator === current.bot.bot?.operator &&
-    choice.bot.bot?.accessRevision === current.bot.bot?.accessRevision);
 }
