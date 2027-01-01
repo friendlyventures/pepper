@@ -157,8 +157,15 @@ fn quick_add(b: &Value) -> bool {
 }
 
 pub(crate) fn requires_instances(view: &Value) -> bool {
+    fn tile_edit(blocks: &Value) -> bool {
+        blocks.as_array().is_some_and(|list| {
+            list.iter()
+                .any(|b| b["tile"].get("edit").is_some() || tile_edit(&b["blocks"]))
+        })
+    }
     view.get("instanceOf").is_some()
         || view.get("feedbackOnly").is_some()
+        || tile_edit(&view["blocks"])
         || view["blocks"][0]["type"] == "quickAdd"
         || view["feedback"].get("selectViewId").is_some()
         || view["blocks"]
@@ -173,6 +180,8 @@ pub(crate) fn requires_instances(view: &Value) -> bool {
 struct Form<'a> {
     budget: Budget,
     quick: Option<&'a Value>,
+    tab_body: bool,
+    edits: BTreeMap<&'a str, (&'a str, bool)>,
     return_key: Option<&'a Value>,
     cursor: i64,
     segments: HashSet<&'a str>,
@@ -193,6 +202,26 @@ impl<'a> Form<'a> {
             && !list.is_empty()
             && self.budget.count <= 128
             && list.iter().all(|b| self.block(b, depth))
+    }
+
+    // An edit is a separate form scoped to one tile. Reserve its action
+    // globally, including on disabled tiles, so a button cannot bypass it.
+    fn tile_edit(&mut self, edit: &'a Value, enabled: bool) -> bool {
+        let p = &edit["prompt"];
+        let (Some(key), Some(field)) = (edit["actionId"].as_str(), p["field"].as_str()) else {
+            return false;
+        };
+        self.tab_body
+            && only(edit, &["actionId", "prompt"])
+            && id(&edit["actionId"])
+            && only(p, &["title", "label", "field", "value", "submit"])
+            && label(&p["title"])
+            && label(&p["label"])
+            && label(&p["submit"])
+            && id(&p["field"])
+            && p["value"].as_str().is_some_and(submitted_line)
+            && self.declared.insert(key)
+            && self.edits.insert(key, (field, enabled)).is_none()
     }
 
     fn block(&mut self, b: &'a Value, depth: usize) -> bool {
@@ -340,7 +369,8 @@ impl<'a> Form<'a> {
                 let Some(key) = b["actionId"].as_str() else {
                     return false;
                 };
-                if self.quick.is_some_and(|q| q["actionId"] == key) {
+                if self.quick.is_some_and(|q| q["actionId"] == key) || self.edits.contains_key(key)
+                {
                     return false;
                 }
                 self.declared.insert(key);
@@ -355,7 +385,12 @@ impl<'a> Form<'a> {
                 ) && label(&b["label"])
                     && id(&b["actionId"])
                     && b.get("tile").is_none_or(|tile| {
-                        only(tile, &["icon", "detail", "checked", "image", "mask"])
+                        only(
+                            tile,
+                            &["icon", "detail", "checked", "image", "mask", "edit"],
+                        ) && tile
+                            .get("edit")
+                            .is_none_or(|e| self.tile_edit(e, b["disabled"] != true))
                             && tile
                                 .get("mask")
                                 .is_none_or(|mask| tile.get("image").is_none() && valid_mask(mask))
@@ -556,7 +591,10 @@ pub(crate) fn requires_apps(v: &Value) -> bool {
 }
 
 fn scopes(v: &Value, invoke: Option<&super::Invoke>) -> bool {
-    let mut form = Form::default();
+    let mut form = Form {
+        tab_body: v["surface"] == "tab",
+        ..Default::default()
+    };
     form.budget.stored = invoke.is_some();
     form.cursor = v["cursor"].as_i64().unwrap_or_default();
     if v["surface"] == "tab" && v["blocks"][0]["type"] == "quickAdd" {
@@ -585,6 +623,11 @@ fn scopes(v: &Value, invoke: Option<&super::Invoke>) -> bool {
         return false;
     }
     let mut matched = invoke.is_none_or(|a| {
+        if let Some(&(field, enabled)) = form.edits.get(a.action_id.as_str()) {
+            return enabled
+                && a.fields.len() == 1
+                && a.fields.get(field).is_some_and(|s| submitted_line(s));
+        }
         if let Some(q) = form.quick
             && q["actionId"] == a.action_id
         {
@@ -597,6 +640,7 @@ fn scopes(v: &Value, invoke: Option<&super::Invoke>) -> bool {
         accepts(&form, a)
     });
     form.quick = None;
+    form.tab_body = false;
     let Some(menu) = v.get("menu") else {
         return matched;
     };

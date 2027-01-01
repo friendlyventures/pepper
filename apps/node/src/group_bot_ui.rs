@@ -53,6 +53,21 @@ fn legacy_blocks(parent: &mut Value, activity: bool) {
     }
 }
 
+// Preserve tap actions and tile artwork on peers that predate edit prompts.
+fn legacy_tab_controls(parent: &mut Value) {
+    if let Some(blocks) = parent.get_mut("blocks").and_then(Value::as_array_mut) {
+        for b in blocks {
+            if let Some(fields) = b.as_object_mut() {
+                fields.remove("submitActionId");
+                if let Some(tile) = fields.get_mut("tile").and_then(Value::as_object_mut) {
+                    tile.remove("edit");
+                }
+            }
+            legacy_tab_controls(b);
+        }
+    }
+}
+
 // Never detach an alert from its authorized tab. Worker-local names alone
 // cannot bind a notice to a bot, a new placement, or an exclusive app.
 fn notice_visible(notice: &Value, views: &[Projection]) -> bool {
@@ -305,13 +320,7 @@ impl Store {
                     {
                         feedback.remove("selectViewId");
                     }
-                    if let Some(blocks) = view.get_mut("blocks").and_then(Value::as_array_mut) {
-                        for b in blocks {
-                            if let Some(fields) = b.as_object_mut() {
-                                fields.remove("submitActionId");
-                            }
-                        }
-                    }
+                    legacy_tab_controls(&mut view);
                     if let Some(menu) = view.get_mut("menu").and_then(Value::as_array_mut) {
                         for item in menu {
                             if let Some(prompt) =

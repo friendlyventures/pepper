@@ -685,7 +685,9 @@ fn group_app_instances_keep_separate_identity_and_private_feedback() -> Result<(
     let dest = current["destinations"][0].as_str().unwrap();
     let mut tab = json!({"surface":"tab","title":"Store","fallback":"Shop","id":"shared",
         "blocks":[{"type":"quickAdd","id":"find","field":"items","actionId":"add","allowCustom":true,
-        "placeholder":"Search or add","options":[{"label":"Milk","aliases":["whole milk"]}],"recent":["Oats"]}]});
+        "placeholder":"Search or add","options":[{"label":"Milk","aliases":["whole milk"]}],"recent":["Oats"]},
+        {"type":"grid","blocks":[{"type":"button","label":"Milk","actionId":"toggle",
+        "tile":{"detail":"2 bottles","edit":{"actionId":"qty.1","prompt":{"title":"Milk","field":"qty","value":"2","label":"Quantity","submit":"Save"}}}}]}]});
     host.publish_ui(&session, &"a".repeat(64), dest, &tab, false)?;
     tab["id"] = json!("park");
     tab["title"] = json!("Picnic");
@@ -703,6 +705,21 @@ fn group_app_instances_keep_separate_identity_and_private_feedback() -> Result<(
         .find(|v| v["viewId"] == "park")
         .unwrap();
     assert_eq!(child["instanceOf"], "shared");
+    let edit_id = Uuid::new_v4();
+    let edit = |revision: i64| {
+        from_value(
+            json!({"id":child["id"],"revision":revision,"actionId":"qty.1","fields":{"qty":"4"},"requestId":edit_id}),
+        )
+    };
+    assert!(member.ui_remote_invoke(g, edit(2)?).is_err());
+    member.ui_remote_invoke(g, edit(1)?)?;
+    host.apply_group_batch(g, actor, exchange(&member, &host, g)?)?;
+    member.ui_delivered(g, edit_id)?;
+    let edited = host.next_ui_action(bot)?.unwrap();
+    assert_eq!(edited["viewId"], "park");
+    assert_eq!(edited["actionId"], "qty.1");
+    assert_eq!(edited["fields"], json!({"qty":"4"}));
+    host.ack_ui_action(&session, from_value(edited["eventId"].clone())?)?;
     let req = Uuid::new_v4();
     let tap = from_value(
         json!({"id":child["id"],"revision":1,"actionId":"add","fields":{"items":"4 pears"},"requestId":req}),
@@ -747,6 +764,10 @@ fn group_app_instances_keep_separate_identity_and_private_feedback() -> Result<(
     for p in views {
         assert_eq!(p["view"]["blocks"][0]["type"], "text");
         assert!(p["view"].get("instanceOf").is_none());
+        let button = &p["view"]["blocks"][1]["blocks"][0];
+        assert_eq!(button["actionId"], "toggle");
+        assert_eq!(button["tile"]["detail"], "2 bottles");
+        assert!(button["tile"].get("edit").is_none());
     }
     host.db
         .execute("UPDATE bot_ui_feedback SET expires=0", [])?;

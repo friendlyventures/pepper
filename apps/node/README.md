@@ -192,6 +192,8 @@ The node answers with a complete `{"type":"groupApps","destinations":[]}` snapsh
 
 Publish a quiet `ui` tab with the declared `view.id`. Single tabs use the declared name as title. Instance titles can change. Give additional tabs their own stable IDs and `instanceOf` set to the declared ID. Use the same convention on a personal target. Withdrawing any instance archives that tab alone. Withdrawing a single fixed tab retires its grant. Each audience supports at most eight controls totaling 150 KiB and each view up to 48 KiB. Workers negotiating instances receive rejection code `capacity` for the combined limit. The shared address supports neither chat posts nor app notices.
 
+With both `ui.tiles.v1` and `ui.instances.v1`, a tile button in the tab body may offer `tile.edit`. Its unique action submits exactly one named field, independent of the page form. The prompt requires `title`, `label`, `field`, `value` and `submit`. Use a trimmed nonempty line of at most 4,096 UTF-8 bytes for both the starting value and the submission. Older peers retain the tap action without editing.
+
 With `ui.instances.v1`, a tab can start with a local search and entry control. Only the committed value goes to the worker, under the specified field and action. A choice sends its optional `value` or its label. Recent choices send their exact string. Input must be a nonempty trimmed line of at most 4,096 UTF-8 bytes. Older group peers receive the tab fallback in place of this control.
 
 ```json
