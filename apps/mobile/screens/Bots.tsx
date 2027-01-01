@@ -127,9 +127,9 @@ export function BotGroupSheet({ choice, cancel, done, title, close, back, childr
 
 export const GroupTab = createContext<((view: BotView) => void) | undefined>(undefined);
 
-export function GroupAppNotice({ group, id }: { group: string; id: string }) {
+export function GroupAppNotice({ group, id, row }: { group: string; id: string; row: import('../model').Message }) {
   const choose = useContext(GroupTab);
-  const app = useGroupApp(useChat(), choose && group, id, choose);
+  const app = useGroupApp(useChat(), choose && group, id, choose, row);
   return app ? <GroupAction app={app} /> : null;
 }
 

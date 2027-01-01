@@ -161,7 +161,7 @@ function Toast({ kit, view }: Tools) {
     const timer = setTimeout(() => dismiss(), 4000);
     return () => clearTimeout(timer);
   }, [message]);
-  return <Animated.View pointerEvents="none" style={[s.toast, { bottom: bottom + 16 }]}
+  return <Animated.View pointerEvents="none" style={[s.toast, { bottom: bottom + (view.blocks[0]?.type === 'quickAdd' ? 72 : 16) }]}
     entering={FadeIn.duration(150)} exiting={FadeOut.duration(150)}>
     <Text style={s.notice}>{message}</Text>
   </Animated.View>;

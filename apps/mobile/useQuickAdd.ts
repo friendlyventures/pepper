@@ -2,16 +2,35 @@ import { useMemo, useState } from 'react';
 import type { BotBlock, BotConversation, BotView } from './botUi';
 
 type QuickAdd = Extract<BotBlock, { type: 'quickAdd' }>;
-type Suggestion = { label: string; value: string; detail?: string; recent: boolean };
+type Suggestion = {
+  label: string; value: string; detail?: string; recent: boolean;
+  amount?: string; mask?: string; custom?: boolean;
+};
 
 function normalized(value: string) {
   return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim().replace(/\s+/g, ' ');
 }
 
-// Keep the quantity while completing an item. A recent is already a full
-// entry, so never combine two amounts or silently drop its details.
-export function quickSuggestions(block: QuickAdd, text: string) {
-  const prefix = text.match(/^\s*(?:\d+(?:[.,/]\d+)?|[¼½¾])\s*(?:(?:x|×|g|kg|lb|lbs|oz|ml|l|dozen)\s+|\s+)/i)?.[0] ?? '';
+// Keep the raw quantity in the submitted line, even when the title is a
+// completion. A recent is already a full entry and can have its own amount.
+const amount = /^\s*(?:\d+\s+\d+\/\d+|\d+(?:[.,/]\d+)?|\d*[¼½¾⅓⅔])\s*(?:(?:x|×|g|kg|lbs?|oz|ml|l|gal|pt|qt|fl oz|dozen|bunch(?:es)?|bags?|boxes|box|cartons?|packs?|bottles?|cans?|jars?|pieces?|rolls?)\s+|\s+)/i;
+
+// A view is the whole boundary for artwork. Reuse a matching tile's
+// illustration without copying its callback, edit fields, or checked state.
+function illustrations(blocks: BotBlock[]) {
+  const art = new Map<string, string>();
+  function visit(items: BotBlock[]) {
+    for (const item of items) {
+      if (item.type === 'button' && item.tile?.mask) art.set(normalized(item.label), item.tile.mask);
+      if ('blocks' in item) visit(item.blocks);
+    }
+  }
+  visit(blocks);
+  return art;
+}
+
+export function quickSuggestions(block: QuickAdd, text: string, art = new Map<string, string>()) {
+  const prefix = text.match(amount)?.[0] ?? '';
   const query = normalized(text.slice(prefix.length));
   const rows: (Suggestion & { score: number })[] = [];
   function add(s: Suggestion, aliases: string[] = []) {
@@ -20,9 +39,12 @@ export function quickSuggestions(block: QuickAdd, text: string) {
       keys.some(k => k.includes(' ' + query)) ? 2 : keys.some(k => k.includes(query)) ? 3 : -1;
     if (score >= 0) rows.push({ ...s, score });
   }
-  if (!prefix) for (const value of block.recent) add({ label: value, value, recent: true });
-  if (query) for (const { label, value, detail, aliases } of block.options) {
-    add({ label: prefix + label, value: prefix + (value ?? label), detail, recent: false }, [label, ...aliases ?? []]);
+  if (!prefix) for (const value of block.recent) {
+    const qty = value.match(amount)?.[0];
+    add({ label: value.slice(qty?.length ?? 0), amount: qty?.trim(), value, recent: true }, [value]);
+  }
+  if (query || !rows.length) for (const { label, value, detail, aliases } of block.options) {
+    add({ label, amount: prefix.trim(), value: prefix + (value ?? label), detail, recent: false }, aliases);
   }
   const seen = new Set<string>();
   const result: Suggestion[] = [];
@@ -30,8 +52,15 @@ export function quickSuggestions(block: QuickAdd, text: string) {
     const key = normalized(row.value);
     if (seen.has(key)) continue;
     seen.add(key);
-    result.push(row);
-    if (result.length === 8) break;
+    const name = normalized(row.label.split(':')[0]);
+    const words = name.split(' ');
+    const mask = art.get(name) ?? art.get(words.at(-1)!) ?? art.get(words[0]) ?? art.get(words[0] + 's');
+    result.push({ ...row, mask });
+    if (result.length === (query ? 11 : 6)) break;
+  }
+  if (query && !seen.has(normalized(text))) {
+    result.push({ label: text.slice(prefix.length).trim(), amount: prefix.trim(),
+      value: text.trim(), custom: true, recent: false });
   }
   return result;
 }
@@ -48,7 +77,8 @@ export function useQuickAdd(bot: BotConversation, view: BotView, block: QuickAdd
     queue?.setDraft(value);
     setDraft({ key, text: value });
   };
-  const suggestions = useMemo(() => quickSuggestions(block, text), [block, text]);
+  const art = useMemo(() => illustrations(view.blocks ?? []), [view.blocks]);
+  const suggestions = useMemo(() => quickSuggestions(block, text, art), [block, text, art]);
   const pending = queue?.pending ?? 0;
   const disabled = !online || !queue || !view.approved || bot.loading || !!queue.error;
   return {

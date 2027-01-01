@@ -2,6 +2,7 @@ import { Plus, Search } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { BotBlock, BotConversation, BotView } from '../../../mobile/botUi';
 import { useChat } from '../../../mobile/chatContext';
+import { tileMaskUri } from '../../../mobile/tileMask';
 import { useQuickAdd } from '../../../mobile/useQuickAdd';
 
 type Props = { bot: BotConversation; view: BotView };
@@ -20,14 +21,38 @@ function Entry({ bot, view, block }: Props & { block: Catalog }) {
   const entry = useQuickAdd(bot, view, block, online);
   const hasText = !!entry.text.trim();
   function send(value?: string) {
-    if (entry.send(value)) field.current?.focus();
+    if (!entry.send(value)) return;
+    field.current?.focus();
+    setFocused(false);
   }
-  return <div className="bot-entry" onFocus={() => setFocused(true)}
+  return <div className="bot-entry"
+    onKeyDown={e => {
+      if (e.key === 'Escape' && focused) {
+        e.preventDefault();
+        e.stopPropagation();
+        field.current?.focus();
+        setFocused(false);
+      }
+    }}
     onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}>
+    {focused && !entry.error && !!entry.suggestions.length &&
+      <div className="bot-suggestions" key={entry.text}>
+        {!hasText && <small>{block.recent.length ? 'Recently used' : 'Suggestions'}</small>}
+        {entry.suggestions.map(item => <button key={item.value} type="button"
+          aria-label={['Add ' + item.label, item.amount, item.detail].filter(Boolean).join(', ')}
+          disabled={entry.disabled} onMouseDown={e => e.preventDefault()} onClick={() => send(item.value)}>
+          {item.mask ? <span className="entry-art" aria-hidden
+            style={{ maskImage: 'url(' + tileMaskUri(item.mask, '#000000') + ')' }}/> :
+            <span className="entry-initial" aria-hidden>{item.custom ? '+' : Array.from(item.label)[0]?.toUpperCase()}</span>}
+          <bdi>{item.label}</bdi>
+          {(item.amount || item.detail) && <small>{item.amount || item.detail}</small>}
+        </button>)}
+      </div>}
     <form onSubmit={e => { e.preventDefault(); if (hasText) send(); }}>
       <label><Search size={16} />
         <input ref={field} type="search" placeholder={block.placeholder} aria-label={block.placeholder}
-          autoComplete="off" spellCheck={false} value={entry.text} onChange={e => entry.setText(e.target.value)}/>
+          autoComplete="off" spellCheck={false} value={entry.text} onFocus={() => setFocused(true)} onClick={() => setFocused(true)}
+          onChange={e => { setFocused(true); entry.setText(e.target.value); }}/>
       </label>
       {hasText && <button type="submit" aria-label="Add item" disabled={entry.disabled}><Plus size={19}/></button>}
     </form>
@@ -35,12 +60,5 @@ function Entry({ bot, view, block }: Props & { block: Catalog }) {
       <button disabled={!online} onClick={entry.retry}>Retry</button>
       <button onClick={entry.discard}>Discard</button>
     </div> : !online || entry.pending > 0 ? <small role="status">{online ? entry.pending + ' pending' : 'Offline · Search only'}</small> : null}
-    {(focused || !!entry.text) && !entry.error && !!entry.suggestions.length &&
-      <div className="bot-suggestions">{entry.suggestions.map(item =>
-        <button key={item.value} aria-label={'Add ' + item.label + (item.detail ? ', ' + item.detail : '')}
-          onMouseDown={e => e.preventDefault()} disabled={entry.disabled} onClick={() => send(item.value)}>
-          <span><bdi>{item.label}</bdi>{(item.detail || item.recent) && <small>{item.detail || 'Recent'}</small>}</span>
-          <Plus size={16} />
-        </button>)}</div>}
   </div>;
 }

@@ -31,9 +31,9 @@ export function BotDialogHost({ children, dismiss }: {
 
 type Props = { bot: BotApp };
 
-function Notice({ text }: { text: string }) {
+function Notice({ text, docked }: { text: string; docked: boolean }) {
   const c = useColors();
-  return <View pointerEvents="none" style={{ position: 'absolute', bottom: 18, left: 18, right: 18, alignItems: 'center' }}>
+  return <View pointerEvents="none" style={{ position: 'absolute', bottom: docked ? 72 : 18, left: 18, right: 18, alignItems: 'center' }}>
     <Text accessibilityRole="alert" style={{ maxWidth: 400, padding: 12, fontSize: 13, fontWeight: '600',
       borderRadius: 14, overflow: 'hidden', color: c.background, backgroundColor: c.text }}>{text}</Text>
   </View>;
@@ -122,7 +122,7 @@ export function AppMenu({ bot, toolbar }: Props & { toolbar?: boolean }) {
     if (title || toast) {
       host?.({ owner, close: title ? kit.close : undefined, body: <>
         {title && <Panel bot={bot} title={title} sheetKey={sheetKey}/>}
-        {toast && <Notice text={toast.text}/>}
+        {toast && <Notice text={toast.text} docked={panel?.blocks[0]?.type === 'quickAdd'}/>}
       </> });
     } else host?.(layer => layer?.owner === owner ? undefined : layer);
   });

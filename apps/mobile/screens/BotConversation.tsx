@@ -1,3 +1,5 @@
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { QuickAdd } from './QuickAdd';
 import { useLocalSearchParams } from 'expo-router';
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -145,8 +147,8 @@ export function BotContent({ bot, view, scope, disabled, kit }: Content) {
     onAction={kit?.invoke ?? ((action, fields) => bot.invoke(view, action, fields))} onLink={kit?.open ?? openBotLink} />;
 }
 
-export function BotPage({ active, close, group, positions, ...content }: Content & {
-  active: boolean; close?: () => void; group: boolean; positions: Map<string, number>;
+export function BotPage({ active, close, group, positions, keyboardManaged, ...content }: Content & {
+  active: boolean; close?: () => void; group: boolean; positions: Map<string, number>; keyboardManaged?: boolean;
 }) {
   const { color, s, base } = useStyles();
   const { bot, view, kit } = content;
@@ -157,7 +159,8 @@ export function BotPage({ active, close, group, positions, ...content }: Content
   useEffect(() => {
     if (message && active && view.unread && AppState.currentState === 'active') bot.seen(view);
   }, [message, active, bot, view]);
-  return <><QuickAdd bot={bot} view={view} />
+  const docked = view.approved && view.surface === 'tab' && view.blocks[0]?.type === 'quickAdd';
+  const page = <>
   <ScrollView {...noScrollIndicators} ref={list} style={base.screen} keyboardShouldPersistTaps="handled"
     onContentSizeChange={() => {
       if (restored.current) return;
@@ -183,8 +186,18 @@ export function BotPage({ active, close, group, positions, ...content }: Content
       <Text style={[base.copy, { color: color.error }]} accessibilityRole="alert">{view.botName} · {kit.error}</Text>}
     <BotContent {...content} />
   </ScrollView>
+    {docked && <QuickAdd bot={bot} view={view} bottom={bottom} />}
     {kit && <BotPanels key={JSON.stringify([content.scope, view.botId, view.id])} kit={kit} view={view} />}
   </>;
+  return docked && !keyboardManaged ? <DockedPage>{page}</DockedPage> : page;
+}
+
+// The full-screen app already tracks the keyboard. Conversation tabs live
+// below the group header, so use the IME height instead of screen coordinates.
+function DockedPage({ children }: { children: React.ReactNode }) {
+  const { height } = useReanimatedKeyboardAnimation();
+  const inset = useAnimatedStyle(() => ({ flex: 1, paddingBottom: Math.max(0, -height.value) }));
+  return <Animated.View style={inset}>{children}</Animated.View>;
 }
 
 const stamp = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });

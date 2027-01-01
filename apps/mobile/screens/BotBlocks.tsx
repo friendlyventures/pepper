@@ -183,6 +183,9 @@ function Tile({ block, path, form, c, list }: Context & {
   const label = [s.label, { color: c.muted }];
   const { image, mask, icon, detail, checked } = block.tile!;
   const size = list ? 38 : 54;
+  const filled = primary && !checked;
+  const soft = block.style === 'secondary';
+  const tint = filled ? c.onPrimary : danger ? c.error : c.primary;
   const activate = () => void form.press(path, block);
   const edit = block.tile!.edit;
   const editable = !!edit && !!form.onEdit && !disabled;
@@ -210,21 +213,24 @@ function Tile({ block, path, form, c, list }: Context & {
         const touch = event.nativeEvent as {button?: number; ctrlKey?: boolean};
         if (!desktop || (!touch.button && !touch.ctrlKey)) activate();
       }} onLongPress={editable ? change : undefined}
-      style={({ pressed }) => [s.tile, (image || icon || mask) ? s.withArt : undefined, list && s.tileRow, list && edit && desktop && { paddingRight: 36 }, !disabled && s.hand, {
-        backgroundColor: checked ? c.selection : c.panel, borderColor: checked || primary || busy ? c.primary : c.line,
+      style={({ pressed }) => [s.tile, (image || icon || mask) ? s.withArt : undefined,
+        (filled || soft) && { minHeight: 100, paddingTop: 12, gap: 4, borderRadius: 12 },
+        list && s.tileRow, list && edit && desktop && { paddingRight: 36 }, !disabled && s.hand, {
+        backgroundColor: filled ? c.primary : soft ? c.selection : checked ? c.selection : c.panel,
+        borderColor: filled || busy ? c.primary : soft ? c.selection : checked ? c.primary : c.line,
         opacity: busy ? 1 : disabled ? 0.55 : pressed ? 0.7 : 1 }]}>
       {/* Native macOS image views otherwise intercept clicks on the artwork. */}
-      {(mask || image) ? <View collapsable={false} pointerEvents="none">{mask ? <TileInk mask={mask} tint={danger ? c.error : c.primary} size={list ? 30 : 40} /> :
+      {(mask || image) ? <View collapsable={false} pointerEvents="none">{mask ? <TileInk mask={mask} tint={tint} size={list ? 30 : 40} /> :
         <Image accessible={false} fadeDuration={0} resizeMode="cover" source={{ uri: 'data:image/jpeg;base64,' + image }}
         style={{ width: size, height: size, borderRadius: list ? 12 : 18 }} />}</View> :
-        icon && <Text accessible={false} numberOfLines={1} style={{ color: c.text, fontSize: list ? 25 : 34, maxWidth: '100%' }}>{icon}</Text>}
+        icon && <Text accessible={false} numberOfLines={1} style={{ color: filled ? tint : c.text, fontSize: list ? 25 : 34, maxWidth: '100%' }}>{icon}</Text>}
       <View style={[s.shrink, list && s.grow, !list && s.tileCopy]}>
-        <Text style={[s.tileTitle, { color: primary ? c.primary : danger ? c.error : c.text },
-          !list && s.center, checked && { textDecorationLine: 'line-through' }]}>{block.label}</Text>
-        {detail && <Text style={[...label, !list && s.center]}>{detail}</Text>}
+        <Text style={[s.tileTitle, { color: filled || soft ? tint : danger ? c.error : c.text },
+          !list && s.center, checked && !soft && { textDecorationLine: 'line-through' }]}>{block.label}</Text>
+        {detail && <Text style={[...label, filled && { color: tint }, !list && s.center]}>{detail}</Text>}
       </View>
-      {busy ? <ActivityIndicator size="small" color={c.primary} style={!list && s.corner} /> :
-        checked !== undefined && <View style={[s.ring, !list && s.corner, {
+      {busy ? <ActivityIndicator size="small" color={tint} style={!list && s.corner} /> :
+        checked !== undefined && !filled && !soft && <View style={[s.ring, !list && s.corner, {
           borderColor: checked ? c.primary : c.muted, backgroundColor: checked ? c.primary : c.panel }]}>
           {checked && <View style={[s.check, { borderColor: c.onPrimary }]} />}
         </View>}
@@ -234,6 +240,7 @@ function Tile({ block, path, form, c, list }: Context & {
       onFocus={() => setPencilFocus(true)} onBlur={() => setPencilFocus(false)}
       onPress={change} pointerEvents={showPencil ? 'auto' : 'none'}
       style={({ pressed }) => [s.edit, s.hand, list ? { right: 4, top: 13 } : { left: 2, top: 2 },
+        filled && { backgroundColor: c.background, borderRadius: 14 },
         { opacity: showPencil ? (pressed ? 0.55 : 1) : 0 }]}>
       <View pointerEvents="none">{glyph}</View>
     </Pressable>}
