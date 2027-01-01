@@ -156,8 +156,8 @@ export function usePhotoEditor(person: Person, update: ((photo: string | null) =
   const photo = usePhotoDraft(person, update, pickProfilePhoto, working, perform);
   const controls = update && pickProfilePhoto ? <View style={[s.row, { flexWrap: 'wrap', justifyContent: 'center' }]}>
     {!photo.editing ? <>
-      <Button label={photo.hasPhoto ? 'Change photo…' : 'Add photo…'} disabled={working} onPress={() => photo.choose?.()} />
-      {photo.hasPhoto && <Button danger label="Remove…" disabled={working} onPress={photo.remove} />}
+      <Button label={photo.hasPhoto ? 'Change photo' : 'Add photo'} disabled={working} onPress={() => photo.choose?.()} />
+      {photo.hasPhoto && <Button danger label="Remove photo" disabled={working} onPress={photo.remove} />}
     </> : <>
       <Button label="Cancel" disabled={working} onPress={photo.cancel} />
       <Button primary={!photo.removing} danger={photo.removing} label={photo.removing ? 'Remove photo' : 'Save photo'}

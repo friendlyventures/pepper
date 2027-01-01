@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 
-import { linkHost, type BotBlock } from './botBlock';
+import { returnAction, linkHost, type BotBlock, type TileEdit } from './botBlock';
 
 type Button = Extract<BotBlock, { type: 'button' }>;
 export type BotBlocksProps = {
@@ -9,6 +9,7 @@ export type BotBlocksProps = {
   seenCursor?: number;
   pending?: boolean;
   disabled?: boolean;
+  onEdit?: (label: string, edit: TileEdit, restoreFocus?: () => void) => void;
   onAction: (actionId: string, fields: Record<string, string>) => void | Promise<unknown>;
   onLink: (url: string) => void | Promise<unknown>;
 };
@@ -23,8 +24,8 @@ export function useBotFormKey(blocks: BotBlock[]) {
     function visit(items: BotBlock[]) {
       for (const item of items) {
         if ('blocks' in item) visit(item.blocks);
-        else if ('id' in item && item.type !== 'segments') inputs.push(item);
-        else if (item.type === 'button') actions.push(item.actionId);
+        else if ('id' in item && item.type !== 'segments' && item.type !== 'quickAdd') inputs.push(item);
+        else if (item.type === 'button' && !item.tile) actions.push(item.actionId);
       }
     }
     visit(blocks);
@@ -56,7 +57,7 @@ function validate(blocks: BotBlock[], values: Map<string, string>): string | und
   }
 }
 
-export function useBotBlocks({ blocks, onAction, onLink, disabled, pending, seenCursor }: BotBlocksProps) {
+export function useBotBlocks({ blocks, onEdit, onAction, onLink, disabled, pending, seenCursor }: BotBlocksProps) {
   const [values, setValues] = useState(() => new Map(fields(blocks)));
   const [review, setConfirming] = useState<{ path: string; button: Button }>();
   const confirming = (path: string, button: Button) =>
@@ -96,7 +97,11 @@ export function useBotBlocks({ blocks, onAction, onLink, disabled, pending, seen
     }
   }
   const isNew = (since?: number) => seenCursor !== undefined && since !== undefined && since > seenCursor;
-  return { values, set, press, isNew, confirming, cancel: () => setConfirming(undefined), issue, blocked, busy };
+  function submitInput(input: Extract<BotBlock, { type: 'input' }>) {
+    const action = returnAction(blocks, input);
+    if (action) void press(String(blocks.indexOf(action)), action);
+  }
+  return { values, set, onEdit, submitInput, press, isNew, confirming, cancel: () => setConfirming(undefined), issue, blocked, busy };
 }
 
 export type BotForm = ReturnType<typeof useBotBlocks>;
@@ -129,7 +134,7 @@ export function useTileGrid(cells: BotBlock[], path: string) {
     if (needle && !(label + ' ' + (tile.detail ?? '')).toLocaleLowerCase().includes(needle)) return [];
     // A shared list can repaint between pointer down and up. Retire the
     // control if a different action or item took over the same cell.
-    const key = JSON.stringify([i, button.actionId, label, tile.detail, tile.checked]);
+    const key = JSON.stringify([i, button.actionId, label, tile.detail, tile.checked, tile.edit]);
     return [{ button, path: path + '.' + i, key }];
   });
   return { visible, query, setQuery, list, setList };

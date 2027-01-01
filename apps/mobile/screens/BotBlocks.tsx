@@ -16,9 +16,10 @@ function Readable({ style, ...props }: TextProps) {
   return <Text {...props} selectable style={[style, textCursor]} />;
 }
 
-export function BotBlocks(props: BotBlocksProps) {
+const EditGlyph = React.createContext<React.ReactNode>(null);
+export function BotBlocks({ editIcon, ...props }: BotBlocksProps & { editIcon?: React.ReactNode }) {
   const key = useBotFormKey(props.blocks);
-  return <Controls key={key} {...props} />;
+  return <EditGlyph.Provider value={editIcon}><Controls key={key} {...props} /></EditGlyph.Provider>;
 }
 
 function Controls(props: BotBlocksProps) {
@@ -38,10 +39,18 @@ function itemKey(block: BotBlock, index: number) {
   return block.type === 'segments' ? 'segments:' + block.id : index;
 }
 
+function focusMacButton(button: React.ElementRef<typeof Pressable> | null) {
+  const tag = findNodeHandle(button);
+  const mac = UIManager as { dispatchViewManagerCommand(tag: number, command: string | number, args: []): void };
+  if (tag != null) mac.dispatchViewManagerCommand(tag, 'focus', []);
+}
+
 function Block({ block, path, form, c, list }: Item & Context & { list?: boolean }) {
   const label = [s.label, { color: c.muted }];
   const body = [s.body, { color: c.text }];
   switch (block.type) {
+    // The tab host pins quick entry outside the scrolling block list.
+    case 'quickAdd': return null;
     case 'article':
       return <Article block={block} path={path} form={form} c={c} />;
     case 'image':
@@ -103,6 +112,7 @@ function Block({ block, path, form, c, list }: Item & Context & { list?: boolean
         <Readable style={label}>{block.label}{block.required ? ' *' : ''}</Readable>
         <TextInput editable={!form.blocked} accessibilityLabel={block.label + (block.required ? ', required' : '')}
           value={form.values.get(block.id) ?? ''} onChangeText={v => form.set(block.id, v)}
+          onSubmitEditing={() => form.submitInput(block)}
           placeholder={block.placeholder} placeholderTextColor={c.muted} autoCapitalize="none" autoCorrect={false}
           style={[s.input, textCursor, { backgroundColor: c.background, borderColor: c.line, color: c.text }]} />
       </View>;
@@ -121,7 +131,8 @@ function Block({ block, path, form, c, list }: Item & Context & { list?: boolean
             return <Pressable key={option.id} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: form.blocked }}
               accessibilityLabel={block.label + ', ' + option.label} focusable={!form.blocked} disabled={form.blocked}
               onPress={() => form.set(block.id, option.id)}
-              style={({ pressed }) => [s.control, !form.blocked && s.hand, s.item, { backgroundColor: selected ? c.primary : c.panel,
+              style={({ pressed }) => [s.control, !form.blocked && s.hand, desktop ? s.item : s.choice,
+                { backgroundColor: selected ? c.primary : c.panel,
                 borderColor: selected ? c.primary : c.line, opacity: pressed ? 0.7 : 1 }]}>
               <Text style={[s.action, { color: selected ? c.onPrimary : c.text }]}>{option.label}</Text>
             </Pressable>;
@@ -136,33 +147,7 @@ function Block({ block, path, form, c, list }: Item & Context & { list?: boolean
       const ink = primary ? c.onPrimary : danger ? c.error : c.primary;
       const busy = form.busy === path;
       if (block.type === 'button' && block.tile && !confirming) {
-        const { image, mask, icon, detail, checked } = block.tile;
-        const size = list ? 38 : 54;
-        const activate = () => void form.press(path, block);
-        return <View style={[s.field, s.grow]}>
-          <Pressable accessibilityRole={checked === undefined ? 'button' : 'checkbox'}
-            accessibilityState={{ disabled, busy, checked }} accessibilityLabel={[block.label, detail].filter(Boolean).join(', ')}
-            focusable={!disabled} disabled={disabled} onPress={activate}
-            style={({ pressed }) => [s.tile, (image || icon || mask) ? s.withArt : undefined, list && s.tileRow, !disabled && s.hand, {
-              backgroundColor: checked ? c.selection : c.panel, borderColor: checked || primary || busy ? c.primary : c.line,
-              opacity: busy ? 1 : disabled ? 0.55 : pressed ? 0.7 : 1 }]}>
-            {mask ? <TileInk mask={mask} tint={danger ? c.error : c.primary} size={list ? 30 : 40} /> :
-              image ? <Image accessible={false} fadeDuration={0} resizeMode="cover" source={{ uri: 'data:image/jpeg;base64,' + image }}
-              style={{ width: size, height: size, borderRadius: list ? 12 : 18 }} /> :
-              icon && <Text accessible={false} numberOfLines={1} style={{ color: c.text, fontSize: list ? 25 : 34, maxWidth: '100%' }}>{icon}</Text>}
-            <View style={[s.shrink, list && s.grow, !list && s.tileCopy]}>
-              <Text style={[s.tileTitle, { color: primary ? c.primary : danger ? c.error : c.text },
-                !list && s.center, checked && { textDecorationLine: 'line-through' }]}>{block.label}</Text>
-              {detail && <Text style={[...label, !list && s.center]}>{detail}</Text>}
-            </View>
-            {busy ? <ActivityIndicator size="small" color={c.primary} style={!list && s.corner} /> :
-              checked !== undefined && <View style={[s.ring, !list && s.corner, {
-                borderColor: checked ? c.primary : c.muted, backgroundColor: checked ? c.primary : c.panel }]}>
-                {checked && <View style={[s.check, { borderColor: c.onPrimary }]} />}
-              </View>}
-          </Pressable>
-          {form.issue?.path === path && <Readable accessibilityRole="alert" style={{ color: c.error }}>{form.issue.message}</Readable>}
-        </View>;
+        return <Tile key={block.actionId} block={block} path={path} form={form} c={c} list={list}/>;
       }
       return <View style={[s.field, s.grow]}>
         {confirming && <Readable accessibilityRole="alert" style={body}>{block.confirm ?? block.label + '?'}</Readable>}
@@ -180,6 +165,80 @@ function Block({ block, path, form, c, list }: Item & Context & { list?: boolean
       </View>;
     }
   }
+}
+
+function Tile({ block, path, form, c, list }: Context & {
+  block: Extract<BotBlock, { type: 'button' }>; path: string; list?: boolean;
+}) {
+  const glyph = React.useContext(EditGlyph);
+  const editButton = React.useRef<React.ElementRef<typeof Pressable>>(null);
+  const [hover, setHover] = React.useState(false);
+  const [focused, setFocused] = React.useState(false);
+  const [pencilFocus, setPencilFocus] = React.useState(false);
+  const showPencil = hover || focused || pencilFocus;
+  const disabled = form.blocked || !!block.disabled;
+  const busy = form.busy === path;
+  const primary = block.style === 'primary';
+  const danger = block.style === 'destructive';
+  const label = [s.label, { color: c.muted }];
+  const { image, mask, icon, detail, checked } = block.tile!;
+  const size = list ? 38 : 54;
+  const activate = () => void form.press(path, block);
+  const edit = block.tile!.edit;
+  const editable = !!edit && !!form.onEdit && !disabled;
+  function change() {
+    if (!editable) return;
+    form.onEdit?.(block.label, edit, desktop ? () => focusMacButton(editButton.current) : undefined);
+  }
+  const mouse = desktop && editable ? {
+    onMouseEnter: () => setHover(true),
+    onMouseLeave: () => setHover(false),
+  } : undefined;
+  return <View collapsable={false} {...mouse} style={[s.field, s.grow]}>
+    <Pressable accessibilityRole={checked === undefined ? 'button' : 'checkbox'}
+      accessibilityState={{ disabled, busy, checked }} accessibilityLabel={[block.label, detail].filter(Boolean).join(', ')}
+      focusable={!disabled} disabled={disabled}
+      accessibilityActions={editable ? [{ name: 'edit', label: 'Edit ' + block.label }] : undefined}
+      onAccessibilityAction={editable ? event => { if (event.nativeEvent.actionName === 'edit') change(); } : undefined}
+      accessibilityHint={editable && !desktop ? 'Long press to edit' : undefined}
+      onFocus={desktop ? () => setFocused(true) : undefined} onBlur={desktop ? () => setFocused(false) : undefined}
+      onTouchStart={desktop && editable ? event => {
+        const touch = event.nativeEvent as {button?: number; ctrlKey?: boolean};
+        if (touch.button === 2 || touch.ctrlKey) change();
+      } : undefined}
+      onPress={event => {
+        const touch = event.nativeEvent as {button?: number; ctrlKey?: boolean};
+        if (!desktop || (!touch.button && !touch.ctrlKey)) activate();
+      }} onLongPress={editable ? change : undefined}
+      style={({ pressed }) => [s.tile, (image || icon || mask) ? s.withArt : undefined, list && s.tileRow, list && edit && desktop && { paddingRight: 36 }, !disabled && s.hand, {
+        backgroundColor: checked ? c.selection : c.panel, borderColor: checked || primary || busy ? c.primary : c.line,
+        opacity: busy ? 1 : disabled ? 0.55 : pressed ? 0.7 : 1 }]}>
+      {/* Native macOS image views otherwise intercept clicks on the artwork. */}
+      {(mask || image) ? <View collapsable={false} pointerEvents="none">{mask ? <TileInk mask={mask} tint={danger ? c.error : c.primary} size={list ? 30 : 40} /> :
+        <Image accessible={false} fadeDuration={0} resizeMode="cover" source={{ uri: 'data:image/jpeg;base64,' + image }}
+        style={{ width: size, height: size, borderRadius: list ? 12 : 18 }} />}</View> :
+        icon && <Text accessible={false} numberOfLines={1} style={{ color: c.text, fontSize: list ? 25 : 34, maxWidth: '100%' }}>{icon}</Text>}
+      <View style={[s.shrink, list && s.grow, !list && s.tileCopy]}>
+        <Text style={[s.tileTitle, { color: primary ? c.primary : danger ? c.error : c.text },
+          !list && s.center, checked && { textDecorationLine: 'line-through' }]}>{block.label}</Text>
+        {detail && <Text style={[...label, !list && s.center]}>{detail}</Text>}
+      </View>
+      {busy ? <ActivityIndicator size="small" color={c.primary} style={!list && s.corner} /> :
+        checked !== undefined && <View style={[s.ring, !list && s.corner, {
+          borderColor: checked ? c.primary : c.muted, backgroundColor: checked ? c.primary : c.panel }]}>
+          {checked && <View style={[s.check, { borderColor: c.onPrimary }]} />}
+        </View>}
+    </Pressable>
+    {desktop && glyph && editable && <Pressable ref={editButton} focusable accessibilityRole="button"
+      accessibilityLabel={'Edit ' + block.label} onAccessibilityTap={change}
+      onFocus={() => setPencilFocus(true)} onBlur={() => setPencilFocus(false)}
+      onPress={change} pointerEvents={showPencil ? 'auto' : 'none'}
+      style={({ pressed }) => [s.edit, s.hand, list ? { right: 4, top: 13 } : { left: 2, top: 2 },
+        { opacity: showPencil ? (pressed ? 0.55 : 1) : 0 }]}>
+      <View pointerEvents="none">{glyph}</View>
+    </Pressable>}
+    {form.issue?.path === path && <Readable accessibilityRole="alert" style={{ color: c.error }}>{form.issue.message}</Readable>}
+  </View>;
 }
 
 function TileInk({ mask, tint, size }: { mask: string; tint: string; size: number }) {
@@ -325,9 +384,7 @@ function Segments({ block, path, form, c }: Context & { block: Extract<BotBlock,
   const { fontScale } = useWindowDimensions();
   const buttons = React.useRef<(React.ElementRef<typeof Pressable> | null)[]>([]);
   function focus(index: number) {
-    const tag = findNodeHandle(buttons.current[index]);
-    const mac = UIManager as { dispatchViewManagerCommand(tag: number, command: string | number, args: []): void };
-    if (tag != null) mac.dispatchViewManagerCommand(tag, 'focus', []);
+    focusMacButton(buttons.current[index]);
   }
   return <View style={s.stack}>
     <View accessibilityRole="tablist" style={[s.segments, { backgroundColor: c.surface }]}>
@@ -443,6 +500,8 @@ const s = StyleSheet.create({
   axis: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   shrink: { flexShrink: 1 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  // Let larger labels move to the next line before wrapping inside a choice.
+  choice: { minWidth: 86, maxWidth: '100%', flexGrow: 1, flexShrink: 1 },
   item: { flexBasis: 86, flexGrow: 1, flexShrink: 1, minWidth: 0 },
   link: { flexBasis: desktop ? 116 : 130, flexGrow: 1, flexShrink: 1, minWidth: 0 },
   cell: { flexBasis: 124, flexGrow: 1, flexShrink: 1, minWidth: 0 },
@@ -452,6 +511,8 @@ const s = StyleSheet.create({
   glass: { width: 12, height: 12, marginBottom: 3, marginRight: 3, borderWidth: 1.5, borderRadius: 6 },
   handle: { width: 6, height: 1.5, position: 'absolute', bottom: -2, right: -5, transform: [{ rotate: '45deg' }] },
   modeIcon: { width: 14, height: 14, flexWrap: 'wrap', flexDirection: 'row', gap: 2, alignContent: 'space-between' },
+  edit: { position: 'absolute', width: 28, height: 28,
+    justifyContent: 'center', alignItems: 'center' },
   tile: { minWidth: 0, flexGrow: 1, minHeight: 116, alignItems: 'center', justifyContent: 'center',
     borderRadius: 15, borderWidth: 1, gap: 7, paddingTop: 14, paddingBottom: 10, paddingHorizontal: 6 },
   withArt: { justifyContent: 'flex-start', paddingTop: 17 },
@@ -473,7 +534,7 @@ const s = StyleSheet.create({
   tick: { fontSize: 11, fontWeight: '500' },
   track: { height: 7, borderRadius: 4 },
   input: { borderRadius: desktop ? 8 : 12, minHeight: desktop ? 32 : 44, borderWidth: 1,
-    fontSize: desktop ? 14 : 16, paddingHorizontal: 11, paddingVertical: desktop ? 5 : 9 },
+    fontSize: desktop ? 14 : 16, paddingHorizontal: 11, paddingVertical: desktop ? 6 : 9 },
   control: { borderWidth: StyleSheet.hairlineWidth, borderRadius: desktop ? 9 : 13, paddingVertical: desktop ? 7 : 10, minHeight: desktop ? 32 : 44,
     justifyContent: 'center', alignItems: 'center', paddingHorizontal: 10 },
   action: { textAlign: 'center', fontWeight: '600', fontSize: desktop ? 14 : 16 },

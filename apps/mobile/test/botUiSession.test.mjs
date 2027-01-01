@@ -695,3 +695,196 @@ test('unsupported, private, malformed or unapproved flags cannot take over a gro
   for (const view of views) await assert.rejects(a.app().setAppOnly(view, true));
   assert.equal(a.writes.length, 1);
 });
+
+test('revoking a group app discards its cached tab and late response without affecting other tabs', async () => {
+  const room = (enabled = true, revision = 'old') => ({ ...group, group: { ...group.group, members: [
+    { ...bot, bot: { ...bot.bot, groupApp: { enabled, revision, viewId: 'shared' } } },
+  ] } });
+  const app = { ...tab, id: 'shared', viewId: 'shared', canApprove: false, groupAppRevision: 'old' };
+  const page = { ok: true, ack: 0, selected: app.id, revision: 1, views: [tab, app] };
+  const held = Promise.withResolvers();
+  const phone = client('phone', () => page, room());
+  await phone.wake(1);
+  assert.equal(phone.app().selected.id, app.id);
+  const desktop = client('desktop', () => held.promise, room(), new Map(phone.disk));
+  assert.equal(desktop.app().selected.id, app.id);
+  await desktop.wake(1);
+  await desktop.wake(1, [room(false, 'revoked')]);
+  assert.deepEqual(desktop.app().tabs.map(v => v.id), [tab.id]);
+  assert.equal(desktop.app().selected, undefined);
+  await desktop.wake(1, [room(true, 'new')]);
+  held.resolve(page);
+  await setImmediate();
+  assert.deepEqual(desktop.app().tabs.map(v => v.id), [tab.id]);
+  const restarted = client('desktop', () => page, room(true, 'new'), desktop.disk);
+  assert.deepEqual(restarted.app().tabs.map(v => v.id), [tab.id]);
+  page.views[1] = { ...app, id: 'regranted', groupAppRevision: 'new' };
+  page.revision++;
+  await restarted.wake(2, [room(true, 'new')]);
+  assert.deepEqual(restarted.app().tabs.map(v => v.id), [tab.id, 'regranted']);
+  assert.equal(restarted.app().selected, undefined);
+});
+
+test('Allow tab opens the confirmed tab once, even from Chat, only on the approving device', async () => {
+  const page = { ok: true, ack: 0, selected: null, revision: 1, views: [{ ...tab, approved: false }] };
+  const a = client('mac', cmd => {
+    if (cmd.action === 'approve') {
+      page.views = [tab];
+      page.revision++;
+    }
+    return page;
+  }, group);
+  const b = client('tablet', () => page, group);
+  await a.wake(1);
+  a.focus();
+  b.focus();
+  await a.app().approve(a.app().approvals[0], true);
+  await b.wake(2);
+  assert.equal(b.app().tabVisit, undefined);
+  const visit = a.app().tabVisit;
+  assert.equal(visit.view.id, tab.id);
+  assert.equal(visit.consume(), true);
+  assert.equal(visit.consume(), false);
+  assert.equal(client('mac', assert.fail, group, a.disk).app().tabVisit, undefined);
+});
+
+test('declared pending tab leaves one review, legacy and unrelated approvals stay available', async () => {
+  const room = { ...group, group: { ...group.group, botAdditionRevision: 'rev', members: [{ ...bot, bot: {
+    ...bot.bot, posting: { grant: 'seat', destinationId: null },
+    groupApp: { enabled: false, revision: 'grant', name: 'Shared', description: '', viewId: tab.viewId },
+  } }] } };
+  const pending = { ...tab, approved: false };
+  const other = { ...pending, id: 'other', viewId: 'other' };
+  const page = { ok: true, ack: 0, selected: null, revision: 1, views: [pending, other] };
+  const a = client('phone', () => page, room);
+  await a.wake(1);
+  assert.deepEqual(a.app().approvals.map(v => v.id), [other.id]);
+  assert.deepEqual(a.app().pendingGroupApps.map(v => v.id), [tab.id]);
+  await a.wake(1, [group]);
+  assert.deepEqual(a.app().approvals.map(v => v.id), [tab.id, other.id]);
+});
+
+test('new instance feedback visits only the initiating tab family and never surfaces a private keyboard', async () => {
+  for (const scenario of ['member', 'personal', 'elsewhere', 'wrong family', 'wrong request', 'pending', 'leave', 'ordinary keyboard']) {
+    const direct = scenario === 'personal';
+    const source = { ...tab, canApprove: false, title: 'Market' };
+    const list = { ...source, title: 'Groceries', id: 'two', viewId: 'second',
+      instanceOf: scenario === 'wrong family' ? 'else' : source.viewId, approved: scenario !== 'pending' };
+    const requestId = '10000000-0000-4000-8000-000000000001';
+    const page = { ok: true, ack: 0, selected: source.id, revision: 1, views: [source] };
+    const peer = direct ? bot : group;
+    const a = client('phone', () => page, peer, new Map(), () => requestId);
+    const b = client('mac', () => page, peer);
+    await a.wake(1);
+    await b.wake(1);
+    const leave = a.focus();
+    b.focus();
+    const events = [];
+    await a.app().invoke(source, 'create', {}, feedback => events.push(feedback));
+    if (scenario === 'elsewhere') a.app().select();
+    if (scenario === 'leave') leave();
+    const feedback = { requestId: scenario === 'wrong request' ? requestId.replace(/1$/, '2') : requestId,
+      text: 'List created', kind: 'toast', selectViewId: list.viewId };
+    const keyboard = { ...source, surface: 'keyboard', private: true, id: 'feedback', viewId: 'feedback',
+      feedbackOnly: scenario === 'ordinary keyboard' ? undefined : true, blocks: [{ type: 'text', text: 'Receipt' }], feedback };
+    page.views = direct ? [{ ...source, feedback }, list] : [source, list, keyboard];
+    page.revision++;
+    await a.wake(2);
+    await b.wake(2);
+    assert.equal(a.app().tabVisit?.view.id, ['member', 'personal'].includes(scenario) ? list.id : undefined, scenario);
+    assert.equal(b.app().tabVisit, undefined);
+    if (scenario !== 'ordinary keyboard') {
+      assert.deepEqual(a.app().keyboards, []);
+      assert.deepEqual(b.app().keyboards, []);
+      assert.ok(!a.disk.get(peer.id).includes('Receipt'));
+    }
+    assert.ok(!a.disk.get(peer.id).includes(requestId));
+    if (scenario === 'member' || direct) {
+      assert.deepEqual(events, [feedback]);
+      const visit = a.app().tabVisit;
+      assert.ok(visit.consume() && visit.local);
+      a.app().select(visit.view, visit.local);
+      assert.equal(a.app().selected.id, list.id);
+      assert.equal(b.app().selected.id, source.id);
+      assert.equal(client('restore', assert.fail, peer, a.disk).app().selected.id, source.id);
+      assert.ok(!a.writes.some(w => w.action === 'select'));
+    }
+  }
+});
+
+const field = { type: 'quickAdd', id: 'find', actionId: 'add', field: 'items', placeholder: 'Search',
+  options: [{ label: 'Milk', aliases: ['dairy'] }], recent: ['Oats'], allowCustom: true };
+
+test('quick add retains local drafts across switches and serializes exact envelopes on lost response', async () => {
+  const root = { ...tab, blocks: [field] };
+  const second = { ...root, id: 'two', viewId: 'list.2', instanceOf: root.viewId };
+  const page = { ok: true, ack: 0, selected: tab.id, revision: 1, views: [root, second] };
+  const sent = [];
+  const held = Promise.withResolvers();
+  const a = client('mobile', async cmd => {
+    if (cmd.action === 'invoke') {
+      sent.push(cmd);
+      if (sent.length === 1) await held.promise;
+      page.revision++;
+      page.views = [{ ...root, revision: page.revision, title: 'Renamed' }, second];
+    } else if (cmd.action === 'select') page.ack = cmd.seq;
+    return page;
+  }, group);
+  await a.wake(1);
+  const input = (i = 0) => a.app().quickAdd(a.app().tabs[i]);
+  input().setDraft('unsent private typing');
+  a.app().select(second);
+  assert.equal(input(1).draft, '');
+  assert.equal(input().draft, 'unsent private typing');
+  assert.equal(a.disk.get(group.id).includes('unsent private'), false);
+  assert.equal(input().send(''), false);
+  assert.equal(input().send('line\nbreak'), false);
+  assert.equal(input().send('2 gal milk'), true);
+  assert.equal(input().send('oats'), true);
+  assert.equal(input().pending, 2);
+  assert.equal(sent.length, 1);
+  page.revision = 2;
+  page.views[0] = { ...root, revision: 2, title: 'New title' };
+  held.reject(new Error('lost response'));
+  await setImmediate();
+  assert.match(input().error, /2 gal milk/);
+  assert.equal(sent.length, 1);
+  assert.equal(input().draft, 'unsent private typing');
+  input().retry();
+  input().retry();
+  await setImmediate();
+  assert.equal(sent.length, 3);
+  assert.deepEqual(sent[1], sent[0]);
+  assert.equal(sent[2].revision, 3);
+  assert.notEqual(sent[2].requestId, sent[1].requestId);
+  assert.deepEqual(sent[2].fields, { items: 'oats' });
+  assert.equal(input().pending, 0);
+  assert.equal(a.disk.get(group.id).includes('2 gal milk'), false);
+  const stale = input();
+  await a.wake(5, []);
+  assert.equal(stale.send('do not send'), false);
+});
+
+test('queued additions never move to another instance or an updated field, even with matching display text', async () => {
+  const page = { ok: true, ack: 0, selected: tab.id, revision: 1, views: [{ ...tab, blocks: [field] }] };
+  const held = Promise.withResolvers();
+  const a = client('mobile', async cmd => {
+    if (cmd.action === 'invoke') await held.promise;
+    return page;
+  }, group);
+  await a.wake(1);
+  const input = () => a.app().quickAdd(a.app().tabs[0]);
+  input().setDraft('private');
+  input().send('milk');
+  input().send('oats');
+  page.revision++;
+  page.views = [{ ...tab, revision: 2, blocks: [{ ...field, field: 'changed' }] }];
+  held.resolve();
+  await setImmediate();
+  assert.equal(input().draft, '');
+  assert.match(input().error, /oats/);
+  input().retry();
+  assert.equal(a.writes.filter(w => w.action === 'invoke').length, 1);
+  input().discard();
+  assert.equal(input().pending, 0);
+});

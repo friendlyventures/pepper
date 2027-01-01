@@ -1,5 +1,8 @@
-type GroupInfo = { creator: string; members: Person[]; title?: string; pending?: Person[]; photoVersion?: number; botAccessRevision?: string; voiceTranscriptGrant?: string };
+type GroupInfo = { creator: string; members: Person[]; title?: string; pending?: Person[]; photoVersion?: number; photoRevision?: string; photoBot?: string; botAccessRevision?: string; botAdditionRevision?: string; voiceTranscriptGrant?: string };
 export type GroupBotPosting = { grant: string; destinationId: string | null };
+export type GroupApp = { name: string; description: string; viewId: string; revision: string; enabled?: boolean; instances?: true;
+  creation?: { label: string; placeholder: string; submit: string } };
+export type GroupAppSetup = { group: string; id: string; grant: string; botAdditionRevision: string; groupApp: string; enabled: boolean; initialName?: string };
 export type BotProfile = {
   // Advertised only on the hosting owner's direct contact, never a group seat.
   ownerPhotos?: boolean;
@@ -8,6 +11,9 @@ export type BotProfile = {
   // Eligible direct contacts, including non-hosts with existing group access.
   groupCreation?: 'approve' | 'allowed';
   groupCreationVersion?: number;
+  // Direct declaration and group-specific authorization are distinct.
+  groupApp?: GroupApp;
+  canUseGroupPhoto?: boolean;
   posting?: GroupBotPosting;
   operator: string;
   description: string;
@@ -27,9 +33,10 @@ export type BotProfileEdit = {
 };
 export type BotActions = {
   editProfile?: (id: string, edit: BotProfileEdit) => Promise<void>;
+  setupGroupApp?: (choice: GroupAppSetup) => Promise<void>;
   setPosting: (id: string, group: string, reviewed: GroupBotPosting, enabled: boolean) => Promise<void>;
   block: (id: string, blocked: boolean) => Promise<void>;
-  addToGroup: (id: string, group: string) => Promise<void>;
+  addToGroup: (id: string, group: string, reviewed?: GroupBotInvite) => Promise<void>;
 };
 export type Group = Person & { group: GroupInfo };
 export type GroupInvite = { id: string; name: string; inviter: Person };
@@ -45,7 +52,10 @@ export type GroupBotChoice = {
   profileVersion: number;
   allowGroup: boolean;
   allowUpdates: boolean;
+  groupApp?: string;
+  initialName?: string;
 };
+export type GroupBotInvite = { botAdditionRevision: string; bot: GroupBotChoice };
 export type GroupBotSelection = { requestId: string; bots: GroupBotChoice[] };
 export class GroupCreationError extends Error {}
 export type GroupActions = {
@@ -54,6 +64,7 @@ export type GroupActions = {
   create: (members: string[], title?: string, photo?: string, selection?: GroupBotSelection) => Promise<Group>;
   respond: (group: string, accept: boolean) => Promise<void>;
   rename: (group: string, title: string) => Promise<void>;
+  useBotPhoto?: (group: string, id: string, botAdditionRevision: string, photoRevision: string) => Promise<void>;
   setPhoto: (group: string, photo: string | null) => Promise<void>;
   add: (group: string, members: string[]) => Promise<void>;
   remove: (group: string, member: string) => Promise<void>;
@@ -318,6 +329,8 @@ export const defaultQuickReactions = ['❤️', '👍', '😁', '🎉', '🤯', 
 
 export type ChatsProps = {
   botUI?: import('./botUi').BotUI;
+  /** A brief invitation to open a newly authorized app, only on this device. */
+  groupAppVisit?: { group: string; bot: string; viewId: string; revision: string; consume: () => boolean };
   composerPreviews?: import('./links/composerPreview').ComposerPreviews;
   calls?: import('./calling').CallActions;
   incomingCalls?: IncomingCalls;

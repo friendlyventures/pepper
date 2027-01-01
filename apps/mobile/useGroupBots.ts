@@ -1,10 +1,10 @@
 import { randomUUID } from 'expo-crypto';
 import { useRef, useState } from 'react';
 
-import { canSelectGroupBot, currentGroupBotChoice, editableBotVersion } from './bots';
+import { currentGroupBotChoice, editableBotVersion, groupBotChoice, groupBotReview, initialNameError, inviteApp, sameGroupApp } from './bots';
 import { GroupCreationError, type ChatsProps, type GroupActions, type GroupBotChoice, type Person } from './model';
 
-type Review = { person: Person; choice: GroupBotChoice };
+type Review = { person: Person; choice: GroupBotChoice; draft?: string };
 
 // Keep reviewed identities apart from human invitation IDs. Losing a contact
 // while this form is open must never silently drop it from the submission.
@@ -34,7 +34,7 @@ export function useGroupBots(chat: ChatsProps, creating: boolean) {
   function current({ person, choice }: Review) {
     const contact = chat.contacts.find(p => p.id === person.id);
     return creating && !!chat.bots && !!contact && currentGroupBotChoice(contact, choice) &&
-      person.name === contact.name &&
+      person.name === contact.name && sameGroupApp(person.bot?.groupApp, contact.bot?.groupApp) &&
       editableBotVersion(person) === editableBotVersion(contact);
   }
 
@@ -48,37 +48,33 @@ export function useGroupBots(chat: ChatsProps, creating: boolean) {
       setChoices(items => items.filter(item => item.choice.id !== person.id));
       return;
     }
-    const { bot } = person;
-    if (!creating || !chat.bots || !canSelectGroupBot(person) || !bot?.accessRevision || !bot.groupCreationVersion) return;
-    setPending({
-      person: { ...person, bot: { ...bot } },
-      choice: { id: person.id, operator: bot.operator, profileVersion: bot.groupCreationVersion, accessRevision: bot.accessRevision,
-        allowGroup: bot.groupCreation === 'approve', allowUpdates: false },
-    });
+    const choice = groupBotChoice(person);
+    if (!creating || !chat.bots || !person.bot || !choice) return;
+    setPending({ person: { ...person, bot: { ...person.bot } }, choice });
   }
 
   function reviewFor(item: Review) {
     const { person, choice } = item;
     const stale = !current(item);
-    const canAllowUpdates = !!editableBotVersion(person);
-    const access = choice.allowGroup ? 'Allow ' + person.name + ' in this group only. ' : '';
+    const app = inviteApp(person);
+    const canAllowUpdates = !app && !!editableBotVersion(person);
+    const nameDraft = item.draft ?? '';
+    const review = groupBotReview(person, choice.allowGroup, app);
     return {
-      person, stale, canAllowUpdates,
+      ...review, person, stale, canAllowUpdates,
+      creation: stale ? undefined : app?.creation, nameDraft, nameError: initialNameError(nameDraft),
+      setName(value: string) { if (!stale && app?.creation) setPending({ ...item, draft: value }); },
       title: 'Add ' + person.name + '?',
-      explanation: stale ? 'Access changed. Go back and review the available contacts.' :
-        access + 'Everyone in the group will see ' + person.name + '. ' +
-        'It receives new text that mentions or replies to it and reactions to its posts. ' +
-        'It can’t read other messages or attachments. Its operator, ' + (person.bot?.operator || 'an external provider') +
-        ', may process this data outside Pepper, including with AI services.',
+      explanation: stale ? 'Access changed. Go back and review the available contacts.' : review.explanation,
+      details: stale ? undefined : review.details,
       allowUpdates: choice.allowUpdates,
-      updatesHint: 'Let ' + person.name + ' post to everyone in this group without waiting for a reply or mention.',
       setUpdates(value: boolean) {
         if (!stale && canAllowUpdates) setPending({ person, choice: { ...choice, allowUpdates: value } });
       },
-      confirmLabel: choice.allowGroup ? 'Approve and add' : 'Add to group',
-      confirm() {
-        if (stale) return;
-        setChoices(items => items.some(p => p.choice.id === choice.id) ? items : [...items, item]);
+      confirm(withApp = false) {
+        const reviewed = groupBotChoice(person, choice.allowUpdates, withApp, nameDraft);
+        if (stale || !reviewed) return;
+        setChoices(items => items.some(p => p.choice.id === choice.id) ? items : [...items, { person, choice: reviewed }]);
         setPending(undefined);
       },
       cancel() { setPending(undefined); },
@@ -90,6 +86,7 @@ export function useGroupBots(chat: ChatsProps, creating: boolean) {
     section, ids: choices.map(item => item.choice.id), selected, toggle, error,
     label(id: string) {
       const choice = selected(id);
+      if (choice?.groupApp) return choice.initialName || choices.find(item => item.choice.id === id)?.person.bot?.groupApp?.name;
       return choice && (choice.allowUpdates ? 'Updates allowed' : 'Mentions and replies');
     },
     review: pending && reviewFor(pending),

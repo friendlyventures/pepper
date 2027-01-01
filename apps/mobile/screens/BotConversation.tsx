@@ -1,6 +1,7 @@
+import { QuickAdd } from './QuickAdd';
 import { useLocalSearchParams } from 'expo-router';
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AppState, Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, Keyboard, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { botDestination, type Override } from '../botPlacement';
 import { tabUnread, type BotConversation, type BotView } from '../botUi';
@@ -14,22 +15,22 @@ import { themedStyles } from './theme';
 import { noScrollIndicators } from './ui';
 
 export function useBotDestination(bot: BotConversation | undefined, jump: boolean) {
-  const { notificationVisit, botView, shareVisit } = useLocalSearchParams<{
-    notificationVisit?: string; botView?: string; shareVisit?: string;
+  const { notificationVisit, botView, shareVisit, groupAppVisit } = useLocalSearchParams<{
+    notificationVisit?: string; botView?: string; shareVisit?: string; groupAppVisit?: string;
   }>();
-  const visit = shareVisit ? 'share-' + shareVisit : notificationVisit;
+  const visit = groupAppVisit ? 'group-app-' + groupAppVisit : shareVisit ? 'share-' + shareVisit : notificationVisit;
   const [positions] = useState(() => new Map<string, number>());
   const [override, setOverride] = useState<Override>();
   const chatOnly = useCallback(() => setOverride({ visit, mode: 'chat' }), [visit]);
   if (jump && (override?.mode !== 'chat' || override.visit !== visit)) chatOnly();
-  const destination = bot && !jump ? botDestination(override, visit, shareVisit ? undefined : botView,
+  const destination = bot && !jump ? botDestination(override, visit, shareVisit && !groupAppVisit ? undefined : botView,
     bot.selected, bot.tabs, bot.messages) : undefined;
   return {
     destination, chatOnly, positions,
-    choose(tab?: BotView) {
+    choose(tab?: BotView, local?: boolean) {
       Keyboard.dismiss();
       setOverride({ visit, mode: 'preference' });
-      bot?.select(tab);
+      bot?.select(tab, local);
     },
   };
 }
@@ -39,32 +40,51 @@ export function BotTabs({ bot, selected, choose, chatUnread, kit, scope }: {
   bot: BotConversation; selected?: BotView; choose: (tab?: BotView) => void; chatUnread: boolean;
 }) {
   const { base, color, s } = useStyles();
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width < 360 || (width < 420 && fontScale > 1.15);
+  // Constrain the button to the viewport left by Chat and the actions, so
+  // the label ellipsizes instead of being cut off by the horizontal scroller.
+  const [tabWidth, setTabWidth] = useState(186);
   const choosing = kit.overlay === 'tabs';
   function dismiss() { kit.setOverlay(undefined); }
   const current = selected?.id ?? '';
-  const pinned = selected ?? bot.tabs[0];
+  const strip = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const offsets = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    strip.current?.scrollTo({ x: offsets.current.get(current) ?? 0, animated: false });
+  }, [current]);
   const extras = bot.tabs.length > 1 || !!bot.approvals.length;
   function tab(view?: BotView) {
     const id = view?.id ?? '';
     const active = current === id;
     const badge = view ? tabUnread(bot, view) : chatUnread;
     const label = view?.title ?? 'Chat';
-    return <Pressable key={id} testID={view ? 'bot-tab-' + view.id : 'bot-chat-tab'} accessibilityRole="tab"
+    return <Pressable key={id} onLayout={e => {
+      if (!view) return;
+      const x = e.nativeEvent.layout.x;
+      offsets.current.set(id, x);
+      if (active) strip.current?.scrollTo({ x, animated: false });
+    }} testID={view ? 'bot-tab-' + view.id : 'bot-chat-tab'} accessibilityRole="tab"
       accessibilityState={{ selected: active }} accessibilityLabel={view ? label + ', ' + view.botName : label}
       accessibilityValue={badge ? { text: 'Unread' } : undefined}
-      onPress={() => choose(view)} style={({ pressed }) => [s.tab, view && s.shrink, pressed && base.pressed]}>
-      <Text style={[s.tabLabel, active && s.active]} numberOfLines={1}>{label}</Text>
+      onPress={() => choose(view)} style={({ pressed }) => [
+        s.tab, compact && s.compactTab, view && tabWidth < 186 && { width: tabWidth }, pressed && base.pressed,
+      ]}>
+      <Text style={[s.tabLabel, active && s.active]} numberOfLines={1}
+        adjustsFontSizeToFit={compact} minimumFontScale={0.9}>{label}</Text>
       {badge && <View style={s.dot} />}
       {active && <View style={s.underline} />}
     </Pressable>;
   }
-  return <View style={s.strip}>
+  return <View style={[s.strip, compact && s.compactStrip]}>
     {tab()}
-    {pinned && tab(pinned)}
+    {!!bot.tabs.length && <ScrollView {...noScrollIndicators} horizontal ref={strip} style={{ flex: 1 }}
+      onLayout={e => setTabWidth(Math.min(186, e.nativeEvent.layout.width))}
+      keyboardShouldPersistTaps="handled">{bot.tabs.map(tab)}</ScrollView>}
     {extras && <Pressable accessibilityLabel="All bot tabs" accessibilityRole="button"
       onPress={() => { Keyboard.dismiss(); kit.setOverlay('tabs'); }} style={base.action}>
-      <SymbolView name={pinned ? 'chevron.down' : 'plus'} tintColor={color.primary} size={17} />
-      {(bot.approvals.length > 0 || bot.tabs.some(view => view.id !== pinned?.id && tabUnread(bot, view))) &&
+      <SymbolView name={bot.tabs.length ? 'chevron.down' : 'plus'} tintColor={color.primary} size={17} />
+      {(bot.approvals.length > 0 || bot.tabs.some(view => view.id !== current && tabUnread(bot, view))) &&
         <View style={[s.dot, s.moreDot]} />}
     </Pressable>}
     {extras && choosing && <Sheet title="Tabs" close={dismiss}>
@@ -85,7 +105,7 @@ export function BotTabs({ bot, selected, choose, chatUnread, kit, scope }: {
         </Pressable>)}
       </ScrollView>
     </Sheet>}
-    <View style={{ flex: 1 }} />
+    {!bot.tabs.length && <View style={{ flex: 1 }} />}
     {selected && <View style={s.row}>
       <Pressable accessibilityLabel={selected.alerts ? 'Mute tab notifications' : 'Enable tab notifications'}
         accessibilityRole="button" style={base.action} onPress={() => bot.alerts(selected, !selected.alerts)}>
@@ -119,7 +139,7 @@ type Content = { bot: BotConversation; view: BotView; scope: string; disabled?: 
 
 export function BotContent({ bot, view, scope, disabled, kit }: Content) {
   return <BotBlocks key={JSON.stringify([scope, view.botId, view.surface, view.id, view.private])}
-    seenCursor={kit?.seenCursor}
+    onEdit={kit?.edit} seenCursor={kit?.seenCursor}
     blocks={view.blocks} pending={kit?.pending || bot.pending === view.id}
     disabled={disabled || kit?.disabled || (!!bot.pending && bot.pending !== view.id)}
     onAction={kit?.invoke ?? ((action, fields) => bot.invoke(view, action, fields))} onLink={kit?.open ?? openBotLink} />;
@@ -137,7 +157,8 @@ export function BotPage({ active, close, group, positions, ...content }: Content
   useEffect(() => {
     if (message && active && view.unread && AppState.currentState === 'active') bot.seen(view);
   }, [message, active, bot, view]);
-  return <><ScrollView {...noScrollIndicators} ref={list} style={base.screen} keyboardShouldPersistTaps="handled"
+  return <><QuickAdd bot={bot} view={view} />
+  <ScrollView {...noScrollIndicators} ref={list} style={base.screen} keyboardShouldPersistTaps="handled"
     onContentSizeChange={() => {
       if (restored.current) return;
       restored.current = true;
@@ -218,6 +239,8 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   moreDot: { position: 'absolute', right: 7, top: 8 },
   option: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, backgroundColor: color.surface, borderRadius: 15 },
   tab: { minHeight: 44, maxWidth: 186, paddingHorizontal: 14, gap: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  compactStrip: { paddingStart: 0, paddingEnd: 0 },
+  compactTab: { minWidth: 48, paddingHorizontal: 6 },
   tabLabel: { flexShrink: 1, fontSize: 15, fontWeight: '600', color: color.muted },
   active: { color: color.primary },
   dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: color.primary },

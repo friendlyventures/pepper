@@ -114,7 +114,7 @@ export default function ChatInfo() {
   const contact = groupId ? member?.person : chat.contacts.find(person => person.id === peer);
   const bot = !groupId ? chat.botUI?.forPeer(peer) : undefined;
   const application = !!(contact?.group || contact?.bot) && !groupId && applicationMode(chat, bot);
-  const limited = member && member.kind !== 'contact';
+  const limited = member && (member.kind !== 'contact' || !!contact?.bot);
   const mute = contact && !limited ? chatMuteMenu(chat, contact) : undefined;
   const observe = application ? undefined : chat.calls?.observe;
   useFocusEffect(useCallback(() => !limited ? observe?.(peer) : undefined, [limited, observe, peer]));
@@ -196,7 +196,11 @@ export default function ChatInfo() {
         </Pressable>}
         {!group && !contact.deleted && !contact.bot && !!contact.bio &&
           <Text selectable style={s.bio}>{contact.bio}</Text>}
-        {contact.bot && <BotProfile key={contact.id} person={contact} groupId={groupId} onEdit={editor?.start} />}
+        {contact.bot && <BotProfile key={contact.id} person={contact} groupId={groupId} onEdit={editor?.start}
+          onOpen={groupId ? view => {
+            chat.botUI?.forPeer(groupId)?.select(view);
+            router.dismissTo({ pathname: '/conversation', params: { peer: groupId, botView: view.id, groupAppVisit: String(Date.now()) } });
+          } : undefined} />}
         {groupId && connection && connection !== 'unavailable' &&
           <GroupMemberAction key={groupId + peer + connection} groupId={groupId} person={contact}
             state={connection} requests={chat.requests} />}

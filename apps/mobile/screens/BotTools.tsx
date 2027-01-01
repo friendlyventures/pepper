@@ -71,7 +71,7 @@ export function BotMenu({ kit, view, remove, tab }: Tools & { remove?: () => voi
     const destructive = menu.flatMap((item, i) => 'destructive' in item && item.destructive ? [i] : []);
     if (remove) {
       destructive.push(options.length);
-      options.push('Remove tab…');
+      options.push('Remove tab');
     }
     ActionSheetIOS.showActionSheetWithOptions({
       title, options: [...options, 'Cancel'], cancelButtonIndex: options.length, destructiveButtonIndex: destructive,
@@ -101,7 +101,7 @@ export function BotMenu({ kit, view, remove, tab }: Tools & { remove?: () => voi
           </Pressable>)}
           {remove && <Pressable accessibilityRole="button" onPress={() => { dismiss(); remove(); }}
             style={[s.choice, s.divider]} android_ripple={{ color: color.selection }}>
-            <Text style={[base.title, s.error]}>Remove tab…</Text>
+            <Text style={[base.title, s.error]}>Remove tab</Text>
           </Pressable>}
         </ScrollView>
       </View>
@@ -114,7 +114,7 @@ function BotDialog({ kit, view }: Tools) {
   const { paddingLeft, paddingRight, paddingTop, bottom } = useScreen();
   const { prompt, confirmation, close, pending } = kit;
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const disabled = kit.disabled || (prompt && !kit.draft.trim());
+  const disabled = kit.disabled || (prompt && !prompt.allowEmpty && !kit.draft.trim());
   function submit() {
     if (disabled) return;
     Keyboard.dismiss();

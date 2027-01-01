@@ -1,3 +1,4 @@
+import { groupBotPhotos } from '../../../mobile/bots';
 import { AppSettings } from './BotApp';
 import { navigatePane } from './navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -217,7 +218,8 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
   const body = useRef<HTMLDivElement>(null);
   const previous = useRef<{ kind: SharedKind; scroll: number } | undefined>(undefined);
   const [kind, select] = useState<SharedKind>();
-  const mute = !kind && member !== 'member' && chatMuteMenu(chat, peer);
+  const limited = member === 'member' || !!(member && peer.bot);
+  const mute = !kind && !limited && chatMuteMenu(chat, peer);
   const muteHint = chatMuteHint(peer, !!appOnly);
   const [portrait, setPortrait] = useState<string>();
   const [draft, setDraft] = useState<string | null>();
@@ -236,7 +238,7 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
   const overview = !kind && !member && !peer.saved && !peer.deleted;
   const size = overview ? chatToolbar.profilePhoto : 42;
   const [linkError, setLinkError] = useState(false);
-  const { counts, items, more, loadMore, loading } = useSharedMedia(member === 'member' ? '' : peer.id, chat, kind);
+  const { counts, items, more, loadMore, loading } = useSharedMedia(limited ? '' : peer.id, chat, kind);
   const rows = appOnly || !open ? [] : profileCategories(counts);
   const currentJump = useRef(showInChat);
   useLayoutEffect(() => { currentJump.current = showInChat; }, [showInChat]);
@@ -261,15 +263,45 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
       },
     };
   }
+  const photos = groupBotPhotos(chat, peer);
+  const [picking, showPicker] = useState(false);
+  const linked = photos.find(option => option.selected);
+  const hasPhoto = !!peer.group?.photoVersion || !!peer.group?.photoBot;
+  const picker = <>
+    <PhotoPicker label={photos.length ? 'Choose a photo' : hasPhoto ? 'Change photo' : 'Add photo'}
+      disabled={working} perform={perform} failure="Couldn’t prepare this photo. Try another image."
+      pick={async photo => { setDraft(photo); showPicker(false); return ''; }}/>
+    {!!photos.length && <p>Link a photo to follow changes automatically. Choosing another photo ends the link.</p>}
+    {photos.map(option => option.selected ?
+      <div key={option.member.id} className="win-member"><Avatar person={option.member} size={30}/>
+        <small>Using {option.member.name}’s photo</small></div> :
+      <button key={option.member.id} className="win-member" disabled={working}
+        onClick={() => perform(async () => {
+          await option.choose();
+          showPicker(false);
+          return '';
+        }, 'Couldn’t link the photo. Check the group and try again.')}>
+        <Avatar person={option.member} size={30}/>{option.label}
+      </button>)}
+    {hasPhoto && <button className="win-action danger" disabled={working}
+      onClick={() => { setDraft(null); showPicker(false); }}>Remove photo</button>}
+  </>;
   const photoControls = !kind && groups && peer.group?.photoVersion !== undefined &&
     peer.group.members.some(member => member.id === chat.account.id) &&
     <div className="win-buttons">
-      {draft === undefined ? <>
-        <PhotoPicker label={peer.group.photoVersion ? 'Change photo…' : 'Add photo…'}
-          disabled={working} perform={perform} failure="Couldn’t prepare this photo. Try another image."
-          pick={async photo => { setDraft(photo); return ''; }}/>
-        {peer.group.photoVersion > 0 && <button className="win-action danger" disabled={working}
-          onClick={() => setDraft(null)}>Remove…</button>}
+      {draft === undefined ? !photos.length ? picker : <>
+        <button className="win-action" disabled={working} onClick={() => { clearFeedback(); showPicker(true); }}>
+          {hasPhoto ? 'Change photo' : 'Add photo'}
+        </button>
+        {linked && <small>Using {linked.member.name}’s photo</small>}
+        {picking && <Dialog data-glass="panel" aria-label="Group photo" busy={working} dismiss={() => showPicker(false)}>
+          <div className="win-form win-bot-review">
+            <h2 data-initial-focus tabIndex={-1}>Group photo</h2>
+            {picker}
+            {feedback}
+            <button className="win-action" disabled={working} onClick={() => showPicker(false)}>Cancel</button>
+          </div>
+        </Dialog>}
       </> : <>
         <button className="win-action" disabled={working} onClick={() => setDraft(undefined)}>Cancel</button>
         <button className={'win-action ' + (draft ? 'primary' : 'danger')} disabled={working}
@@ -418,11 +450,15 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
         {page.bio && <div className="win-peer-bio">Bio<div dir="auto">{page.bio}</div></div>}
         {!kind && member && groupId && messageMember && !peer.bot &&
           <GroupConnection key={groupId + ':' + peer.id} groupId={groupId} peer={peer} message={messageMember}/>}
-        {!kind && peer.bot && <BotProfile person={peer} groupId={groupId} edit={editor && (() => {
+        {!kind && peer.bot && <BotProfile person={peer} groupId={groupId}
+        onOpen={groupId ? view => {
+          chat.botUI?.forPeer(groupId)?.select(view);
+          if (messageMember) messageMember(groupId); else close();
+        } : undefined} edit={editor && (() => {
           clearFeedback();
           editor.start();
         })}/>}
-        {member === 'member' ? null : loading ? <p role="status">Loading media…</p> : !kind ? <>
+        {limited ? null : loading ? <p role="status">Loading media…</p> : !kind ? <>
           {rows.map(({ kind: key, label }) => {
             const Icon = icons[key];
             return <button className="win-shared-kind" key={key} data-category={key} onClick={() => {

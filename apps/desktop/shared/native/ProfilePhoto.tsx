@@ -30,7 +30,7 @@ export function usePhotoDraft(person: Person, update: ((photo: string | null) =>
   pick: Picker | undefined, busy: boolean, perform: (action: () => Promise<string>, failure: string) => void) {
   const [draft, setDraft] = useState<string | null>();
   const editing = draft !== undefined;
-  const hasPhoto = person.group ? !!person.group.photoVersion : !!person.photo;
+  const hasPhoto = person.group ? !!person.group.photoVersion || !!person.group.photoBot : !!person.photo;
   const choose = update && pick && !busy && !editing ? () => perform(async () => {
     const selected = await pick();
     if (selected) setDraft(selected);

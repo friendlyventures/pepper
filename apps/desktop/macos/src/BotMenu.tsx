@@ -68,7 +68,7 @@ function Panel({ bot, title, sheetKey }: Props & { title: string; sheetKey: stri
     </ScrollView>
     {error}
   </ComposeSheet>;
-  const blocked = disabled || (!!prompt && !draft.trim());
+  const blocked = disabled || (!!prompt && !prompt.allowEmpty && !draft.trim());
   return <View accessibilityViewIsModal testID="compose-sheet" style={[StyleSheet.absoluteFill, s.center,
     { top, padding: 14, backgroundColor: '#0005' }]}>
     <MacPressable accessible={false} focusable={false} disabled={pending} style={StyleSheet.absoluteFill} onPress={close}/>
@@ -78,7 +78,7 @@ function Panel({ bot, title, sheetKey }: Props & { title: string; sheetKey: stri
         <Text accessibilityRole="header" style={{ color: c.text, fontSize: 17, fontWeight: '600' }}>{title}</Text>
         {prompt && <>
           <Text style={{ color: c.text, fontSize: 13 }}>{prompt.label}</Text>
-          <Field ref={field} accessibilityLabel={prompt.label} placeholder={prompt.placeholder ?? ''} value={draft}
+          <Field ref={field} style={{ paddingTop: 7 }} accessibilityLabel={prompt.label} placeholder={prompt.placeholder ?? ''} value={draft}
             autoFocus editable={!pending && !kit.waiting} maxLength={4096} onChangeText={kit.setDraft} submitBehavior="submit"
             onSubmitEditing={() => { if (!blocked) kit.submit(); }}/>
         </>}
@@ -118,7 +118,7 @@ export function AppMenu({ bot, toolbar }: Props & { toolbar?: boolean }) {
   }, [host, owner]);
   useLayoutEffect(() => {
     if (opened.current && !title) focusMacControl(anchor.current);
-    opened.current = !!title;
+    opened.current = !!title && kit.prompt?.value === undefined;
     if (title || toast) {
       host?.({ owner, close: title ? kit.close : undefined, body: <>
         {title && <Panel bot={bot} title={title} sheetKey={sheetKey}/>}
@@ -136,7 +136,8 @@ export function AppMenu({ bot, toolbar }: Props & { toolbar?: boolean }) {
   }, [kit, panel]);
   if (!labels.length || !panel?.approved) return null;
   return <GlassButton ref={anchor} toolbarButton label="App menu" disabled={kit.menuDisabled}
-    style={toolbarCircle} onPress={() => ActionSheetIOS.showActionSheetWithOptions({
+    radius={toolbar ? toolbarCircle.borderRadius : 15}
+    style={toolbar ? toolbarCircle : { width: 30, height: 30 }} onPress={() => ActionSheetIOS.showActionSheetWithOptions({
       anchor: findNodeHandle(anchor.current) ?? undefined, options: labels,
     }, choose)}>
     <Glyph name="ellipsis" size={17} color={toolbar ? c.primary : c.muted}/>

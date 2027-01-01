@@ -1,17 +1,21 @@
 import { fromByteArray, toByteArray } from 'base64-js';
 
 export type BotPrompt = {
-  title: string; label: string; field: string; submit: string; placeholder?: string;
+  title: string; label: string; field: string; submit: string; placeholder?: string; allowEmpty?: true; value?: string;
 };
 export type BotMenuItem =
   | { label: string; actionId: string; prompt?: BotPrompt; confirm?: string; destructive?: boolean }
   | { label: string; blocks: BotBlock[] };
-export type BotFeedback = { requestId: string; kind: 'toast' | 'error' | 'alert'; text: string };
+export type BotFeedback = { requestId: string; kind: 'toast' | 'error' | 'alert'; text: string; selectViewId?: string };
 
-export type ActionTile = { icon?: string; image?: string; mask?: string; detail?: string; checked?: boolean };
+export type TileEdit = { actionId: string; prompt: BotPrompt & { value: string } };
+
+export type ActionTile = { edit?: TileEdit; icon?: string; image?: string; mask?: string; detail?: string; checked?: boolean };
 
 /** Only these inert values cross from a bot into a Pepper control. */
 export type BotBlock =
+  | { type: 'quickAdd'; id: string; actionId: string; field: string; placeholder: string; allowCustom: true;
+      options: { label: string; aliases?: string[]; detail?: string; value?: string }[]; recent: string[] }
   | { type: 'article'; newSince?: number; title: string; source: string; url?: string; description?: string; image?: string; featured?: boolean }
   | { type: 'image'; image: string; alt: string }
   | { type: 'text'; newSince?: number; text: string; style?: 'title' | 'body' | 'caption' | 'success' | 'error' }
@@ -25,9 +29,16 @@ export type BotBlock =
   | { type: 'progress'; label: string; value: number }
   | { type: 'button'; label: string; actionId: string; style?: 'primary' | 'secondary' | 'destructive'; confirm?: string; disabled?: boolean; tile?: ActionTile }
   | { type: 'link'; label: string; url: string }
-  | { type: 'input'; id: string; label: string; placeholder?: string; value?: string; required?: boolean }
+  | { type: 'input'; id: string; label: string; placeholder?: string; value?: string; required?: boolean; submitActionId?: string }
   | { type: 'choice'; id: string; label: string; options: { id: string; label: string }[]; value?: string }
   | { type: 'toggle'; id: string; label: string; value?: boolean };
+
+export function returnAction(blocks: BotBlock[], input: Extract<BotBlock, { type: 'input' }>) {
+  if (!input.submitActionId) return;
+  const matches = blocks.filter((b): b is Extract<BotBlock, { type: 'button' }> =>
+    b.type === 'button' && b.actionId === input.submitActionId);
+  if (matches.length === 1 && !matches[0].disabled) return matches[0];
+}
 
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -72,14 +83,16 @@ export function isBotMenu(value: unknown, blocks?: BotBlock[], cursor?: number):
 }
 
 export function isBotFeedback(value: unknown): value is BotFeedback {
-  return object(value) && Object.keys(value).length === 3 && typeof value.requestId === 'string' &&
+  return object(value) && Object.keys(value).length === (value.selectViewId === undefined ? 3 : 4) &&
+    (value.selectViewId === undefined || (value.kind === 'toast' && id(value.selectViewId))) && typeof value.requestId === 'string' &&
     /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value.requestId) &&
     (value.kind === 'toast' || value.kind === 'error' || value.kind === 'alert') && text(value.text);
 }
 
 function prompt(value: unknown): value is BotPrompt {
-  return object(value) && Object.keys(value).every(k => ['title', 'label', 'field', 'submit', 'placeholder'].includes(k)) &&
+  return object(value) && Object.keys(value).every(k => ['title', 'label', 'field', 'submit', 'placeholder', 'allowEmpty'].includes(k)) &&
     text(value.title) && text(value.label) && id(value.field) && text(value.submit) &&
+    (value.allowEmpty === undefined || (value.allowEmpty === true && text(value.placeholder))) &&
     (value.placeholder === undefined || text(value.placeholder));
 }
 
@@ -91,9 +104,20 @@ function checkTree(value: unknown, cursor?: number, menu?: unknown[]) {
   const browsers = new Set<string>();
   const fields = new Set<string>();
   const actions = new Map<string, number>();
+  const editActions = new Set<string>();
+  function validEdit(edit: unknown) {
+    if (scope || !object(edit) || Object.keys(edit).length !== 2 || !id(edit.actionId) ||
+        actions.has(edit.actionId) || editActions.has(edit.actionId) || !object(edit.prompt)) return false;
+    const { title, label, field, value, submit } = edit.prompt;
+    if (Object.keys(edit.prompt).length !== 5 || !id(field) || !text(value, 4096) ||
+        ![title, label, submit].every(s => text(s)) || [title, label, value, submit].some(s =>
+          typeof s !== 'string' || s.trim() !== s || /\p{Cc}/u.test(s))) return false;
+    editActions.add(edit.actionId);
+    return true;
+  }
   let scope = 0;
   function action(key: unknown) {
-    if (!id(key) || (actions.has(key) && actions.get(key) !== scope)) return false;
+    if (!id(key) || editActions.has(key) || (actions.has(key) && actions.get(key) !== scope)) return false;
     actions.set(key, scope);
     return true;
   }
@@ -120,6 +144,19 @@ function checkTree(value: unknown, cursor?: number, menu?: unknown[]) {
       fields.add(item.id);
     }
     switch (item.type) {
+      case 'quickAdd': {
+        if (count !== 1 || depth !== 1 || scope !== 0 || !id(item.id) || !id(item.field) ||
+            fields.has(item.field) || !action(item.actionId)) return false;
+        fields.add(item.field);
+        const line = (v: unknown, limit = 4096) => typeof v === 'string' && text(v, limit) && !/\p{Cc}/u.test(v);
+        return only('id', 'actionId', 'field', 'placeholder', 'allowCustom', 'options', 'recent') &&
+          item.allowCustom === true && line(item.placeholder, 256) && Array.isArray(item.recent) &&
+          item.recent.every(v => line(v)) && Array.isArray(item.options) && item.options.every(option =>
+            object(option) && Object.keys(option).every(k => ['label', 'value', 'detail', 'aliases'].includes(k)) &&
+            line(option.label, 256) && (option.value === undefined || line(option.value)) &&
+            (option.detail === undefined || line(option.detail, 256)) &&
+            (option.aliases === undefined || (Array.isArray(option.aliases) && option.aliases.every(v => line(v, 256)))));
+      }
       case 'article':
         return only('title', 'source', 'url', 'description', 'image', 'featured', 'newSince') && validMarker(item.newSince) &&
           text(item.title, 4096) && text(item.source) && (item.url === undefined || !!linkHost(item.url)) &&
@@ -170,7 +207,8 @@ function checkTree(value: unknown, cursor?: number, menu?: unknown[]) {
       case 'button':
         return !readOnly && only('label', 'actionId', 'style', 'confirm', 'disabled', 'tile') && label && action(item.actionId) &&
           (item.tile === undefined || (object(item.tile) &&
-            Object.keys(item.tile).every(k => ['icon', 'image', 'mask', 'detail', 'checked'].includes(k)) &&
+            Object.keys(item.tile).every(k => ['icon', 'image', 'mask', 'detail', 'checked', 'edit'].includes(k)) &&
+            (item.tile.edit === undefined || validEdit(item.tile.edit)) &&
             (item.tile.mask === undefined || (item.tile.image === undefined && validMask(item.tile.mask))) &&
             (item.tile.checked === undefined || typeof item.tile.checked === 'boolean') &&
             (item.tile.icon === undefined || text(item.tile.icon, 32)) &&
@@ -181,7 +219,8 @@ function checkTree(value: unknown, cursor?: number, menu?: unknown[]) {
       case 'link':
         return only('label', 'url') && label && !!linkHost(item.url);
       case 'input':
-        return only('id', 'label', 'value', 'placeholder', 'required') && (item.placeholder === undefined || text(item.placeholder)) &&
+        return only('id', 'label', 'value', 'placeholder', 'required', 'submitActionId') &&
+          (item.submitActionId === undefined || (scope === 0 && depth === 1 && id(item.submitActionId))) && (item.placeholder === undefined || text(item.placeholder)) &&
           (item.value === undefined || text(item.value, 4096, true)) && (item.required === undefined || typeof item.required === 'boolean');
       case 'choice': {
         const options = new Set<string>();

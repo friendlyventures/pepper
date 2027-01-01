@@ -49,7 +49,8 @@ import { headerTravel, nextHeaderLift } from '../../headerMotion';
 import { useChat, useReactionReceipts, VoicePreviewsEnabled } from '../../chatContext';
 import { groupAuthor, groupRun, showGroupAuthor } from '../../groups';
 import { botDelivery, botSendError, botStatus, botVoiceNotice, canSendBotPhoto, canSendBotVoice } from '../../bots';
-import { BotInfo } from '../../screens/Bots';
+import { useGroupAppVisit } from '../../useGroupApp';
+import { BotInfo, GroupAppNotice, GroupTab } from '../../screens/Bots';
 import { GroupGeometry, GroupPortrait, PortraitLimit, portraitSize } from '../../screens/GroupPortrait';
 import { DateCell, DateGeometry, DaySeparator, FloatingDate, useTranscriptDates } from '../../screens/TranscriptDates';
 import { galleryKey, inConversation, isReplyablePhoto } from '../../mediaGallery';
@@ -331,6 +332,7 @@ const Bubble = memo(function Bubble({ item: row, botCard, searchNeedle, browsing
           'This bot could see new mentions, replies and reactions to its posts. It’s no longer a member.')}>
         <Text style={s.hint}>{item.body}</Text>
       </Pressable>
+      {!selection && !browsing && member && contact && <GroupAppNotice group={contact.id} id={member.id} />}
     </View>;
   }
   return (
@@ -1462,6 +1464,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   });
   const margins = useChatHeaderMargins();
   const interactive = focused && !page && !searching && !picks && !member && !viewingPhoto && !forwarding && !point && !pickingLocation;
+  useGroupAppVisit(chat, peer, botActive && !preview && !searching && !picks && !editing && !file.active && !member, choose, !!page);
   const recording = file.pending?.kind === 'voice';
   const { stop: reviewRecording, discard: cancelRecording } = file;
   const started = file.pending?.started;
@@ -1966,6 +1969,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
           importantForAccessibility={session.list ? 'no-hide-descendants' : 'auto'}>
           <VoicePreviewsEnabled value={focused && showingTranscript && !covered && !member}>
           <CallAudio.Provider value={callAudio || recording}>
+          <GroupTab.Provider value={choose}>
           <MessageHistory {...history} bot={bot} separateHeader={tabs} calls={connection === 'revoked' ? undefined : chat.calls?.history}
             split={split} headerMotion={headerMotion} active={focused && showingTranscript}
             animateDeletes={foreground && !dismissCall && showingTranscript}
@@ -1982,6 +1986,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
             header={header} bottom={dockHeight} unread={chat.unreadByPeer?.[peer]} onRead={reading && markRead ? onRead : undefined}
             onAuthor={openAuthor} onMention={setProfileId} {...messageActions}
             selection={picks} mode={mode} onSelectAlbum={canSelect ? selectAlbum : undefined} />
+          </GroupTab.Provider>
           </CallAudio.Provider>
           </VoicePreviewsEnabled>
         </TranscriptSurface>

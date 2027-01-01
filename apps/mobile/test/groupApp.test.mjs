@@ -1,0 +1,256 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { before, beforeEach, test } from 'node:test';
+
+// Keep state across renders to exercise stale dialogs and actual actions.
+const state = [];
+let cursor;
+beforeEach(() => { state.length = 0; });
+export const useRef = current => state[cursor++] ??= { current };
+export function useState(initial) {
+  const i = cursor++;
+  if (!(i in state)) state[i] = initial;
+  return [state[i], next => { state[i] = typeof next === 'function' ? next(state[i]) : next; }];
+}
+export function useLayoutEffect(mount) { mount(); }
+export function useMemo(read) { return read(); }
+let create, invite, controls, visit, quickAdd, suggestions;
+before(async () => {
+  const hooks = registerHooks({ resolve(name, context, next) {
+    if (name === 'react') return { url: import.meta.url, shortCircuit: true };
+    if (name === 'expo-crypto') return next('node:crypto', context);
+    return next(name === './bots' || name === './model' ? name + '.ts' : name, context);
+  } });
+  ({ useGroupBots: create } = await import('../useGroupBots.ts'));
+  ({ useBotInvite: invite } = await import('../useBotInvite.ts'));
+  ({ quickSuggestions: suggestions, useQuickAdd: quickAdd } = await import('../useQuickAdd.ts'));
+  ({ useGroupApp: controls, useGroupAppVisit: visit } = await import('../useGroupApp.ts'));
+  hooks.deregister();
+});
+
+const account = { id: 'me', name: 'Me' };
+const offer = { viewId: 'household', name: 'Household', description: 'Shared groceries.', revision: 'one' };
+const contact = { id: 'grocer', name: 'Grocer', bot: { operator: 'My node', status: 'connected',
+  accessRevision: 'old', profileVersion: 1, groupCreationVersion: 1, groupCreation: 'approve', assigned: true, groupApp: offer } };
+const tab = { id: 'scoped', botId: contact.id, title: offer.name, viewId: offer.viewId, surface: 'tab',
+  approved: true, private: false, revision: 1 };
+function group(enabled = false, revision = 'grant1') {
+  const member = { id: contact.id, name: contact.name, bot: { operator: contact.bot.operator, status: 'connected',
+    posting: { grant: 'seat', destinationId: null }, groupApp: { ...offer, revision, enabled } } };
+  return { id: 'group:book', name: 'Book club', group: { creator: account.id, members: [account, member], botAdditionRevision: 'a' } };
+}
+
+for (const creating of [true, false]) {
+  test((creating ? 'new' : 'existing') + ' group review requires an explicit app choice independent of posting', async () => {
+    const room = group();
+    const choices = [];
+    const bots = { addToGroup: async (_id, _group, entry) => { choices.push(entry.bot); } };
+    const chat = { account, contacts: [contact, { ...room, group: { ...room.group, members: [account] } }], bots };
+    const render = () => {
+      cursor = 0;
+      return creating ? create(chat, true) : invite(chat, { bot: contact, target: chat.contacts[1] });
+    };
+    for (const enabled of [false, true]) {
+      if (creating) render().toggle(contact);
+      const review = creating ? render().review : render();
+      assert.equal(review.confirmLabel, 'Set up app');
+      assert.equal(review.chatOnlyLabel, 'Chat only');
+      assert.equal(review.canAllowUpdates, false);
+      review.setUpdates(true);
+      await review.confirm(enabled);
+      if (creating) {
+        assert.equal(render().label(contact.id), enabled ? 'Household' : 'Mentions and replies');
+        await render().create({ create: async (_people, _name, _photo, input) => choices.push(...input.bots) }, [], 'New');
+        render().toggle(contact);
+      }
+      assert.equal(choices.at(-1).allowUpdates, false);
+      assert.equal(choices.at(-1).groupApp, enabled ? offer.revision : undefined);
+    }
+    if (creating) render().toggle(contact);
+    chat.contacts[0] = { ...contact, bot: { ...contact.bot, groupApp: { ...offer, revision: 'changed' } } };
+    if (creating) assert.equal(render().review.stale, true);
+    else await assert.rejects(render().confirm(true), /changed/);
+    assert.equal(choices.length, 2);
+  });
+}
+
+test('existing seat requires current review, waits for publication and opens only the granted tab', async () => {
+  const writes = [], opened = [];
+  const chat = { account, connection: 'online', contacts: [group()], bots: { setupGroupApp: async body => writes.push(body) } };
+  const app = { tabs: [], approvals: [] };
+  chat.botUI = { forPeer: id => id === group().id ? app : undefined };
+  const render = () => { cursor = 0; return controls(chat, group().id, contact.id, v => opened.push(v)); };
+  assert.equal(render().label, 'Set up app');
+  await render().submit();
+  const previous = render();
+  assert.ok(previous.review);
+  chat.contacts = [group(false, 'new')];
+  assert.equal(render().review, false);
+  await previous.submit();
+  chat.contacts = [group()];
+  assert.equal(render().review, false);
+  await render().submit();
+  render().cancel();
+  assert.equal(render().review, false);
+  assert.deepEqual(writes, []);
+  await render().submit();
+  await render().submit();
+  assert.deepEqual(writes, [{ group: group().id, id: contact.id, grant: 'seat', botAdditionRevision: 'a', groupApp: 'grant1', enabled: true }]);
+  chat.contacts = [group(true, 'active')];
+  app.tabs = [{ ...tab, viewId: 'other' }, { ...tab, botId: 'other' }, { ...tab, groupAppRevision: 'retired' }];
+  assert.equal(render().label, 'Waiting for Household');
+  assert.ok(render().disabled);
+  await render().submit();
+  assert.equal(opened.length, 0);
+  const scoped = { ...tab, groupAppRevision: 'active' };
+  app.tabs.push(scoped);
+  assert.equal(render().label, 'Open Household');
+  await render().submit();
+  assert.deepEqual(opened, [scoped]);
+  render().remove();
+  assert.ok(render().review);
+  await render().submit();
+  assert.deepEqual(writes[1], { ...writes[0], enabled: false, groupApp: 'active' });
+  chat.contacts = [];
+  assert.equal(render(), undefined);
+});
+
+test('matching pending offers use the reviewed handover once, guests only open approved public tabs', async () => {
+  const approvals = [], opened = [];
+  const pending = { ...tab, approved: false, canApprove: true };
+  const app = { tabs: [], approvals: [], pendingGroupApps: [pending], approve: assert.fail };
+  const chat = { account, connection: 'online', contacts: [group()], bots: { setupGroupApp: async command => approvals.push(command) }, botUI: { forPeer: () => app } };
+  const render = () => { cursor = 0; return controls(chat, group().id, contact.id, v => opened.push(v)); };
+  assert.equal(render().label, 'Review Household');
+  await render().submit();
+  const review = render();
+  await review.submit();
+  await review.submit();
+  assert.deepEqual(approvals, [{ group: group().id, id: contact.id, grant: 'seat', botAdditionRevision: 'a', groupApp: 'grant1', enabled: true }]);
+  app.pendingGroupApps = [];
+  app.tabs = [tab];
+  await render().submit();
+  assert.equal(render().removeLabel, undefined);
+  chat.account = { id: 'guest' };
+  delete chat.contacts[0].group.members[1].bot.groupApp;
+  await render().submit();
+  assert.deepEqual(opened, [tab, tab]);
+  app.tabs = [{ ...tab, private: true }];
+  assert.equal(render(), undefined);
+  app.tabs = [tab, { ...tab, viewId: 'another' }];
+  assert.equal(render(), undefined);
+  app.tabs = [];
+  app.approvals = [pending];
+  assert.equal(render(), undefined);
+});
+
+const creation = { label: 'List name', placeholder: 'Groceries', submit: 'Create shared list' };
+for (const mode of ['create', 'invite', 'setup']) {
+  test(mode + ' sends a name only with explicit app setup and validates UTF-8 limits', async () => {
+    const host = { ...contact, bot: { ...contact.bot, groupApp: { ...offer, creation, instances: true } } };
+    const room = group();
+    const seat = room.group.members.pop();
+    if (mode === 'setup') room.group.members.push({ ...seat, bot: { ...seat.bot, groupApp: { ...seat.bot.groupApp, creation, instances: true } } });
+    const writes = [];
+    const chat = { account, connection: 'online', contacts: [host, room], bots: {
+      setupGroupApp: async command => writes.push(command),
+      addToGroup: async (_id, _group, entry) => writes.push(entry.bot),
+    } };
+    const render = () => {
+      cursor = 0;
+      if (mode === 'setup') return controls(chat, room.id, contact.id);
+      if (mode === 'invite') return invite(chat, { bot: host, target: room });
+      const picks = create(chat, true);
+      if (!picks.review && !picks.selected(host.id)) picks.toggle(host);
+      return picks.review ?? picks;
+    };
+    if (mode === 'setup') {
+      assert.equal(render().label, creation.submit);
+      await render().submit();
+    } else render();
+    if (mode === 'invite') assert.match(render().explanation, /Everyone in Book club/);
+    assert.equal(render().confirmLabel, creation.submit);
+    assert.deepEqual(render().creation, creation);
+    render().setName('🌶'.repeat(21));
+    assert.ok(render().nameError);
+    render().setName('  Weekend  ');
+    assert.equal(render().nameDraft, '  Weekend  ');
+    assert.equal(render().nameError, '');
+    if (mode === 'setup') await render().submit();
+    else await render().confirm(true);
+    if (mode === 'create') await render().create({ create: async (_ids, _title, _photo, data) => writes.push(data.bots[0]) }, [], 'Test');
+    assert.equal(writes[0].initialName, 'Weekend');
+    assert.equal(writes[0].allowUpdates ?? false, false);
+  });
+}
+
+test('migrating an approved legacy tab keeps Open, and removing a family names the installation after root withdrawal', async () => {
+  const writes = [];
+  const room = group();
+  const app = { tabs: [tab], approvals: [] };
+  const chat = { account, connection: 'online', contacts: [room], bots: { setupGroupApp: async c => writes.push(c) },
+    botUI: { forPeer: () => app } };
+  const render = () => { cursor = 0; return controls(chat, room.id, contact.id); };
+  const declaration = room.group.members[1].bot.groupApp;
+  Object.assign(declaration, { name: 'Lists', instances: true });
+  assert.equal(render().label, 'Open Household');
+  assert.equal(render().setupLabel, 'Enable shared tabs');
+  render().setup();
+  assert.equal(render().creation, undefined);
+  await render().submit();
+  assert.equal(writes[0].initialName, undefined);
+  declaration.enabled = true;
+  app.tabs = [{ ...tab, viewId: 'second', instanceOf: tab.viewId, groupAppRevision: declaration.revision, title: 'Trip' }];
+  assert.equal(render().label, 'Open Trip');
+  assert.equal(render().removeLabel, 'Remove Lists');
+  assert.match(render().question, /all its tabs/);
+});
+
+test('only this foreground grant can select the first published tab and a late repaint never opens it again', () => {
+  const choices = [];
+  const choose = (v, local) => choices.push([v.title, local]);
+  let consumed = false;
+  const app = { tabs: [] };
+  const peer = group().id;
+  const chat = { connection: 'online', botUI: { forPeer: () => app }, groupAppVisit: {
+    group: peer, bot: contact.id, viewId: tab.viewId, revision: 'active',
+    consume() { if (consumed) return false; consumed = true; return true; },
+  } };
+  const render = active => { cursor = 0; visit(chat, peer, active, choose, false); };
+  render(true);
+  app.tabs = [{ ...tab, groupAppRevision: 'old' }];
+  render(true);
+  assert.equal(choices.length, 0);
+  app.tabs = [{ ...tab, groupAppRevision: 'active' }];
+  render(true);
+  render(true);
+  assert.deepEqual(choices, [['Household', true]]);
+  consumed = false;
+  render(false);
+  render(true);
+  assert.equal(choices.length, 1);
+  app.tabVisit = { view: tab, local: false, consume: () => true };
+  render(true);
+  assert.deepEqual(choices.at(-1), ['Household', false]);
+});
+
+test('local quick entry matches aliases and quantities while preserving unsubmitted text on offline and failed send', () => {
+  const block = { type: 'quickAdd', id: 'search', actionId: 'commit', field: 'items', recent: ['Apples', 'Milk', 'milk'],
+    options: [{ label: 'Green apples', value: 'Green apples', aliases: ['gala'] }, { label: 'Café' }] };
+  assert.deepEqual(suggestions(block, '').map(s => s.value), ['Apples', 'Milk']);
+  assert.equal(suggestions(block, '2 kg ga')[0].value, '2 kg Green apples');
+  assert.equal(suggestions(block, 'cafe')[0].value, 'Café');
+  assert.equal(suggestions(block, 'app')[0].recent, true);
+  const sent = [];
+  const queue = { draft: '', setDraft(v) { queue.draft = v; }, send(v) { sent.push(v); return sent.length > 1; } };
+  const render = (online = true) => { cursor = 0; return quickAdd({ quickAdd: () => queue }, tab, block, online); };
+  render().setText('  2 kg Gala  ');
+  assert.equal(render(false).send(), false);
+  assert.deepEqual(sent, []);
+  assert.equal(render().send(), false);
+  assert.equal(render().text, '  2 kg Gala  ');
+  assert.ok(render().send());
+  assert.equal(render().text, '');
+  assert.equal(queue.draft, '');
+  assert.deepEqual(sent, ['2 kg Gala', '2 kg Gala']);
+});

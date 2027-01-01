@@ -1,3 +1,4 @@
+import { useGroupAppVisit } from '../../mobile/useGroupApp';
 import { useBrowserOpen } from '../../mobile/links/browser';
 import { useBotAppKit } from '../../mobile/botAppKit';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -20,7 +21,7 @@ export function useBotApp(chat: ChatsProps, peer: Person, destination: BotDestin
   const loading = !!(peer.bot || peer.group) && (!chat.botUI || !!app?.loading);
   const panel = app?.appOnly ?? approval ?? selected;
   const tabs = !!app && !searching && !!(app.tabs.length || app.approvals.length);
-  const choose = useCallback((tab?: BotView) => {
+  const choose = useCallback((tab?: BotView, local?: boolean) => {
     if (!app || app.pending) return;
     if (tab && !tab.approved) {
       setReview(tab.id);
@@ -28,12 +29,13 @@ export function useBotApp(chat: ChatsProps, peer: Person, destination: BotDestin
     }
     setReview(undefined);
     dismiss(destination);
-    app.select(tab);
+    app.select(tab, local);
   }, [app, destination]);
   useEffect(() => { setReview(undefined); }, [destination, searching]);
   // Native popup tracking is independent of app focus. The kit guards its
   // own sheets and prompts and marks the tab and associated notices together.
   const [menuOpen, setMenuOpen] = useState(false);
+  useGroupAppVisit(chat, peer.id, visible && !searching && !browsing && !menuOpen, choose, !!panel);
   const key = useCallback((view: BotView) => botKey(chat.account.id, peer.id, view), [chat.account.id, peer.id]);
   const archive = useMemo(() => archiveLookup(peer.id, app?.messages), [peer.id, app?.messages]);
   const kit = useBotAppKit(app, panel?.approved ? panel : undefined, {

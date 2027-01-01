@@ -8,6 +8,7 @@ registerHooks({
   },
 });
 const { botAudience, botMediaError, botVoiceComposer, groupChoices, newChatContacts, reviewPair, sameReview, deliveryCaption } = await import('./botContacts.ts');
+const { botInviteFailure, botInviteRestriction } = await import('../../mobile/bots.ts');
 const owner = { id: 'owner', name: 'Sam' };
 const human = { id: 'human', name: 'Scout' };
 const bot = { id: 'bot', name: 'Scout', bot: { operator: 'Trails', status: 'connected', assigned: true, accessRevision: 'first' } };
@@ -50,6 +51,34 @@ test('a private review fails closed on a changed operator, lost assignment, perm
   for (const changeTo of [{ creator: human.id }, { pending: [bot] }, { members: [owner, bot] }]) {
     assert.equal(sameReview(choice, updated(bot, { ...group, group: { ...group.group, ...changeTo } })), false);
   }
+});
+
+test('both existing-group entry points require current group access and the same reviewed roster', () => {
+  const target = { ...group, group: { ...group.group, botAdditionRevision: 'view' } };
+  const hosted = { ...bot, bot: { ...bot.bot, profileVersion: 2, groupCreationVersion: 2, groupCreation: 'approve' } };
+  const assigned = { ...bot, bot: { ...bot.bot, groupCreationVersion: 2, groupCreation: 'allowed' } };
+  const picker = (contact, room = target) => ({ ...chat, contacts: [room, contact] });
+  const pair = (contact, room) => reviewPair(picker(contact, room), bot.id, group.id);
+  const shown = contact => groupChoices(picker(contact), target, []).choices;
+  assert.deepEqual(shown(hosted), [hosted]);
+  assert.deepEqual(shown(assigned), [assigned]);
+  for (const invalid of [bot, { ...bot, bot: { ...assigned.bot, groupCreation: 'approve' } },
+    { ...bot, bot: { ...hosted.bot, groupCreationVersion: 3 } }, { ...bot, bot: { ...hosted.bot, pilot: true } }]) {
+    assert.deepEqual(shown(invalid), []);
+    assert.equal(pair(invalid), undefined);
+  }
+  assert.match(botInviteRestriction(bot, [target], owner.id), /operator/);
+  assert.equal(botInviteRestriction(bot, [group], owner.id), undefined);
+  assert.equal(botInviteRestriction(hosted, [target], owner.id), undefined);
+  const choice = pair(hosted);
+  assert.ok(sameReview(choice, pair(hosted)));
+  for (const revision of ['other', undefined]) {
+    assert.equal(sameReview(choice, pair(hosted, { ...target, group: { ...target.group, botAdditionRevision: revision } })), false);
+  }
+  assert.equal(sameReview(choice, pair({ ...hosted, bot: { ...hosted.bot, groupCreation: 'allowed' } })), false);
+  assert.equal(sameReview(choice, pair(assigned)), false);
+  assert.match(botInviteFailure(409, false, true), /Edit access/);
+  assert.match(botInviteFailure(409, false, false), /operator/);
 });
 
 test('the privacy notice follows identity-backed mentions and replies in a group with namesakes', () => {

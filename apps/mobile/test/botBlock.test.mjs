@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer';
 import test from 'node:test';
 import { inflateSync } from 'node:zlib';
 import { tileMaskUri } from '../tileMask.ts';
-import { isBotBlock, isBotBlocks, isBotFeedback, isBotMenu, linkHost } from '../botBlock.ts';
+import { isBotBlock, isBotBlocks, isBotFeedback, isBotMenu, linkHost, returnAction } from '../botBlock.ts';
 
 test('theme changes recolor ink and preserve all four coverage levels and row order', () => {
   const runs = Buffer.alloc(225, 0xff);
@@ -151,4 +151,53 @@ test('local segments validate every option as a read-only tree within the shared
     Array.from({ length: 6 }, (_, i) => ({ ...today, id: String(i) }))]) {
     assert.equal(isBotBlock({ ...panel(link), options }), false);
   }
+});
+
+test('only declared input buttons submit on Return, and optional menu prompts require placeholders', () => {
+  const input = { type: 'input', id: 'name', label: 'Name', submitActionId: 'create' };
+  const button = { type: 'button', label: 'Save', actionId: 'create' };
+  const blocks = [input, { ...button, actionId: 'other' }, button];
+  assert.ok(isBotBlocks(blocks));
+  assert.equal(returnAction(blocks, input), button);
+  assert.equal(returnAction([...blocks, button], input), undefined);
+  assert.equal(returnAction([{ ...button, disabled: true }], input), undefined);
+  assert.equal(isBotBlocks([{ type: 'stack', blocks }]), false);
+  const prompt = { label: 'Name', title: 'New list', submit: 'Create', field: 'name', allowEmpty: true };
+  const item = { label: 'New', actionId: 'new' };
+  assert.equal(isBotMenu([{ ...item, prompt }]), false);
+  assert.ok(isBotMenu([{ ...item, prompt: { ...prompt, placeholder: 'Groceries' } }]));
+});
+
+test('quick add and one-time instance navigation reject unexpected fields and invalid lines', () => {
+  const quick = { type: 'quickAdd', id: 'add', actionId: 'add', field: 'items', placeholder: 'Search', allowCustom: true,
+    recent: ['Milk'], options: Array.from({ length: 300 }, (_, i) => ({ label: 'Item ' + i, aliases: ['alias' + i] })) };
+  assert.ok(isBotBlock(quick));
+  assert.equal(isBotBlocks([{ type: 'divider' }, quick]), false);
+  assert.equal(isBotBlocks([{ type: 'row', blocks: [quick] }]), false);
+  assert.equal(isBotBlock({ ...quick, field: '__proto__' }), false);
+  assert.equal(isBotBlock({ ...quick, recent: ['a\nb'] }), false);
+  assert.equal(isBotBlock({ ...quick, options: [{ label: 'Milk', url: 'https://example.org' }] }), false);
+  const receipt = { kind: 'toast', requestId: '10000000-0000-4000-8000-000000000001', text: 'Ready', selectViewId: 'list.1' };
+  assert.ok(isBotFeedback(receipt));
+  assert.equal(isBotFeedback({ ...receipt, kind: 'error' }), false);
+  assert.equal(isBotFeedback({ ...receipt, selectViewId: '?' }), false);
+});
+
+test('tile details use their own action, independent of tap and menu actions', () => {
+  const prompt = { title: 'Edit Apples', label: 'Quantity', field: 'quantity', value: '2 kg', submit: 'Save' };
+  const edit = { actionId: 'quantity.1', prompt };
+  const button = { type: 'button', label: 'Apples', actionId: 'toggle.1' };
+  const tile = e => ({ ...button, tile: { checked: false, detail: '2 kg', edit: e } });
+  const row = tile(edit);
+  assert.ok(isBotBlocks([row]));
+  assert.ok(isBotBlock({ ...row, disabled: true }));
+  assert.equal(isBotBlocks([row, row]), false);
+  assert.equal(isBotBlocks([row, { ...button, actionId: edit.actionId }]), false);
+  assert.equal(isBotMenu([{ label: 'Other', actionId: edit.actionId }], [row]), false);
+  assert.equal(isBotBlock(tile({ ...edit, actionId: button.actionId })), false);
+  for (const value of ['', ' ', '3\n4', 'x'.repeat(4097)]) {
+    assert.equal(isBotBlock(tile({ ...edit, prompt: { ...prompt, value } })), false);
+  }
+  assert.equal(isBotBlock(tile({ ...edit, prompt: { ...prompt, field: '__proto__' } })), false);
+  assert.equal(isBotBlock(tile({ ...edit, prompt: { ...prompt, allowEmpty: true } })), false);
 });

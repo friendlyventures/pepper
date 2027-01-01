@@ -289,3 +289,15 @@
 @media (forced-colors: active) {
   .bot-blocks .bb-segments > button[aria-selected=true] { border-color: Highlight; }
 }
+.bot-blocks .bb-field[data-editable] { position: relative; }
+.bot-blocks .bb-edit {
+  position: absolute; inset: 1px auto auto 1px; display: grid; place-items: center;
+  width: 30px; height: 30px; color: var(--primary); border-radius: 50%;
+}
+.bot-blocks .bb-list .bb-edit { inset: 50% 6px auto auto; transform: translateY(-50%); }
+.bot-blocks .bb-list .bb-field[data-editable] .bb-tile { padding-right: 42px; }
+.bot-blocks .bb-edit:enabled:hover { background: var(--selection); }
+/* Keep the control discoverable on touch screens and reachable with Tab. */
+@media (hover: hover) {
+  .bot-blocks .bb-field:not(:hover, :focus-within) > .bb-edit { opacity: 0; pointer-events: none; }
+}

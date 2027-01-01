@@ -44,3 +44,9 @@
 .win-bot-review > h2 { font-size: 16px; }
 .win-bot-review > .win-buttons { justify-content: flex-end; flex-wrap: wrap; }
 .win-bot-review > .win-buttons > button { flex: none; }
+.win-bot-notice details[open] summary { margin-bottom: 5px; }
+.win-bot-notice > .win-form { margin-top: 8px; }
+.win-bot-review summary, .win-bot-profile summary { cursor: pointer; color: var(--primary); font-weight: 600; padding: 9px 0; }
+.win-bot-profile summary { color: var(--text); border-top: 1px solid var(--line); }
+.win-bot-profile summary span { float: right; color: var(--muted); font-weight: 400; }
+.win-bot-profile > small { color: var(--muted); font-weight: 600; }

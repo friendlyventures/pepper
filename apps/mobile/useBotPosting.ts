@@ -18,12 +18,13 @@ export function useBotPosting(chat: ChatsProps, groupId: string | undefined, per
   const reviewing = review === key;
   return {
     reviewing, busy, error: reviewing ? error : '',
-    status: enabled ? 'Can post updates in ' + group.name : 'Replies only in ' + group.name,
+    status: enabled ? 'Can post updates' : 'Replies only',
+    hint: enabled ? 'Can send messages without a mention.' : 'Allows messages without a mention. This doesn’t add an app.',
     action: enabled ? 'Stop updates' : 'Allow updates',
     question: enabled ? 'Stop updates from ' + person.name + ' in ' + group.name + '?'
       : 'Allow ' + person.name + ' to post updates in ' + group.name + '?',
     explanation: enabled
-      ? 'The bot can still reply. If you allow updates again, you’ll need a new destination ID.'
+      ? 'The bot can still reply. Tabs that depend on this permission may disappear.'
       : 'Everyone in the group will see these posts. The bot can see reactions to its posts as well as new text that mentions or replies to it.',
     start() { setError(''); setReview(key); },
     cancel() { if (!busy) setReview(undefined); },
