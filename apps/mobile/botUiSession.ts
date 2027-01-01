@@ -3,7 +3,7 @@ import type { BotCommand, BotConversation, BotFeedback, BotPreference, BotUI, Bo
 import { isBotBlocks, isBotFeedback, isBotMenu } from './botBlock';
 
 type Snapshot = { ok: true; revision: number; ack: number; selected: string | null; views: BotView[] };
-type Local = { page?: Snapshot; edits: BotPreference[] };
+type Local = { page?: Snapshot; edits: BotPreference[]; accessRevision?: string };
 type Peer = Local & {
   id: string;
   group: boolean;
@@ -87,7 +87,7 @@ function snapshot(value: unknown, feedback?: Map<string, BotFeedback>): Snapshot
 function restore(raw?: string): Local {
   if (raw) {
     try {
-      const { page, edits } = JSON.parse(raw);
+      const { page, edits, accessRevision } = JSON.parse(raw);
       const saved = snapshot(page);
       let seq = saved?.ack ?? 0;
       if (saved && Array.isArray(edits) && edits.every((e: BotPreference) => {
@@ -95,7 +95,7 @@ function restore(raw?: string): Local {
         seq = e.seq;
         return (e.action === 'select' && (e.id === null || typeof e.id === 'string')) ||
           (e.action === 'alerts' && typeof e.id === 'string' && typeof e.enabled === 'boolean');
-      })) return { page: saved, edits };
+      })) return { page: saved, edits, accessRevision };
     } catch { /* Rebuild unreadable local data from the authenticated snapshot. */ }
   }
   return { edits: [] };
@@ -106,15 +106,17 @@ export function cachedAppOnly(raw?: string) {
 }
 
 function targets(directory: Person[], account: string) {
-  const result = new Map<string, Pick<Peer, 'bots' | 'group' | 'creator'>>();
+  const result = new Map<string, Pick<Peer, 'bots' | 'group' | 'creator' | 'accessRevision'>>();
   const blocked = new Set(directory.filter(p => p.bot?.blocked).map(p => p.id));
   for (const person of directory) {
     if (person.deleted || blocked.has(person.id)) continue;
-    const members = person.group?.members ?? (person.bot?.assigned ? [person] : []);
+    const accessRevision = person.group ? undefined : person.bot?.accessRevision;
+    if (!person.group && (person.bot?.assigned !== true || typeof accessRevision !== 'string' || !accessRevision.trim())) continue;
+    const members = person.group?.members ?? [person];
     const bots = members.filter(p => p.bot && !p.deleted && (p.bot.status === 'connected' || p.bot.status === 'offline'));
     if (bots.length) result.set(person.id, {
       bots: new Map(bots.map(p => [p.id, !p.bot?.blocked && !blocked.has(p.id)])),
-      group: !!person.group, creator: !!person.group && person.group.creator === account,
+      group: !!person.group, creator: !!person.group && person.group.creator === account, accessRevision,
     });
   }
   return result;
@@ -193,7 +195,7 @@ export function createBotUI(options: Options) {
     // Only the identity and badge state of a notice are useful offline.
     const page = p.page && { ...p.page, views: p.page.views.map(v => v.noticeFor
       ? { ...v, fallback: v.title, blocks: [{ type: 'text', text: v.title }] } : v) };
-    options.store.save(p.id, JSON.stringify({ page, edits: p.edits }));
+    options.store.save(p.id, JSON.stringify({ page, edits: p.edits, accessRevision: p.accessRevision }));
   }
 
   function updateDirectory(directory: Person[], cached?: Map<string, string>) {
@@ -206,17 +208,23 @@ export function createBotUI(options: Options) {
         changed = true;
       }
     }
-    for (const [id, { bots, group, creator }] of allowed) {
+    for (const [id, { bots, group, creator, accessRevision }] of allowed) {
       const old = peers.get(id);
-      if (old && old.group === group && old.creator === creator && old.bots.size === bots.size &&
-          [...bots].every(([key, enabled]) => old.bots.get(key) === enabled)) continue;
-      // Replace the session object to fence late responses under the old policy.
-      const local = old ? { page: old.page, edits: old.edits } : restore(cached?.get(id));
-      const p: Peer = { ...local, id, bots, group, creator, fresh: false, seen: new Map(), receipts: new Map(), retryAt: 0 };
-      if (local.page) {
+      if (old && old.accessRevision === accessRevision && old.group === group && old.creator === creator &&
+          old.bots.size === bots.size && [...bots].every(([key, enabled]) => old.bots.get(key) === enabled)) continue;
+      // A bot can be revoked and reassigned between two mailbox wakes. Fence
+      // in-flight responses and discard prior reads, edits and cached views.
+      const local = old ?? restore(cached?.get(id));
+      const p: Peer = { id, bots, group, creator, accessRevision, edits: [], fresh: false,
+        seen: new Map(), receipts: new Map(), retryAt: 0 };
+      if (local.accessRevision !== undefined && local.accessRevision !== accessRevision) {
+        options.store.save(id);
+      } else if (local.page) {
         const size = local.page.views.length;
+        p.edits = local.edits;
         restrict(p, { ...local.page });
-        if (p.page?.views.length !== size) save(p);
+        // Stamp pre-upgrade caches using this pairing's stored directory.
+        if (p.page?.views.length !== size || local.accessRevision !== accessRevision) save(p);
       }
       peers.set(id, p);
       changed = true;

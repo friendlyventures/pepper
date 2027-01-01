@@ -2,6 +2,11 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.50 beta
+
+- Use a personal bot app on Pepper Node 1.1.16 or later. For example, everyone can follow different feeds in one RSS bot.
+- When your node removes and restores bot access, Pepper discards the old cached page and any unsent changes for that bot.
+
 ## Pepper 1.1.49 beta
 
 - The message field grows as soon as your text wraps, keeping the first line visible.

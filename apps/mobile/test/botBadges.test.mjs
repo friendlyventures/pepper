@@ -13,7 +13,7 @@ const { botBadges } = await import('../botBadges.ts');
 const { createBotUI } = await import('../botUiSession.ts');
 hook.deregister();
 
-const bot = { id: 'rss', name: 'News', bot: { assigned: true, status: 'connected' } };
+const bot = { id: 'rss', name: 'News', bot: { assigned: true, status: 'connected', accessRevision: 'first' } };
 const group = { id: 'group:1', name: 'Group', group: { creator: 'owner', members: [bot] } };
 const page = { id: 'app', viewId: 'home', botId: bot.id, botName: bot.name, surface: 'tab',
   title: 'Feeds', fallback: 'Latest articles', blocks: [{ type: 'text', text: 'News' }],
