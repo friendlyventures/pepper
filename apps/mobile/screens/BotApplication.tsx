@@ -1,11 +1,12 @@
 import { useFocusEffect, useIsPreview } from 'expo-router';
-import { useCallback, useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Keyboard, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 
 import { appOnlyOptions, type BotConversation, type BotView } from '../botUi';
 import { useChat } from '../chatContext';
+import { chatMuteMenu } from '../chatMuteMenu';
 import type { Person } from '../model';
 import { showAlert } from '../showAlert';
 import { BotPage } from './BotConversation';
@@ -14,6 +15,7 @@ import { CallCover } from './CallMenu';
 import { useDetailRail } from './ChatList';
 import { useSearchJump } from './ChatSearch';
 import { ConversationHeader, useChatHeaderMargins } from './ConversationHeader';
+import { chooseChatMute } from './chooseChatMute';
 import { actionSize, themedStyles } from './theme';
 import { IconButton } from './ui';
 
@@ -63,6 +65,8 @@ export function BotApplication({ contact, split, vertical, bot }: {
   const peer = contact.id;
   const scope = chat.account.id + '/' + peer;
   const page = bot?.appOnly;
+  const mute = chatMuteMenu(chat, contact);
+  const bell = useRef<React.ComponentRef<typeof View>>(null);
   const [positions] = useState(() => new Map<string, number>());
   const [focused, setFocused] = useState(false);
   const [windowActive, setWindowActive] = useState(true);
@@ -107,8 +111,21 @@ export function BotApplication({ contact, split, vertical, bot }: {
   }]}>
     <ConversationHeader ref={null} contact={contact} peer={peer} beforeProfile={Keyboard.dismiss} split={split}
       vertical={vertical} progress={progress} compact={compact} actions={page && bot && <>
-        <IconButton name={page.alerts ? 'bell' : 'bell.slash'} label={page.alerts ? 'Mute notifications' : 'Enable notifications'}
-          onPress={() => bot.alerts(page, !page.alerts)} />
+        <View ref={bell} collapsable={false}>
+          <IconButton name={page.alerts && !mute?.muted ? 'bell' : 'bell.slash'}
+            label={mute ? 'Chat notifications, ' + (mute.muted ? mute.status : page.alerts ? 'On' : 'Tab muted') :
+              page.alerts ? 'Mute notifications' : 'Enable notifications'}
+            disabled={!!bot.pending}
+            onPress={() => {
+              if (!mute) return bot.alerts(page, !page.alerts);
+              kit.setOverlay('alert');
+              chooseChatMute(mute, {
+                anchor: bell.current, onDismiss: () => kit.setOverlay(undefined),
+                tab: { label: page.alerts ? 'Mute tab notifications' : 'Enable tab notifications',
+                  run: () => { if (bell.current) bot.alerts(page, !page.alerts); } },
+              });
+            }} />
+        </View>
         <BotMenu key={JSON.stringify([scope, page.botId, page.id])} kit={kit} view={page} />
       </>} />
     {page && bot ?

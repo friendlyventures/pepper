@@ -4,9 +4,11 @@ import { BackHandler, Pressable, StyleSheet, Text, useWindowDimensions, View } f
 import Animated, { FadeIn, FadeOut, ZoomIn } from 'react-native-reanimated';
 
 import { colorsById } from '../appearance';
+import type { ChatMuteMenu } from '../chatMuteMenu';
 import { pinActionLayout, type PinFrame } from '../pinActionLayout';
 import { darkPinShade } from '../pinShadow';
 import { useScreen } from './Screen';
+import { chooseChatMute } from './chooseChatMute';
 import { themedStyles } from './theme';
 import { ControlSurface } from './ui';
 
@@ -31,13 +33,13 @@ export function PinShade({ band, reduced }: { band: PinFrame; reduced: boolean }
 }
 
 type Actions = {
-  frame: PinFrame; reduced: boolean; group: boolean;
+  frame: PinFrame; reduced: boolean; group: boolean; mute?: ChatMuteMenu;
   onDismiss: () => void; onProfile: () => void; onUnpin: () => void;
 };
 
 // Mount beside the list and conversation. Creating a new native window here
 // would cancel the hold before it could turn into a drag.
-export function PinActions({ frame, reduced, group, onDismiss, onProfile, onUnpin }: Actions) {
+export function PinActions({ frame, reduced, group, mute, onDismiss, onProfile, onUnpin }: Actions) {
   const { s, color } = useStyles();
   const screen = useScreen();
   const window = useWindowDimensions();
@@ -47,7 +49,7 @@ export function PinActions({ frame, reduced, group, onDismiss, onProfile, onUnpi
     const back = BackHandler.addEventListener('hardwareBackPress', () => { onDismiss(); return true; });
     return () => back.remove();
   }, [onDismiss]);
-  const menu = bounds && pinActionLayout(frame, bounds, screen, window);
+  const menu = bounds && pinActionLayout(frame, bounds, screen, window, mute ? 3 : 2);
   return <View ref={host} collapsable={false} style={s.overlay} accessibilityViewIsModal
     onAccessibilityEscape={onDismiss} onLayout={() => setBounds(host.current?.getBoundingClientRect())}>
     <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={onDismiss} />
@@ -62,12 +64,25 @@ export function PinActions({ frame, reduced, group, onDismiss, onProfile, onUnpi
           <SymbolView name={group ? { ios: 'person.2.fill', android: 'group' }
             : { ios: 'person.crop.circle', android: 'account_circle' }} size={20} tintColor={color.text} />
         </Pressable>
-        <View style={s.line} />
+        <View style={[s.line, { top: 4 + menu.rowHeight }]} />
         <Pressable accessibilityRole="button" onPress={onUnpin} testID="pin-unpin"
           style={({ pressed }) => [s.row, { height: menu.rowHeight }, pressed && s.pressed]}>
           <Text style={s.label} maxFontSizeMultiplier={1.5}>Unpin</Text>
           <SymbolView name={{ ios: 'pin.slash', android: 'keep_off' }} size={20} tintColor={color.text} />
         </Pressable>
+        {mute && <>
+          <View style={[s.line, { top: 4 + 2 * menu.rowHeight }]} />
+          <Pressable accessibilityRole="button" testID="pin-mute"
+            onPress={() => {
+              onDismiss();
+              if (mute.muted) mute.choices[0].run();
+              else chooseChatMute(mute);
+            }}
+            style={({ pressed }) => [s.row, { height: menu.rowHeight }, pressed && s.pressed]}>
+            <Text style={s.label} maxFontSizeMultiplier={1.5}>{mute.muted ? 'Unmute' : 'Mute…'}</Text>
+            <SymbolView name={{ android: mute.muted ? 'notifications' : 'notifications_off' }} size={20} tintColor={color.text} />
+          </Pressable>
+        </>}
       </Animated.View>
     </Animated.View>}
   </View>;
@@ -82,6 +97,6 @@ const useStyles = themedStyles(({ color }) => {
       borderRadius: 18, paddingHorizontal: 14, gap: 10 },
     label: { color: color.text, fontSize: 16, flexShrink: 1 },
     pressed: { backgroundColor: color.primary + '1A' },
-    line: { position: 'absolute', top: '50%', left: 18, right: 18, height: StyleSheet.hairlineWidth, backgroundColor: color.line },
+    line: { position: 'absolute', left: 18, right: 18, height: StyleSheet.hairlineWidth, backgroundColor: color.line },
   });
 });

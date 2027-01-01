@@ -4,6 +4,7 @@ import { ActivityIndicator, Animated, Easing, Platform, Pressable, ScrollView, S
 import { useReducedMotion } from 'react-native-reanimated';
 
 import { useChat } from '../../chatContext';
+import { chatMuteMenu } from '../../chatMuteMenu';
 import { groupContactState } from '../../groupContact';
 import { groupAuthor, groupMemberProfile } from '../../groups';
 import { MemberPresence } from '../../MemberPresence';
@@ -15,6 +16,7 @@ import { BotProfile } from '../../screens/Bots';
 import { ProfileCalls, useCallChooser } from '../../screens/CallMenu';
 import { useSearchJump } from '../../screens/ChatSearch';
 import { useChatHeaderMargins } from '../../screens/ConversationHeader';
+import { chooseChatMute } from '../../screens/chooseChatMute';
 import { GroupMemberAction } from '../../screens/contacts';
 import { GroupEditor, useGroupPhoto } from '../../screens/Groups';
 import { Screen, Sheet, useScreen } from '../../screens/Screen';
@@ -113,6 +115,7 @@ export default function ChatInfo() {
   const bot = !groupId ? chat.botUI?.forPeer(peer) : undefined;
   const application = !!(contact?.group || contact?.bot) && !groupId && applicationMode(chat, bot);
   const limited = member && member.kind !== 'contact';
+  const mute = contact && !limited ? chatMuteMenu(chat, contact) : undefined;
   const observe = application ? undefined : chat.calls?.observe;
   useFocusEffect(useCallback(() => !limited ? observe?.(peer) : undefined, [limited, observe, peer]));
   const editor = useBotProfileEditor(chat, contact);
@@ -175,6 +178,21 @@ export default function ChatInfo() {
           testID="profile-call" onPress={chooser.show} style={({ pressed }) => [s.call, pressed && base.pressed]}>
           <SymbolView name="phone" size={21} tintColor={color.primary} />
           <Text style={s.action}>Group call</Text>
+        </Pressable>}
+        {mute && <Pressable testID="chat-notifications" accessibilityRole="button"
+          onPress={event => chooseChatMute(mute, { anchor: event.currentTarget })}
+          style={({ pressed }) => [s.row, s.notifications, pressed && s.pressed]}>
+          <View style={s.icon}>
+            <SymbolView name={mute.muted ? 'bell.slash' : 'bell'} size={21} tintColor={color.primary} />
+          </View>
+          <View style={s.flex}>
+            <Text style={s.label}>Chat notifications</Text>
+            <Text style={base.note}>{mute.status}</Text>
+            {!application && !contact.bot && <Text style={base.note}>
+              {group ? 'Muting includes mentions and replies. Calls still ring.' : 'Calls still ring when muted.'}
+            </Text>}
+          </View>
+          <SymbolView name="chevron.right" size={13} tintColor={color.muted} />
         </Pressable>}
         {!group && !contact.deleted && !contact.bot && !!contact.bio &&
           <Text selectable style={s.bio}>{contact.bio}</Text>}
@@ -260,6 +278,7 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   empty: { ...base.copy, textAlign: 'center', paddingTop: 28 },
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 50, paddingHorizontal: 10, paddingVertical: 7, gap: 16 },
   icon: { ...base.center, width: 26 },
+  notifications: { marginBottom: 12, paddingVertical: 12, backgroundColor: color.surface, borderRadius: 16 },
   gif: { ...base.title, fontSize: 10, fontWeight: '700', borderWidth: 1.5, borderColor: color.text,
     borderRadius: 4, width: 26, textAlign: 'center', lineHeight: 15 },
   label: { color: color.text, fontSize: 17 },

@@ -11,7 +11,7 @@ function clamp(value: number, min: number, max: number) {
 // Pin and overlay bounds are window-relative. A compact sidebar can be
 // narrower than the menu, so place it in the full scene, clear of any hinge.
 export function pinActionLayout(pin: PinFrame, overlay: PinFrame, screen: Screen,
-  window: { width: number; height: number; fontScale: number }) {
+  window: { width: number; height: number; fontScale: number }, rows: 2 | 3 = 2) {
   const cx = pin.left + pin.width / 2;
   const cy = pin.top + pin.height / 2;
   let left = Math.max(overlay.left, screen.paddingLeft);
@@ -28,7 +28,7 @@ export function pinActionLayout(pin: PinFrame, overlay: PinFrame, screen: Screen
   const scale = clamp(window.fontScale, 1, 1.5);
   const width = Math.min(78 + 132 * scale, right - left);
   const rowHeight = Math.round(24 + 24 * scale);
-  const height = 2 * rowHeight + 8;
+  const height = rows * rowHeight + 8;
   const gap = 6;
   const beside = pin.width <= 72 && pin.left + pin.width + gap + width <= right;
   const above = pin.top + pin.height + gap + height > bottom && cy > (top + bottom) / 2;
