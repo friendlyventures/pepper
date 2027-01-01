@@ -69,6 +69,9 @@ function snapshot(value: unknown, feedback?: Map<string, BotFeedback>): Snapshot
         (v.supportsAppOnly && (v.private || v.surface !== 'tab')) ||
         (v.appOnly && (!v.supportsAppOnly || !v.approved)) ||
         ids.has(v.id) || !['tab', 'message', 'keyboard'].includes(v.surface) || !count(v.created) || !count(v.revision) ||
+        ((v.direct !== undefined || v.createdMs !== undefined) &&
+          (v.direct !== true || v.surface !== 'message' || v.private || v.archive || v.noticeFor !== undefined ||
+            !v.approved || !count(v.createdMs) || Math.floor(v.createdMs / 1000) !== v.created)) ||
         ![v.private, v.open, v.approved, v.canApprove, v.unread, v.notify, v.alerts].every(b => typeof b === 'boolean')) continue;
     ids.add(v.id);
     // Never expose an acknowledgement to persisted state or another window.
@@ -129,7 +132,8 @@ function restrict(p: Peer, page: Snapshot) {
     (!v.archive || p.id === v.botId) && (!p.group || p.creator || v.approved));
   const app = page.views.find(v => v.appOnly);
   const targets = app ? [app] : page.views.filter(v => v.surface === 'tab');
-  page.views = page.views.filter(v => !v.noticeFor || targetOf(v, targets));
+  page.views = page.views.filter(v => v.direct ? !app && !p.group && p.id === v.botId :
+    !v.noticeFor || targetOf(v, targets));
   const previous = new Map(p.page?.views.map(v => [v.id, v]));
   page.views = page.views.map(v => {
     const old = previous.get(v.id);
@@ -222,7 +226,10 @@ export function createBotUI(options: Options) {
       } else if (local.page) {
         const size = local.page.views.length;
         p.edits = local.edits;
-        restrict(p, { ...local.page });
+        // Older clients could cache a new direct card without recording
+        // its grant. Require a live refresh before showing those cards.
+        const views = local.accessRevision ? local.page.views : local.page.views.filter(v => !v.direct);
+        restrict(p, { ...local.page, views });
         // Stamp pre-upgrade caches using this pairing's stored directory.
         if (p.page?.views.length !== size || local.accessRevision !== accessRevision) save(p);
       }
@@ -250,7 +257,8 @@ export function createBotUI(options: Options) {
     return {
       tabs, appOnly, selected: appOnly ?? tabs.find(v => v.id === selected),
       notices,
-      messages: appOnly ? [] : views.filter(v => v.surface === 'message' && !v.noticeFor).sort((a, b) => a.created - b.created),
+      messages: appOnly ? [] : views.filter(v => v.surface === 'message' && !v.noticeFor)
+        .sort((a, b) => (a.createdMs ?? a.created * 1000) - (b.createdMs ?? b.created * 1000)),
       keyboards: appOnly ? [] : views.filter(v => v.surface === 'keyboard'),
       approvals: visible.filter(v => !v.approved && v.canApprove),
       pending: p.pending, loading: !p.fresh, error: p.error,

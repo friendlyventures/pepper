@@ -59,7 +59,7 @@ export function withBotCards<T extends { createdAt: number }>(
   const before = new Map<T, ChatEvent[]>(calls.before);
   const tail: ChatEvent[] = calls.tail.slice();
   let index = 0;
-  const time = (event: ChatEvent) => 'surface' in event ? event.created * 1000 : event.startedAt;
+  const time = (event: ChatEvent) => 'surface' in event ? event.createdMs ?? event.created * 1000 : event.startedAt;
   for (const card of messages) {
     if (card.archive) continue;
     const at = time(card);

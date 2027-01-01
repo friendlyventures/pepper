@@ -8,7 +8,7 @@ import { chatListPosition } from '../chatPanes';
 import { useChat } from '../chatContext';
 import { CallCover } from './CallMenu';
 import { PhotoPresentation } from '../MessagePhoto';
-import { useMessageContent } from '../links/MessageText';
+import { CodeClipboard, useMessageContent } from '../links/MessageText';
 import type { Message, MessageRef, Person } from '../model';
 import { MessageActions } from './MessageActions';
 import { useChatTimestamp } from '../useChatTimestamp';
@@ -137,12 +137,14 @@ export function SearchDock({ session }: { session: ConversationSearchSession }) 
 // A hit is only a snippet. Give the native menu the original message,
 // so copying a match never truncates the body or substitutes a page title.
 function ResultActions({ message, person, children, messageActions }: {
-  message: Message; person: Person; children: ReactNode; messageActions: ScopedActions;
+  message: Message; person: Person; children: ReactNode; messageActions?: ScopedActions;
 }) {
   const { account } = useChat();
   const { links, codes, parts, card } = useMessageContent(message);
-  return <MessageActions {...messageActions} region="result" item={message} contact={person} outgoing={message.sender === account.id}
-    links={links} codes={codes} parts={parts} hasLinkPreview={!!card} reactionWidth={0} delivery="" label={message.body}>
+  // The global list has no active conversation. Keep it read-only by
+  // withholding the chat target and its mutation actions.
+  return <MessageActions {...messageActions} region="result" item={message} contact={messageActions ? person : undefined} outgoing={message.sender === account.id}
+    links={links} codes={codes} parts={parts} previewHref={card?.link.href} reactionWidth={0} delivery="" label={message.body}>
     {() => children}
   </MessageActions>;
 }
@@ -193,7 +195,7 @@ export function SearchPanel(props: PanelProps) {
     session.type(text);
   }
 
-  return <View pointerEvents={inline ? 'box-none' : 'auto'} style={inline ? s.inline : base.screen} onAccessibilityEscape={close}>
+  const panel = <View pointerEvents={inline ? 'box-none' : 'auto'} style={inline ? s.inline : base.screen} onAccessibilityEscape={close}>
     <View style={[s.bar, scoped && vertical && s.rail, scoped && chatBar]}>
       <View style={[s.field, scoped && s.glass]}>
         {scoped && <ControlSurface radius={actionSize / 2} fallback={color.surface} />}
@@ -275,11 +277,13 @@ export function SearchPanel(props: PanelProps) {
         );
         return <>
           {index === firstMessage && index > 0 && <Text accessibilityRole="header" style={[base.note, s.heading]}>Messages</Text>}
-          {scoped && message && !message.botNotice && !message.notificationPreview && !refreshing
-            ? <ResultActions message={message} person={person} messageActions={props.messageActions}>{hit}</ResultActions> : hit}
+          {message && !message.botNotice && !message.notificationPreview && !refreshing &&
+            (scoped || (!!message.body && message.status !== 'failed' && message.status !== 'queued'))
+            ? <ResultActions message={message} person={person} messageActions={scoped ? props.messageActions : undefined}>{hit}</ResultActions> : hit}
         </>;
       }} />)}
   </View>;
+  return scoped ? panel : <CodeClipboard colors={color} bottom={bottom + 12}>{panel}</CodeClipboard>;
 }
 
 const useStyles = themedStyles(({ color }) => StyleSheet.create({

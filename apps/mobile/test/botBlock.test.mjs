@@ -1,7 +1,31 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import test from 'node:test';
+import { inflateSync } from 'node:zlib';
+import { tileMaskUri } from '../tileMask.ts';
 import { isBotBlock, isBotBlocks, isBotFeedback, isBotMenu, linkHost } from '../botBlock.ts';
+
+test('theme changes recolor ink and preserve all four coverage levels and row order', () => {
+  const runs = Buffer.alloc(225, 0xff);
+  runs.set([0x3f, 0x7f, 0xbf]);
+  for (const color of ['ffc012', '22cafe']) {
+    const png = Buffer.from(tileMaskUri(runs.toString('base64'), '#' + color).split(',')[1], 'base64');
+    const chunk = name => {
+      const i = png.indexOf(name);
+      return png.subarray(i + 4, i + 4 + png.readUInt32BE(i - 4));
+    };
+    assert.equal(chunk('PLTE').toString('hex'), color.repeat(4));
+    assert.deepEqual([...chunk('tRNS')], [0, 85, 170, 255]);
+    const rows = inflateSync(chunk('IDAT'));
+    assert.equal(rows.length, 120 * 31);
+    const indices = Buffer.concat(Array.from({ length: 120 }, (_, i) => {
+      assert.equal(rows[i * 31], 0);
+      return rows.subarray(i * 31 + 1, i * 31 + 31);
+    }));
+    assert.deepEqual(indices, Buffer.concat([Buffer.alloc(16), Buffer.alloc(16, 0x55),
+      Buffer.alloc(16, 0xaa), Buffer.alloc(3552, 0xff)]));
+  }
+});
 
 test('bot links disclose the HTTPS authority and reject credentials and ambiguous targets', () => {
   assert.equal(linkHost('https://pepper.example/post?p=cat'), 'pepper.example');
@@ -40,6 +64,22 @@ test('article and sheet images share a bounded baseline JPEG budget and cannot t
   const photo = { type: 'image', image: jpeg, alt: 'Red' };
   const story = { type: 'article', title: 'News', source: 'Daily', image: jpeg, featured: true, url: 'https://news.example/1' };
   assert.ok(isBotBlocks([story, photo]));
+  const tile = { type: 'button', label: 'Basil', actionId: 'buy', tile: { image: jpeg, detail: '1 bunch', checked: false } };
+  const grid = { type: 'grid', browse: 'items', blocks: [tile] };
+  assert.ok(isBotBlocks([grid, story]));
+  const mask = '/'.repeat(300);
+  assert.ok(isBotBlock({ ...tile, tile: { mask } }));
+  for (const invalid of [{ mask, image: jpeg }, { mask: 'A'.repeat(300) }, { mask: mask + '////' },
+    { mask: Buffer.alloc(2400, 5).toString('base64') }, { mask: '='.repeat(768) }]) {
+    assert.equal(isBotBlock({ ...tile, tile: invalid }), false);
+  }
+  assert.equal(isBotBlocks([grid, grid]), false);
+  assert.equal(isBotBlocks([grid, ...Array(12).fill(photo)]), false);
+  assert.equal(isBotBlock({ ...grid, blocks: [tile, { type: 'input', label: 'Password', id: 'pass' }] }), false);
+  for (const bad of [{ image: story.url }, { checked: 'yes' }, { icon: '🍅'.repeat(9) }, { detail: 'x'.repeat(129) }, { url: story.url }]) {
+    assert.equal(isBotBlock({ ...tile, tile: bad }), false);
+  }
+  assert.equal(isBotMenu([{ actionId: 'buy', label: 'Replace' }], [grid]), false);
   assert.equal(isBotBlock({ ...story, url: 'http://news.example' }), false);
   for (const image of [story.url, 'data:image/jpeg;base64,' + jpeg, jpeg.slice(0, -2), jpeg + 'AAAA', 'A'.repeat(32_772)]) {
     assert.equal(isBotBlock({ ...story, image }), false);

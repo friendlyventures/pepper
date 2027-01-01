@@ -1,5 +1,4 @@
 import { Dialog } from './Dialog';
-import { copyLinkTarget } from '../../shared/messageCopy';
 import { staticLocationBody } from '../../../mobile/location';
 import { Glass } from './Glass';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -22,6 +21,7 @@ const categoryIcons = [Smile, Hand, Leaf, Utensils, Car, Volleyball, Lightbulb, 
 
 export type MenuTarget = {
   message: Message; slide: Message; album?: readonly Message[]; reactionTarget?: 'caption';
+  copyLink?: string; copyText: boolean;
   x: number; y: number; removable: boolean; bubble: HTMLElement;
 };
 
@@ -85,8 +85,7 @@ export function MessageMenu({ target, peer, stored, dismiss, reply, forward, edi
 }) {
   const chat = useChat();
   const { account, react, loadImage, quickReactions = defaultQuickReactions } = chat;
-  const { x, y, bubble, message, removable, reactionTarget } = target;
-  const copyLink = copyLinkTarget(message);
+  const { x, y, bubble, message, removable, reactionTarget, copyLink, copyText } = target;
   const allowReaction = stored && canReactToMessage(peer, message, chat, reactionTarget);
   // A sync should never move a reaction under the pointer while the menu is open.
   const [quick] = useState(quickReactions);
@@ -284,7 +283,7 @@ export function MessageMenu({ target, peer, stored, dismiss, reply, forward, edi
           dismiss();
           void navigator.clipboard.writeText(copyLink).catch(() => failed('Couldn’t copy link.'));
         }}><Link2 size={16}/> Copy link</button>}
-        {!!message.body && <button onClick={() => {
+        {copyText && <button onClick={() => {
           dismiss();
           void navigator.clipboard.writeText(staticLocationBody(message.body))
             .catch(() => failed('Couldn’t copy text.'));

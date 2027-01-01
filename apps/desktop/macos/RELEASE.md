@@ -2,6 +2,13 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.51 beta
+
+- Right-click a link or its preview and choose Copy link to copy the address without opening it.
+- If the message also contains text, choose Copy text for the whole message.
+- After you message a supported bot, follow updates on a single card right in the chat.
+- Search illustrated items in bot apps that offer a grid.
+
 ## Pepper 1.1.50 beta
 
 - Use a personal bot app on Pepper Node 1.1.16 or later. For example, everyone can follow different feeds in one RSS bot.

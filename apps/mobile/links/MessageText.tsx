@@ -168,7 +168,7 @@ export function MessageText({ content, colors: c, style, outgoing, flushArtwork,
       </View>
     </Pressable>}
     {card && <View style={{ width: card.width, maxWidth: '100%', ...(!card.standalone && spacing) }}>
-      <Pressable testID="link-preview" accessibilityRole="link"
+      <Pressable testID="link-preview" nativeID={Platform.OS === 'android' && !desktop ? 'pepper-link-preview' : undefined} accessibilityRole="link"
         accessibilityLabel={card.label}
         onPress={() => openLink(card.link)} style={({ pressed }) => ({
           ...(flush && { marginHorizontal: -inset, marginTop: -7 }),

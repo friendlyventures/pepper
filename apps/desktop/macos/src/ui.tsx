@@ -17,7 +17,7 @@ export function useColors() {
 
 export const MenuAnchor = requireNativeComponent<ViewProps & {
   menuOptions: Record<string, unknown>;
-  onMessageAction: (event: { nativeEvent: { action?: string; offset?: number } }) => void;
+  onMessageAction: (event: { nativeEvent: { action?: string; offset?: number; href?: string } }) => void;
 }>('PepperMessageAnchor');
 
 const ScrollAnchor = requireNativeComponent<ViewProps & { thumbColor: string }>('PepperScrollAnchor');

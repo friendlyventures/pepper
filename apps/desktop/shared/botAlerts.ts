@@ -35,12 +35,14 @@ function matches(views: BotView[], id: string, notice?: Active['notice']) {
     : view.noticeFor === undefined) && destination(views, view) === id;
 }
 
-function previewText(view: BotView) {
-  if (view.noticeFor === undefined) {
+function previewText(view: BotView, peer: string) {
+  const direct = view.direct === true && view.botId === peer && view.surface === 'message' &&
+    view.private === false && !view.archive;
+  if (view.noticeFor === undefined && !direct) {
     return view.private ? 'Private update' : view.surface === 'tab' ? 'Updated a tab' : 'New update';
   }
   const body = view.fallback.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, ' ').trim();
-  if (!body || body.length > 256) return 'New update';
+  if (!body || body.length > 256 || (direct && new TextEncoder().encode(body).length > 256)) return 'New update';
   return body.startsWith('📍 Location') ? 'Location' : body;
 }
 
@@ -86,8 +88,7 @@ export function reconcileUpdates(chat: Inbox, preference: NotificationMode,
       const notice = view.noticeFor === undefined ? undefined : { id: view.id, revision: view.revision };
       live.push({ handle: id, peer: person.id, view: target, notice });
       const title = view.botName.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, ' ').trim().slice(0, 128);
-      const body = previewText(view);
-      arrivals.push(preference === 'preview' ? { id, title: title || 'Pepper', body } : { id });
+      arrivals.push(preference === 'preview' ? { id, title: title || 'Pepper', body: previewText(view, person.id) } : { id });
     }
   }
   return { next: { preference, revisions, live: live.slice(-16) }, arrivals: arrivals.slice(-16) };

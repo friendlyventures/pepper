@@ -239,6 +239,20 @@ final class MessageMenu: NSObject {
         return (layout.characterIndexForGlyph(at: glyph), text.selectedRange())
     }
 
+    // Match TextKit's UTF-16 offset against the rendered runs, not the
+    // original Markdown. A preview can refer to a later link in the body.
+    private static func clickedLink(in options: [String: Any], offset: Int?, preview: Bool) -> String? {
+        if preview { return options["previewHref"] as? String }
+        guard let offset, let links = options["copyLinkRanges"] as? [[String: Any]] else { return nil }
+        for link in links {
+            if let start = link["start"] as? Int, let length = link["length"] as? Int,
+               NSLocationInRange(offset, NSRange(location: start, length: length)) {
+                return link["href"] as? String
+            }
+        }
+        return nil
+    }
+
     @MainActor static func attach(to window: NSWindow) {
         // Mouse movement can go to the first responder (often the composer).
         // Ask the paragraph under the pointer for its cursor without taking focus.
@@ -315,6 +329,7 @@ final class MessageMenu: NSObject {
             let target = root.hitTest(root.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow)
             var view = target
             var paragraph: NSView?
+            var preview = false
             while let current = view {
                 let id = current.accessibilityIdentifier()
                 if secondary, id.hasPrefix("profile-preview:"), let anchor = MessageAnchor.find(in: current),
@@ -323,6 +338,7 @@ final class MessageMenu: NSObject {
                     return nil
                 }
                 if id == "message-inline" { paragraph = current }
+                if id == "link-preview" { preview = true }
                 // Photos open on mouse down. Consume the event so React
                 // doesn't also press the bubble or move the text cursor.
                 if !secondary && id == "message-photo" {
@@ -334,14 +350,18 @@ final class MessageMenu: NSObject {
                     if secondary {
                         // The RN paragraph forwards secondary clicks to NSTextView.
                         // Preserve the native menu for selected words and captions.
-                        if id.hasPrefix("message-menu:"), let target,
-                           let hit = textHit(in: target, at: event.locationInWindow),
-                           NSLocationInRange(hit.offset, hit.range) { return event }
+                        let hit = (paragraph ?? target).flatMap { textHit(in: $0, at: event.locationInWindow) }
+                        if id.hasPrefix("message-menu:"), let hit, NSLocationInRange(hit.offset, hit.range) { return event }
+                        let href = clickedLink(in: options, offset: paragraph == nil ? nil : hit?.offset, preview: preview)
+                        var menuOptions = options
+                        if href != nil { menuOptions["copyLink"] = true }
                         let origin = window.convertPoint(toScreen: event.locationInWindow)
-                        present(options, in: window, at: origin, source: current) { [weak anchor] action in
+                        present(menuOptions, in: window, at: origin, source: current) { [weak anchor] action in
                             guard let action = action as? String, let anchor, anchor.window === window,
                                   anchor.menuOptions?["menuId"] as? String == options["menuId"] as? String else { return }
-                            anchor.onMessageAction?(["action": action])
+                            var result = ["action": action]
+                            if action == "copyLink" { result["href"] = href }
+                            anchor.onMessageAction?(result)
                         }
                         return nil
                     }

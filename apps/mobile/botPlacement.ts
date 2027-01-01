@@ -24,7 +24,7 @@ export function botTimeline<T extends Pick<Message, 'createdAt'>>(
       archived.set(view.id, view);
       continue;
     }
-    const at = view.created * 1000;
+    const at = view.createdMs ?? view.created * 1000;
     if (older && at < rows[0].createdAt) continue;
     while (next < rows.length && rows[next].createdAt <= at) next++;
     const anchor = rows[next];

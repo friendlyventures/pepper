@@ -18,7 +18,7 @@ import { ConnectionHint } from './ConnectionHint';
 import { BotDialogHost } from './BotMenu';
 import { BotBack } from '../../shared/native/Bots';
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { copyLinkTarget } from '../../shared/messageCopy';
+import { messageCopy } from '../../shared/messageCopy';
 import { staticLocationBody } from '../../../mobile/location';
 import { AccessibilityInfo, ActivityIndicator, Clipboard, DeviceEventEmitter, FlatList, NativeModules, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -265,7 +265,7 @@ function ChatRow({ person, last, active, rail, select, tile, reduced, gridShift 
   </MacPressable>;
 }
 
-function SearchRow({ hit, active, select, actions }: { actions?: SearchActions; hit: SearchResult; active: boolean; select: () => void }) {
+function SearchRow({ hit, active, select, actions }: { actions?: SearchActions; hit: SearchResult; active: boolean; select?: () => void }) {
   const c = useColors();
   const timestamp = useChatTimestamp();
   const { person, title, message, snippet, match } = hit;
@@ -273,13 +273,15 @@ function SearchRow({ hit, active, select, actions }: { actions?: SearchActions; 
   const date = message && timestamp(message.createdAt);
   const menuId = 'chat-menu:search:' + React.useId();
   const options = message && actions?.options(message);
-  const copy = !!actions && !!message?.body && !message.notificationPreview;
-  const enabled = copy || (options && Object.values(options).some(Boolean));
-  const link = copy && copyLinkTarget(message);
-  const menuOptions = { ...options, caption: !!(message?.image || message?.attachment), menuId, copy, copyLink: !!link, searchResult: true };
+  // Global hits have no conversation actions. Copy the underlying message
+  // only while the result is current, never the shortened search snippet.
+  const target = select && message?.body && !message.notificationPreview ? messageCopy(message) : undefined;
+  const enabled = !!target || (options && Object.values(options).some(Boolean));
+  const menuOptions = { ...options, caption: !!(message?.image || message?.attachment), menuId,
+    copy: !!target?.copyText, copyLink: !!target?.copyLink, searchResult: true };
   function apply(action?: string) {
-    if (copy && action === 'copy') Clipboard.setString(staticLocationBody(message.body));
-    if (link && action === 'copyLink') Clipboard.setString(link);
+    if (target?.copyText && message && action === 'copy') Clipboard.setString(staticLocationBody(message.body));
+    if (target?.copyLink && action === 'copyLink') Clipboard.setString(target.copyLink);
     if (message) actions?.choose(message, action);
   }
   return <MacPressable accessibilityRole="button" accessibilityState={{ selected: active }}
@@ -1225,7 +1227,8 @@ export function Inbox({ focused, invitation, dismiss }: {
           : showResults ? <>
           {hasHeading && index === heading && <Text style={[s.note, { height: headingHeight, paddingLeft: 8,
             paddingTop: 5, fontWeight: '600', color: c.muted }]}>Messages</Text>}
-          <SearchRow actions={scope ? resultActions : undefined} hit={item} active={active === item.key} select={() => choose(item)} />
+          <SearchRow actions={scope && !refreshing ? resultActions : undefined} hit={item} active={active === item.key}
+            select={refreshing ? undefined : () => choose(item)} />
         </> : <ChatRow person={item.person} rail={rail} last={latest.get(item.person.id)} reduced={reduced} searching={showFilters}
           onFocus={visible && browse ? () => focusRow(item.key) : undefined}
           gridShift={!rail && !chat.pinsAsRows && !showFilters && favorites.length % columns === 0 ? tileHeight : 0}

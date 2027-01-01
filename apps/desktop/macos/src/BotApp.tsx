@@ -34,7 +34,7 @@ export function Surface({ bot, view }: Props & { view: BotView }) {
         const host = linkHost(href);
         if (host) openLink({ text: href, href, host, destination: href });
       }}
-      pending={app.pending === view.id} disabled={!!app.pending || !!(app.appOnly && app.loading)}
+      pending={app.pending === view.id} disabled={view.surface === 'tab' ? bot.kit.disabled : !!app.pending || !!(app.appOnly && app.loading)}
       onAction={view.surface === 'tab' ? bot.kit.invoke : (id, fields) => app.invoke(view, id, fields)} />}
   </>;
 }

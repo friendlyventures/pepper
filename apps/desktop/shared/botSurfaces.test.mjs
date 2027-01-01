@@ -35,6 +35,16 @@ test('independent cards stay in chronological order beside call events without b
   assert.deepEqual(withBotCards(source, cards, { rows }).tail, [cards[3]]);
 });
 
+test('same-second direct replies follow their DM and stay ordered against calls', () => {
+  const rows = [{ createdAt: 1500 }, { createdAt: 1800 }];
+  const call = { startedAt: 1650 };
+  const source = { before: new Map([[rows[1], [call]]]), tail: [] };
+  const cards = [1600, 1700, 1800].map(createdMs => ({ createdMs, created: 1, direct: true, surface: 'message' }));
+  const { before, tail } = withBotCards(source, cards, { rows, hasOlder: true });
+  assert.deepEqual(before.get(rows[1]), [cards[0], call, cards[1]]);
+  assert.deepEqual(tail, [cards[2]]);
+});
+
 test('an advertised app stays optional until authorized, then overrides navigation even offline', () => {
   const peer = { id: 'group', group: { creator: 'me', members: [{ id: 'sales', bot: {} }] } };
   const view = { id: 'page', surface: 'tab', supportsAppOnly: true, approved: true, canApprove: true };

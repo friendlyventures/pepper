@@ -1,6 +1,8 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { botImageSize, linkHost, type BotBlock } from '../../../mobile/botBlock';
-import { useBotChart, useBotBlocks, useBotFormKey, useBotSegments, type BotBlocksProps, type BotForm } from '../../../mobile/useBotBlocks';
+import { Check, LayoutGrid, List, Search } from 'lucide-react';
+import { isTileGrid, useTileGrid, useBotChart, useBotBlocks, useBotFormKey, useBotSegments, type BotBlocksProps, type BotForm } from '../../../mobile/useBotBlocks';
+import { tileMaskUri } from '../../../mobile/tileMask';
 import './BotBlocks.css';
 
 export function BotBlocks(props: BotBlocksProps) {
@@ -16,6 +18,7 @@ function Controls(props: BotBlocksProps) {
 }
 
 function itemKey(block: BotBlock, index: number) {
+  if (block.type === 'grid' && block.browse) return 'grid:' + block.browse;
   return block.type === 'segments' ? 'segments:' + block.id : index;
 }
 
@@ -30,6 +33,7 @@ function Block({ block, path, form }: { block: BotBlock; path: string; form: Bot
     case 'section':
       return <Section block={block} path={path} form={form} />;
     case 'stack': case 'row': case 'grid':
+      if (isTileGrid(block)) return <TileGrid block={block} path={path} form={form} />;
       return <div className={'bb-' + block.type}>
         {block.blocks.map((child, i) => <Block key={itemKey(child, i)} block={child} path={path + '.' + i} form={form} />)}
       </div>;
@@ -78,12 +82,23 @@ function Block({ block, path, form }: { block: BotBlock; path: string; form: Bot
       </div>;
     case 'button': case 'link': {
       const confirming = block.type === 'button' && form.confirming(path, block);
+      const tile = block.type === 'button' && !confirming ? block.tile : undefined;
       return <div className="bb-field">
         {confirming && <div role="alert">{block.confirm ?? block.label + '?'}</div>}
-        <button type="button" role={block.type === 'link' ? 'link' : undefined} className="bb-control"
+        <button type="button" role={block.type === 'link' ? 'link' : undefined} className={tile ? 'bb-tile' : 'bb-control'}
+          aria-pressed={tile?.checked} onKeyDown={e => {
+            if (tile && e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+          }}
           disabled={form.blocked || (block.type === 'button' && block.disabled)} aria-busy={form.busy === path}
           data-style={block.type === 'button' ? block.style : undefined} onClick={() => void form.press(path, block)}>
-          {block.label}{block.type === 'link' && <>&nbsp;↗<span className="bb-caption">{linkHost(block.url)}</span></>}
+          {tile ? <>
+            {tile.mask ? <TileInk mask={tile.mask} /> : tile.image ? <Picture raw={tile.image} layout="tile-art" /> :
+              tile.icon && <span className="bb-glyph" aria-hidden>{tile.icon}</span>}
+            <span className="bb-tile-text"><span className="bb-tile-name">{block.label}</span>
+              {tile.detail && <span className="bb-caption">{tile.detail}</span>}</span>
+            {tile.checked !== undefined && <span className="bb-ring" aria-hidden>{tile.checked && <Check size={13} strokeWidth={3} />}</span>}
+          </> : block.label}
+          {block.type === 'link' && <>&nbsp;↗<span className="bb-caption">{linkHost(block.url)}</span></>}
         </button>
         {confirming && <button className="bb-control" type="button" disabled={form.blocked} onClick={form.cancel}>Cancel</button>}
         {form.issue?.path === path && <div role="alert" className="bb-error">{form.issue.message}</div>}
@@ -92,7 +107,35 @@ function Block({ block, path, form }: { block: BotBlock; path: string; form: Bot
   }
 }
 
-function Picture({ raw, alt, layout }: { raw: string; alt?: string; layout?: 'lead' | 'thumb' }) {
+function TileInk({ mask }: { mask: string }) {
+  const uri = useMemo(() => tileMaskUri(mask, '#000000'), [mask]);
+  return <span className="bb-ink" aria-hidden style={{ maskImage: 'url(' + uri + ')' }} />;
+}
+
+function TileGrid({ block, path, form }: {
+  block: Extract<BotBlock, { type: 'grid' }>; path: string; form: BotForm;
+}) {
+  const { list, setList, query, setQuery, visible } = useTileGrid(block.blocks, path);
+  return <div className="bb-stack">
+    {block.browse && <div className="bb-axis">
+      <label className="bb-filter">
+        <Search size={16} aria-hidden />
+        <input type="search" aria-label="Search items" autoComplete="off" spellCheck={false} placeholder="Search items"
+          value={query} maxLength={128} onChange={e => { form.cancel(); setQuery(e.currentTarget.value); }} />
+      </label>
+      <button type="button" className="bb-layout" aria-label={list ? 'Show grid' : 'Show list'}
+        onClick={() => { form.cancel(); setList(!list); }}>
+        {list ? <LayoutGrid size={16} aria-hidden /> : <List size={17} aria-hidden />}
+        {list ? 'Grid' : 'List'}
+      </button>
+    </div>}
+    {visible.length ? <div className={list ? 'bb-list' : 'bb-tiles'}>
+      {visible.map(cell => <Block key={cell.key} block={cell.button} path={cell.path} form={form} />)}
+    </div> : <span role="status" className="bb-caption">No matches in this section</span>}
+  </div>;
+}
+
+function Picture({ raw, alt, layout }: { raw: string; alt?: string; layout?: 'lead' | 'thumb' | 'tile-art' }) {
   const size = useMemo(() => botImageSize(raw), [raw]);
   const [failed, setFailed] = useState<string>();
   if (!size || failed === raw) return alt ? <span>{alt}</span> : null;

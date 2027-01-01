@@ -1,9 +1,10 @@
 import React from 'react';
+import { tileMaskUri } from '../tileMask';
 import { ActivityIndicator, DeviceEventEmitter, findNodeHandle, Image, NativeModules, Platform, Pressable, StyleSheet, Switch, Text, TextInput, type TextProps, type TextStyle, UIManager, useWindowDimensions, View } from 'react-native';
 
 import { colorsById, useAppearance } from '../appearance';
 import { botImageSize, linkHost, type BotBlock } from '../botBlock';
-import { useBotChart, useBotBlocks, useBotFormKey, useBotSegments, type BotBlocksProps, type BotForm } from '../useBotBlocks';
+import { isTileGrid, useTileGrid, useBotChart, useBotBlocks, useBotFormKey, useBotSegments, type BotBlocksProps, type BotForm } from '../useBotBlocks';
 
 const desktop = String(Platform.OS) === 'macos';
 type Context = { form: BotForm; c: (typeof colorsById)[keyof typeof colorsById] };
@@ -33,10 +34,11 @@ function Controls(props: BotBlocksProps) {
 }
 
 function itemKey(block: BotBlock, index: number) {
+  if (block.type === 'grid' && block.browse) return 'grid:' + block.browse;
   return block.type === 'segments' ? 'segments:' + block.id : index;
 }
 
-function Block({ block, path, form, c }: Item & Context) {
+function Block({ block, path, form, c, list }: Item & Context & { list?: boolean }) {
   const label = [s.label, { color: c.muted }];
   const body = [s.body, { color: c.text }];
   switch (block.type) {
@@ -49,6 +51,7 @@ function Block({ block, path, form, c }: Item & Context) {
     case 'section':
       return <Section block={block} path={path} form={form} c={c} />;
     case 'stack': case 'row': case 'grid': {
+      if (isTileGrid(block)) return <TileGrid block={block} path={path} form={form} c={c} />;
       // A confirmation needs the entire row. Yoga can resolve percentage
       // bases against the narrower sheet contents and stretch its siblings.
       const wrap = block.type !== 'stack' && !block.blocks.some((child, i) =>
@@ -132,6 +135,35 @@ function Block({ block, path, form, c }: Item & Context) {
       const danger = block.type === 'button' && block.style === 'destructive';
       const ink = primary ? c.onPrimary : danger ? c.error : c.primary;
       const busy = form.busy === path;
+      if (block.type === 'button' && block.tile && !confirming) {
+        const { image, mask, icon, detail, checked } = block.tile;
+        const size = list ? 38 : 54;
+        const activate = () => void form.press(path, block);
+        return <View style={[s.field, s.grow]}>
+          <Pressable accessibilityRole={checked === undefined ? 'button' : 'checkbox'}
+            accessibilityState={{ disabled, busy, checked }} accessibilityLabel={[block.label, detail].filter(Boolean).join(', ')}
+            focusable={!disabled} disabled={disabled} onPress={activate}
+            style={({ pressed }) => [s.tile, (image || icon || mask) ? s.withArt : undefined, list && s.tileRow, !disabled && s.hand, {
+              backgroundColor: checked ? c.selection : c.panel, borderColor: checked || primary || busy ? c.primary : c.line,
+              opacity: busy ? 1 : disabled ? 0.55 : pressed ? 0.7 : 1 }]}>
+            {mask ? <TileInk mask={mask} tint={danger ? c.error : c.primary} size={list ? 30 : 40} /> :
+              image ? <Image accessible={false} fadeDuration={0} resizeMode="cover" source={{ uri: 'data:image/jpeg;base64,' + image }}
+              style={{ width: size, height: size, borderRadius: list ? 12 : 18 }} /> :
+              icon && <Text accessible={false} numberOfLines={1} style={{ color: c.text, fontSize: list ? 25 : 34, maxWidth: '100%' }}>{icon}</Text>}
+            <View style={[s.shrink, list && s.grow, !list && s.tileCopy]}>
+              <Text style={[s.tileTitle, { color: primary ? c.primary : danger ? c.error : c.text },
+                !list && s.center, checked && { textDecorationLine: 'line-through' }]}>{block.label}</Text>
+              {detail && <Text style={[...label, !list && s.center]}>{detail}</Text>}
+            </View>
+            {busy ? <ActivityIndicator size="small" color={c.primary} style={!list && s.corner} /> :
+              checked !== undefined && <View style={[s.ring, !list && s.corner, {
+                borderColor: checked ? c.primary : c.muted, backgroundColor: checked ? c.primary : c.panel }]}>
+                {checked && <View style={[s.check, { borderColor: c.onPrimary }]} />}
+              </View>}
+          </Pressable>
+          {form.issue?.path === path && <Readable accessibilityRole="alert" style={{ color: c.error }}>{form.issue.message}</Readable>}
+        </View>;
+      }
       return <View style={[s.field, s.grow]}>
         {confirming && <Readable accessibilityRole="alert" style={body}>{block.confirm ?? block.label + '?'}</Readable>}
         <Pressable accessibilityRole={block.type === 'button' ? 'button' : 'link'} accessibilityState={{ disabled, busy }}
@@ -148,6 +180,46 @@ function Block({ block, path, form, c }: Item & Context) {
       </View>;
     }
   }
+}
+
+function TileInk({ mask, tint, size }: { mask: string; tint: string; size: number }) {
+  const source = React.useMemo(() => ({ uri: tileMaskUri(mask, tint) }), [mask, tint]);
+  return <Image accessible={false} fadeDuration={0} resizeMode="contain" source={source} style={{ width: size, height: size }} />;
+}
+
+function TileGrid({ block, path, form, c }: Context & { block: Extract<BotBlock, { type: 'grid' }>; path: string }) {
+  const { list, setList, query, setQuery, visible } = useTileGrid(block.blocks, path);
+  const [width, setWidth] = React.useState(0);
+  const { fontScale } = useWindowDimensions();
+  // Use the app pane, not the window, for compact desktop and split views.
+  const columns = list ? 1 : Math.max(1, Math.min(6, Math.floor((width + 8) / (92 * Math.max(1, fontScale) + 8))));
+  const cell = Math.floor((width + 8) / columns) - 8;
+  return <View style={s.stack} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
+    {block.browse && <View style={s.axis}>
+      <View style={[s.tools, { flex: 1, backgroundColor: c.surface }]}>
+        <View style={[s.glass, { borderColor: c.muted }]}><View style={[s.handle, { backgroundColor: c.muted }]} /></View>
+        <TextInput accessibilityLabel="Search items" placeholder="Search items" placeholderTextColor={c.muted}
+          autoCapitalize="none" autoCorrect={false} maxLength={128} value={query} clearButtonMode="while-editing"
+          onChangeText={text => { form.cancel(); setQuery(text); }}
+          style={[s.query, textCursor, { color: c.text }]} />
+      </View>
+      <Pressable accessibilityRole="button" accessibilityLabel={list ? 'Show grid' : 'Show list'} focusable
+        onPress={() => { form.cancel(); setList(!list); }}
+        style={({ pressed }) => [s.tools, s.hand, { backgroundColor: pressed ? c.selection : c.surface }]}>
+        <View style={s.modeIcon}>
+          {Array.from({ length: list ? 4 : 3 }, (_, i) =>
+            <View key={i} style={{ backgroundColor: c.primary, borderRadius: 1, width: list ? 6 : 14, height: list ? 6 : 2 }} />)}
+        </View>
+        <Text style={[s.segmentText, { color: c.primary }]}>{list ? 'Grid' : 'List'}</Text>
+      </Pressable>
+    </View>}
+    {visible.length ? <View style={s.wrap}>
+      {visible.map(item => <View key={item.key} style={{
+        width: cell > 0 && !form.confirming(item.path, item.button) ? cell : '100%' }}>
+        <Block block={item.button} path={item.path} form={form} c={c} list={list} />
+      </View>)}
+    </View> : <Text accessibilityRole="alert" style={[s.label, { color: c.muted }]}>No matches in this section</Text>}
+  </View>;
 }
 
 function Picture({ raw, alt, c, layout }: {
@@ -374,6 +446,22 @@ const s = StyleSheet.create({
   item: { flexBasis: 86, flexGrow: 1, flexShrink: 1, minWidth: 0 },
   link: { flexBasis: desktop ? 116 : 130, flexGrow: 1, flexShrink: 1, minWidth: 0 },
   cell: { flexBasis: 124, flexGrow: 1, flexShrink: 1, minWidth: 0 },
+  tools: { minWidth: 0, minHeight: desktop ? 36 : 44, paddingHorizontal: 10, borderRadius: 11,
+    flexDirection: 'row', alignItems: 'center', gap: 8 },
+  query: { flex: 1, minWidth: 0, padding: 0, fontSize: desktop ? 13 : 15, minHeight: desktop ? 18 : 44 },
+  glass: { width: 12, height: 12, marginBottom: 3, marginRight: 3, borderWidth: 1.5, borderRadius: 6 },
+  handle: { width: 6, height: 1.5, position: 'absolute', bottom: -2, right: -5, transform: [{ rotate: '45deg' }] },
+  modeIcon: { width: 14, height: 14, flexWrap: 'wrap', flexDirection: 'row', gap: 2, alignContent: 'space-between' },
+  tile: { minWidth: 0, flexGrow: 1, minHeight: 116, alignItems: 'center', justifyContent: 'center',
+    borderRadius: 15, borderWidth: 1, gap: 7, paddingTop: 14, paddingBottom: 10, paddingHorizontal: 6 },
+  withArt: { justifyContent: 'flex-start', paddingTop: 17 },
+  tileRow: { flexDirection: 'row', justifyContent: 'flex-start', minHeight: 54, paddingTop: 8, paddingBottom: 8, paddingHorizontal: 12, gap: 12 },
+  tileCopy: { maxWidth: '100%' },
+  tileTitle: { fontSize: desktop ? 14 : 15, fontWeight: '600' },
+  center: { textAlign: 'center' },
+  corner: { position: 'absolute', top: 6, right: 6 },
+  ring: { alignItems: 'center', justifyContent: 'center', width: 18, height: 18, borderRadius: 9, borderWidth: 1.5 },
+  check: { width: 6, height: 10, marginBottom: 2, borderBottomWidth: 2, borderRightWidth: 2, transform: [{ rotate: '45deg' }] },
   panel: { borderRadius: 14, gap: 4, padding: 12, flexGrow: 1, borderWidth: StyleSheet.hairlineWidth },
   label: { fontSize: desktop ? 12 : 13, lineHeight: desktop ? 16 : 18, fontWeight: '500' },
   body: { fontSize: desktop ? 14 : 16, lineHeight: desktop ? 19 : 21 },

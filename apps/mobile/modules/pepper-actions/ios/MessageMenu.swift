@@ -106,6 +106,17 @@ private final class PreviewText: UITextView {
 
   required init?(coder: NSCoder) { fatalError() }
 
+  // Use the same UTF-16 layout as native word selection. Reject margins
+  // before asking TextKit, which otherwise returns the nearest glyph.
+  func link(at point: CGPoint, in links: [MessageLinkRange]) -> String? {
+    guard bounds.contains(point) else { return nil }
+    let glyph = layoutManager.glyphIndex(for: point, in: textContainer)
+    guard glyph < layoutManager.numberOfGlyphs,
+          layoutManager.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil).contains(point) else { return nil }
+    let offset = layoutManager.characterIndexForGlyph(at: glyph)
+    return links.first { NSLocationInRange(offset, NSRange(location: $0.start, length: $0.length)) }?.href
+  }
+
   @objc private func selectWord(_ tap: UITapGestureRecognizer) {
     let point = tap.location(in: self)
     guard let character = characterRange(at: point), !character.isEmpty else { return }
@@ -135,6 +146,8 @@ final class MessageMenu: UIView, UITextViewDelegate {
   private var source: CGRect
   private let preview = UIScrollView()
   private var previewText: PreviewText?
+  private var linkButton: UIButton?
+  private var pressedHref: String?
   private var croppedTop = false
   private var croppedBottom = false
   private static let edgeDepth: CGFloat = 12
@@ -261,8 +274,11 @@ final class MessageMenu: UIView, UITextViewDelegate {
         return result
       }
       let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
-        self?.dismiss(["action": name])
+        var payload = ["action": name]
+        if name == "copyLink" { payload["href"] = self?.pressedHref }
+        self?.dismiss(payload)
       })
+      if name == "copyLink" { linkButton = button }
       button.contentHorizontalAlignment = .leading
       button.configurationUpdateHandler = { button in
         var config = button.configuration
@@ -278,10 +294,13 @@ final class MessageMenu: UIView, UITextViewDelegate {
     if bubble.canForward { add("Forward", "arrowshape.turn.up.right", "forward") }
     if bubble.canEdit { add("Edit", "pencil", "edit") }
     if !bubble.mediaCopyLabel.isEmpty { add(bubble.mediaCopyLabel, "doc.on.doc", "copyMedia") }
-    if !bubble.body.isEmpty {
-      add(bubble.mediaCopyLabel.isEmpty ? "Copy" : "Copy text", "doc.on.doc", "copy")
-      add("Share", "square.and.arrow.up", "share")
+    if !bubble.copyLinks.isEmpty { add("Copy link", "link", "copyLink") }
+    if !bubble.body.isEmpty && bubble.canCopyText {
+      let plain = bubble.mediaCopyLabel.isEmpty && bubble.copyLinks.isEmpty
+      add(plain ? "Copy" : "Copy text", "doc.on.doc", "copy")
     }
+    if bubble.copyOnly { return }
+    if !bubble.body.isEmpty { add("Share", "square.and.arrow.up", "share") }
     if bubble.canRemovePreview { add("Remove preview", "rectangle.badge.minus", "removePreview") }
     add("Details", "info.circle", "details")
     if bubble.canDelete { add("Delete", "trash", "delete") }
@@ -293,7 +312,7 @@ final class MessageMenu: UIView, UITextViewDelegate {
 
   // Only take a snapshot once the gesture wins. The transcript can move
   // between touch-down and recognition, including when a new message arrives.
-  func capture(in window: UIWindow) -> Bool {
+  func capture(in window: UIWindow, press: CGPoint? = nil) -> Bool {
     guard let bubble else { return false }
     let frame = bubble.convert(bubble.bounds, to: window)
     source = frame.intersection(window.bounds)
@@ -318,10 +337,19 @@ final class MessageMenu: UIView, UITextViewDelegate {
         preview.addSubview(overlay)
       }
     }
-    if let paragraph = bubble.messageParagraph {
+    if bubble.copyLinks.count == 1 {
+      pressedHref = bubble.copyLinks[0].href
+    } else if let press, !bubble.copyLinks.isEmpty, let card = bubble.messageSubview("link-preview"),
+              card.bounds.contains(card.convert(press, from: bubble)) {
+      pressedHref = bubble.copyLinks.first(where: { $0.preview })?.href
+    }
+    if let paragraph = bubble.messageSubview("message-body") {
       let rect = paragraph.convert(paragraph.bounds, to: window)
       if rect.intersects(source) {
         let text = PreviewText(paragraph: paragraph, bubble: bubble)
+        if pressedHref == nil, let press, bubble.copyLinks.count > 1 {
+          pressedHref = text.link(at: paragraph.convert(press, from: bubble), in: bubble.copyLinks)
+        }
         text.delegate = self
         text.onSelectWord = { [weak self] in self?.setSelectingText(true) }
         text.frame = rect.offsetBy(dx: -source.minX, dy: -source.minY)
@@ -329,6 +357,7 @@ final class MessageMenu: UIView, UITextViewDelegate {
         previewText = text
       }
     }
+    if pressedHref == nil { linkButton?.removeFromSuperview() }
     preview.contentSize = source.size
     setNeedsLayout()
     NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
@@ -656,7 +685,7 @@ final class MessageMenu: UIView, UITextViewDelegate {
     // Queue the reaction immediately so the real bubble grows while it
     // travels back. Navigation and dialogs still wait for menu dismissal.
     let reacting = payload?["action"] == "react"
-    let immediate = reacting || payload?["action"] == "copy" || payload?["action"] == "copyMedia"
+    let immediate = reacting || payload?["action"] == "copy" || payload?["action"] == "copyMedia" || payload?["action"] == "copyLink"
     if immediate, let payload { bubble?.onAction(payload) }
     let duration = animated ? (reacting ? 0.25 : 0.2) : 0
     // Fade glyphs first. Fading a UIVisualEffectView's alpha directly
@@ -724,10 +753,10 @@ final class MessageMenu: UIView, UITextViewDelegate {
 }
 
 private extension UIView {
-  var messageParagraph: UIView? {
-    if accessibilityIdentifier == "message-body" { return self }
+  func messageSubview(_ identifier: String) -> UIView? {
+    if accessibilityIdentifier == identifier { return self }
     for child in subviews {
-      if let body = child.messageParagraph { return body }
+      if let body = child.messageSubview(identifier) { return body }
     }
     return nil
   }

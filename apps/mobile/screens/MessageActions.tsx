@@ -16,6 +16,7 @@ import { locationCoordinates, messageLocation, staticLocationBody } from '../loc
 import { canForward } from '../forwarding';
 import { groupAuthor, reactionPills } from '../groups';
 import type { MessagePart, WebLink } from '../links/messageLinks';
+import { messageCopy, messageLinkRanges } from '../links/messageCopy';
 import { openLink } from '../links/MessageText';
 import { CopyCode } from '../links/CodeCopy';
 import { photoReplyLabel } from '../albums';
@@ -35,7 +36,8 @@ import { SwipeReply } from './SwipeReply';
 import { themedStyles } from './theme';
 import { ControlSurface, IconButton, noScrollIndicators, SendingClock } from './ui';
 
-type Action = { action: 'react'; emoji: string } | { action: 'reply' | 'forward' | 'select' | 'selectAlbum' | 'edit' | 'delete' | 'retry' | 'details' | 'share' | 'removePreview' | 'copy' | 'copyMedia' };
+type Action = { action: 'react'; emoji: string } | { action: 'copyLink'; href: string } |
+  { action: 'reply' | 'forward' | 'select' | 'selectAlbum' | 'edit' | 'delete' | 'retry' | 'details' | 'share' | 'removePreview' | 'copy' | 'copyMedia' };
 // Earlier binaries can load the same JS update but don't accept these view props.
 const nativeSelection = (Platform.OS === 'ios' || Platform.OS === 'android') &&
   requireNativeModule<{ hasMessageSelection?: boolean }>('PepperActions').hasMessageSelection;
@@ -46,6 +48,7 @@ const Menu = Platform.OS === 'ios' || Platform.OS === 'android'
       body: string; choices: string[]; mine: string; canReply: boolean; canForward: boolean; canRetry: boolean; canEdit: boolean;
       accountId: string; outgoing: boolean; canRemovePreview: boolean; railLeft?: number; railRight?: number;
       canDelete: boolean; canSelect?: boolean; selectAlbumCount?: number; mediaCopyLabel: string;
+      copyOnly: boolean; canCopyText: boolean; copyLinks: { start: number; length: number; href: string; preview: boolean }[];
       selectionScale?: number; selectionRuns?: Exclude<MessagePart, string>[];
       menuColors?: Record<'background' | 'surface' | 'text' | 'muted' | 'primary' | 'selection' | 'error', string>;
       onAction: (event: NativeSyntheticEvent<Action>) => void;
@@ -101,7 +104,7 @@ function ReactionFooter({ width, children, timestamp }: { width: number; childre
   </LayoutAnimationConfig>;
 }
 
-export function MessageActions({ item, album, region, contact, outgoing, delivery, label, links, codes, parts, hasLinkPreview, overlay, timestamp, reactionWidth, children, onReply, onJump, jumpLabel, onEdit, onForward, onSelect, onSelectAlbum, selecting }: {
+export function MessageActions({ item, album, region, contact, outgoing, delivery, label, links, codes, parts, previewHref, overlay, timestamp, reactionWidth, children, onReply, onJump, jumpLabel, onEdit, onForward, onSelect, onSelectAlbum, selecting }: {
   item: Message; contact?: Person; outgoing: boolean; delivery: string; label: string;
   overlay?: { width: number; height: number };
   reactionWidth: number;
@@ -110,7 +113,7 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
   // enclosing swipe gesture still owns the entire row.
   region?: 'photo' | 'caption' | 'result';
   children: (reactions: (photo?: Message) => ReactNode, wrapPhoto?: (photo: ReactNode) => ReactNode, quickReact?: () => void) => ReactNode;
-  links: WebLink[]; codes: string[]; parts: MessagePart[]; hasLinkPreview: boolean;
+  links: WebLink[]; codes: string[]; parts: MessagePart[]; previewHref?: string;
   onReply?: (item: Message) => void;
   onJump?: () => void;
   jumpLabel?: string;
@@ -138,6 +141,7 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
   const [dialog, setDialog] = useState<'details' | 'delete'>();
   const bubbleRef = useRef<{ nativeTag: number | null }>(null);
   const target = region === 'caption' ? 'caption' : undefined;
+  const copyOnly = region === 'result' && !contact;
   const mine = (target ? item.captionReactions : item.reactions)?.mine;
   const pills = contact ? reactionPills(item, account, contact, target) : [];
   const reduceMotion = useReducedMotion();
@@ -165,19 +169,24 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
   const selectAlbum = eligible && eligible.length > 1 && onSelectAlbum ? () => onSelectAlbum(eligible) : undefined;
   const selectAlbumCount = eligible && selectAlbum ? eligible.length : 0;
   const canRetry = !target && writable && !botSendError(contact) && item.status === 'failed' && !!item.submissionId;
-  const canRemovePreview = region !== 'photo' && stored && outgoing && hasLinkPreview && !!removeLinkPreview;
+  const canRemovePreview = region !== 'photo' && stored && outgoing && !!previewHref && !!removeLinkPreview;
   const author = contact && groupAuthor(contact, item.sender, item.botAuthorName);
   const sender = outgoing ? 'You' : author?.name ?? 'Unknown contact';
   const align = outgoing ? s.end : s.start;
-  // The native menu has a second copy action for the object alongside
-  // the text. Use the parsed destination, never a preview's display URL.
-  const link = !point && !item.image && !item.attachment && links.length === 1 && links[0].href !== copiedBody
-    ? links[0].href : undefined;
-  const mediaCopyLabel = link ? 'Copy link' :
-    !target && item.image && loadImage ? (item.image.kind ? 'Copy video' : 'Copy photo') : '';
+  // A photo and its caption can have separate menus. Only the visible
+  // paragraph owns its links. A preview uses its verified body destination.
+  const copyLinks = !point && region !== 'photo' && links.length ? messageLinkRanges(parts)
+    .map(range => ({ ...range, preview: range.href === previewHref })) : [];
+  const canCopyText = !copyLinks.length || messageCopy(item, undefined, links).copyText;
+  const mediaCopyLabel = !copyOnly && !target && item.image && loadImage ? (item.image.kind ? 'Copy video' : 'Copy photo') : '';
+
+  function copyLink(href: string) {
+    if (!href) return;
+    const target = messageCopy(item, href, links).copyLink;
+    if (target) copy(target, 'Link');
+  }
 
   function copyOriginal() {
-    if (link) return copy(link);
     if (target || !item.image || !loadImage) return;
     const image = item.image;
     copy({
@@ -220,7 +229,9 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
   const mediaActions: typeof actions = [];
   if (onJump) actions.push({ name: 'jump', label: jumpLabel ?? 'Go to original message' });
   if (mediaCopyLabel) mediaActions.push({ name: 'copyMedia', label: mediaCopyLabel });
-  if (item.body) mediaActions.push({ name: 'copy', label: 'Copy text' });
+  copyLinks.forEach((_, index) => mediaActions.push({ name: 'copyLink' + index,
+    label: copyLinks.length === 1 ? 'Copy link' : `Copy link ${index + 1}, ${links[index].host}` }));
+  if (item.body && canCopyText) mediaActions.push({ name: 'copy', label: 'Copy text' });
   if (forward) mediaActions.push({ name: 'forward', label: 'Forward' });
   if (select) mediaActions.push({ name: 'select', label: 'Select' });
   if (selectAlbum) mediaActions.push({ name: 'selectAlbum', label: `Select All ${selectAlbumCount} Items` });
@@ -270,11 +281,17 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
       case 'retry': if (canRetry && item.submissionId) retry(item.submissionId); break;
       case 'share': void share(); break;
       case 'copy': copy(copiedBody); break;
+      case 'copyLink': copyLink(event.href); break;
       case 'copyMedia': copyOriginal(); break;
       case 'removePreview': removePreview(); break;
       case 'delete': requestDelete(); break;
       case 'details': setDialog('details'); break;
     }
+  }
+
+  function copyAccessibleLink(name: string) {
+    const link = copyLinks[Number(name.slice('copyLink'.length))];
+    if (link) copyLink(link.href);
   }
 
   const clock = !overlay && timestamp && <BubbleTime {...timestamp} outgoing={outgoing} />;
@@ -302,7 +319,7 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
     return (
       <Menu ref={bubbleRef} accessible={region !== 'result' && (!!target || (!item.image && !item.attachment && !point))}
         accessibilityLabel={[label, ...summary].join(', ')} style={region ? s.stretch : align} body={displayBody}
-        mediaCopyLabel={mediaCopyLabel} accessibilityActions={actions}
+        mediaCopyLabel={mediaCopyLabel} copyOnly={copyOnly} canCopyText={canCopyText} copyLinks={copyLinks} accessibilityActions={actions}
         onAccessibilityAction={({ nativeEvent: { actionName } }) => {
           if (actionName.startsWith('code')) {
             const code = codes[Number(actionName.slice(4))];
@@ -312,6 +329,7 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
           if (actionName === 'removePreview') return removePreview();
           if (actionName === 'jump') return onJump?.();
           if (actionName === 'copyMedia') return copyOriginal();
+          if (actionName.startsWith('copyLink')) return copyAccessibleLink(actionName);
           if (actionName === 'copy') return copy(copiedBody);
           if (actionName === 'forward') return forward?.();
           if (actionName === 'select') return select?.();
@@ -343,6 +361,7 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
             accessibilityActions: mediaActions,
             onAccessibilityAction: ({ nativeEvent: { actionName } }) => {
               if (actionName === 'copyMedia') copyOriginal();
+              if (actionName.startsWith('copyLink')) copyAccessibleLink(actionName);
               if (actionName === 'copy') copy(copiedBody);
               if (actionName === 'forward') forward?.();
               if (actionName === 'select') select?.();

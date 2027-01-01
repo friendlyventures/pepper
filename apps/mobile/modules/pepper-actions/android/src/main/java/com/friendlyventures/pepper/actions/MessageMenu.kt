@@ -8,7 +8,10 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Path
+import android.graphics.PointF
 import android.graphics.Rect
+import android.graphics.Region
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.drawable.ColorDrawable
@@ -32,12 +35,13 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.facebook.react.uimanager.util.ReactFindViewUtil
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 // The popup lives outside the inverted transcript. All measurements are in
 // screen coordinates, including the currently visible part of a tall message.
-internal class MessageMenu(private val bubble: MessageActionsView) {
+internal class MessageMenu(private val bubble: MessageActionsView, private val press: PointF? = null) {
   private val context = bubble.context
   lateinit var react: (String, TextView?) -> Unit
     private set
@@ -78,8 +82,43 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
     elevation = dp(6).toFloat()
   }
 
+  private fun pressedHref(): String? {
+    val links = bubble.copyLinks
+    if (links.size <= 1) return links.singleOrNull()?.href
+    val point = press ?: return null
+    fun frame(view: View) = Rect(0, 0, view.width, view.height).also {
+      bubble.offsetDescendantRectToMyCoords(view, it)
+    }
+    val card = ReactFindViewUtil.findView(bubble, "pepper-link-preview")
+    if (card != null && frame(card).contains(point.x.toInt(), point.y.toInt())) {
+      return links.firstOrNull { it.preview }?.href
+    }
+    // Use the rendered paragraph's selection path so wrapped and RTL
+    // ranges match the glyphs, including UTF-16 offsets after emoji.
+    val body = bubble.findMessageBody() ?: return null
+    val layout = body.layout ?: return null
+    val bounds = frame(body)
+    val x = point.x - bounds.left - body.totalPaddingLeft
+    val y = point.y - bounds.top - body.totalPaddingTop
+    if (y < 0 || y >= layout.height) return null
+    val line = layout.getLineForVertical(y.toInt())
+    if (x < layout.getLineLeft(line) || x >= layout.getLineRight(line)) return null
+    val path = Path()
+    val region = Region()
+    val clip = Region(0, 0, layout.width, layout.height)
+    return links.firstOrNull { link ->
+      val end = link.start + link.length
+      if (end > layout.text.length || end <= layout.getLineStart(line) || link.start >= layout.getLineEnd(line)) false
+      else {
+        layout.getSelectionPath(link.start, end, path)
+        region.setPath(path, clip)
+        region.contains(x.toInt(), y.toInt())
+      }
+    }?.href
+  }
+
   private fun actions() = card(20).apply {
-    fun action(label: String, icon: Int, key: String) {
+    fun action(label: String, icon: Int, key: String, href: String? = null) {
       val ink = if (key == "delete") bubble.menuColors["error"]?.let(Color::parseColor) ?: text else text
       addView(TextView(context).apply {
         text = label
@@ -92,7 +131,7 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
         compoundDrawableTintList = ColorStateList.valueOf(ink)
         compoundDrawablePadding = dp(14)
         background = ripple()
-        setOnClickListener { bubble.select(key) }
+        setOnClickListener { bubble.select(key, href) }
       }, MATCH_PARENT, WRAP_CONTENT)
     }
     if (bubble.canRetry) action("Retry", R.drawable.pepper_retry, "retry")
@@ -100,10 +139,13 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
     if (bubble.canForward) action("Forward", R.drawable.pepper_forward, "forward")
     if (bubble.canEdit) action("Edit", R.drawable.pepper_edit, "edit")
     if (bubble.mediaCopyLabel.isNotEmpty()) action(bubble.mediaCopyLabel, R.drawable.pepper_copy, "copyMedia")
-    if (bubble.body.isNotEmpty()) {
-      action(if (bubble.mediaCopyLabel.isEmpty()) "Copy" else "Copy text", R.drawable.pepper_copy, "copy")
-      action("Share", R.drawable.pepper_share, "share")
+    pressedHref()?.let { action("Copy link", R.drawable.pepper_link, "copyLink", it) }
+    if (bubble.body.isNotEmpty() && bubble.canCopyText) {
+      val plain = bubble.mediaCopyLabel.isEmpty() && bubble.copyLinks.isEmpty()
+      action(if (plain) "Copy" else "Copy text", R.drawable.pepper_copy, "copy")
     }
+    if (bubble.copyOnly) return@apply
+    if (bubble.body.isNotEmpty()) action("Share", R.drawable.pepper_share, "share")
     if (bubble.canRemovePreview) action("Remove preview", R.drawable.pepper_remove_preview, "removePreview")
     action("Details", R.drawable.pepper_details, "details")
     if (bubble.canSelect) {

@@ -164,6 +164,7 @@ Share a place from Google Maps or paste the link in a message. Pepper can show t
 Press and hold a message or right-click it on desktop to open its menu.
 
 - **Reply or react.** Choose the same emoji again to remove your reaction or another to replace it. [Reaction alerts](../PUSH.md#reaction-notifications) leave unread counts unchanged.
+- **Copy link.** Press and hold the link or its preview, or right-click it on desktop. Choose **Copy link** for that address. If the message also contains text, **Copy text** copies the whole message.
 - **Edit.** Change your text or photo caption. Editing clears the link preview and sends no new alert. Both nodes retain the original, and earlier notifications may still show it.
 - **Forward.** Choose one or more chats and review the copy. **Hide Sender** removes the original name. **Hide Caption** also hides the name. Check the content and filenames for identifying details. Set the default in **Settings → Account and privacy → Hide sender when forwarding**. Forwarded copies survive edits and deletions.
 - **Delete.** In a direct chat, either person can delete a message for both. In groups, the author and group owner can delete for everyone. Check [who the deletion affects](../apps/node/README.md#delete-a-message) before confirming.

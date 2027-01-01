@@ -1,5 +1,5 @@
-With Pepper Node 1.1.15 or later, press and hold a chat in Chats and choose Mute. Try a pinned conversation, a group and a bot.
+Press and hold a link or its preview in a conversation and choose Copy link. Paste into a draft and check that the full address appears without opening the link.
 
-Check that the muted bell appears on another device without sending a message. Open the conversation info to see when notifications resume.
+Try a message with two links. Press and hold the second link and check that Copy link gives you that address. Choose Copy text to copy the whole message instead.
 
-While the chat is muted, messages should still arrive without alerts and calls should still ring. Choose Unmute and check that only new messages trigger alerts.
+If you use a supported bot, check that the card follows your message and updates in place. In a bot app with a searchable grid, filter the items, select one and clear the search.

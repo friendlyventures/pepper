@@ -171,6 +171,39 @@ test('Windows and Linux retire bot receipts without revealing private fields or 
   }
 });
 
+test('only direct cards in the bot DM reveal bounded milestone text with previews on', async () => {
+  const { reconcileUpdates, resolveUpdate } = await import('../../shared/botAlerts.ts');
+  const view = { id: 'card', botId: a, botName: 'Parcel', revision: 1, surface: 'message', direct: true,
+    created: 1, createdMs: 1600, private: false, approved: true, alerts: true, unread: true,
+    notify: true, fallback: 'Out for\ndelivery' };
+  const page = { tabs: [], messages: [view] };
+  const chat = { contacts: [{ id: a }], botUI: { forPeer: () => page } };
+  const receipt = preference => {
+    const baseline = reconcileUpdates(chat, preference, undefined, () => 'opaque');
+    view.revision++;
+    return reconcileUpdates(chat, preference, baseline.next, () => 'opaque');
+  };
+  assert.deepEqual(receipt('off').arrivals, []);
+  assert.deepEqual(receipt('generic').arrivals, [{ id: 'opaque' }]);
+  const milestone = receipt('preview');
+  assert.equal(milestone.arrivals[0].body, 'Out for delivery');
+  assert.equal(resolveUpdate(chat, milestone.next, 'opaque').peer, a);
+  chat.mutedUntil = { [a]: 1 };
+  assert.equal(resolveUpdate(chat, milestone.next, 'opaque'), undefined);
+  assert.deepEqual(receipt('preview').arrivals, []);
+  delete chat.mutedUntil;
+  view.fallback = '📦'.repeat(65);
+  assert.equal(receipt('preview').arrivals[0].body, 'New update');
+  view.fallback = 'Out for delivery';
+  view.botId = b;
+  assert.equal(receipt('preview').arrivals[0].body, 'New update');
+  view.botId = a;
+  delete view.direct;
+  assert.equal(receipt('preview').arrivals[0].body, 'New update');
+  page.messages = [];
+  assert.equal(resolveUpdate(chat, milestone.next, 'opaque'), undefined);
+});
+
 test('app notices independently target the live tab, respect peer reads and never grant Reply', async () => {
   const { authorizedUpdate, reconcileUpdates, resolveUpdate } = await import('../../shared/botAlerts.ts');
   const { randomUUID } = require('node:crypto');
