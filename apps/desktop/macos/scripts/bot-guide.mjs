@@ -20,6 +20,7 @@ const escapeHtml = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
 // Keep published bookmarks working when a section gets a clearer name.
 const aliases = {
   start: {
+    'create-basket': ['create-scout'],
     'your-first-bot': ['try-a-trail-guide', 'choose-what-the-bot-does'],
     'who-can-use-your-bot': ['optional-access-limits', 'check-what-the-bot-receives', 'optional-private-alerts-and-commands'],
     groups: ['optional-group-setup'],
@@ -27,6 +28,7 @@ const aliases = {
     'building-your-own': ['connect-your-own-bot', 'implement-the-connection', 'iroh-references'],
   },
   examples: {
+    'chat-with-basket': ['chat-with-scout'],
     'receive-reactions': ['optional-example-receive-reactions'],
     'answer-in-one-group': ['optional-example-reply-in-one-group'],
     'post-an-update': ['optional-example-post-one-update-to-a-test-group'],
