@@ -13,6 +13,11 @@ export type BotView = {
   fallback: string;
   blocks: BotBlock[];
   menu?: BotMenuItem[];
+  /** Account progress on a public tab, independent of its revision or badge. */
+  cursor?: number;
+  seenCursor?: number;
+  /** Transient notice tied to this bot's tab. Never a transcript message. */
+  noticeFor?: string;
   revision: number;
   /** Client key for form state only. Callbacks always use the current revision. */
   contentVersion?: number;
@@ -43,13 +48,15 @@ export type BotConversation = {
   appOnly?: BotView;
   keyboards: BotView[];
   messages: BotView[];
+  notices: BotView[];
   approvals: BotView[];
   loading: boolean;
   pending?: string;
   error?: string;
   /** Only explicit tab choices persist. Jumps to messages temporarily show Chat. */
   select: (tab?: BotView) => void;
-  seen: (view: BotView) => void;
+  /** Release queued activity reads when the tab is covered or left. */
+  seen: (view: BotView) => void | (() => void);
   /** Take a live keyboard request once, including requests we suppress. */
   consume: (view: BotView) => boolean;
   alerts: (view: BotView, enabled: boolean) => void;
@@ -59,6 +66,11 @@ export type BotConversation = {
   invoke: (view: BotView, actionId: string, fields?: Record<string, string>,
     onFeedback?: (result: BotFeedback) => void) => Promise<void>;
 };
+
+export function tabUnread(bot: BotConversation | undefined, tab: BotView): boolean {
+  return tab.approved && (tab.unread || !!bot?.notices?.some(v => v.unread && v.botId === tab.botId &&
+    v.noticeFor === tab.viewId && v.viewId === 'notice:' + tab.id));
+}
 
 /** Only the group creator can choose an app or restore the current chat. */
 export function appOnlyOptions(bot: BotConversation): BotView[] {

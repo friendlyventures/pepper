@@ -5,6 +5,8 @@ import { linkHost, type BotBlock } from './botBlock';
 type Button = Extract<BotBlock, { type: 'button' }>;
 export type BotBlocksProps = {
   blocks: BotBlock[];
+  /** The host freezes the baseline on entry, even while seen receipts advance. */
+  seenCursor?: number;
   pending?: boolean;
   disabled?: boolean;
   onAction: (actionId: string, fields: Record<string, string>) => void | Promise<unknown>;
@@ -21,7 +23,7 @@ export function useBotFormKey(blocks: BotBlock[]) {
     function visit(items: BotBlock[]) {
       for (const item of items) {
         if ('blocks' in item) visit(item.blocks);
-        else if ('id' in item) inputs.push(item);
+        else if ('id' in item && item.type !== 'segments') inputs.push(item);
         else if (item.type === 'button') actions.push(item.actionId);
       }
     }
@@ -54,7 +56,7 @@ function validate(blocks: BotBlock[], values: Map<string, string>): string | und
   }
 }
 
-export function useBotBlocks({ blocks, onAction, onLink, disabled, pending }: BotBlocksProps) {
+export function useBotBlocks({ blocks, onAction, onLink, disabled, pending, seenCursor }: BotBlocksProps) {
   const [values, setValues] = useState(() => new Map(fields(blocks)));
   const [review, setConfirming] = useState<{ path: string; button: Button }>();
   const confirming = (path: string, button: Button) =>
@@ -93,10 +95,27 @@ export function useBotBlocks({ blocks, onAction, onLink, disabled, pending }: Bo
       setBusy(undefined);
     }
   }
-  return { values, set, press, confirming, cancel: () => setConfirming(undefined), issue, blocked, busy };
+  const isNew = (since?: number) => seenCursor !== undefined && since !== undefined && since > seenCursor;
+  return { values, set, press, isNew, confirming, cancel: () => setConfirming(undefined), issue, blocked, busy };
 }
 
 export type BotForm = ReturnType<typeof useBotBlocks>;
+
+// Keep local display choices out of the form payload. Reordering options or
+// refreshing the data preserves the chosen panel. Removal resets it once.
+export function useBotSegments({ options }: Extract<BotBlock, { type: 'segments' }>) {
+  const [id, select] = useState(options[0].id);
+  const panel = options.find(option => option.id === id) ?? options[0];
+  if (panel.id !== id) select(panel.id);
+  function move(index: number, key: string) {
+    const count = options.length;
+    const next = key === 'Home' ? 0 : key === 'End' ? count - 1 :
+      key === 'ArrowRight' ? (index + 1) % count : key === 'ArrowLeft' ? (index + count - 1) % count : undefined;
+    if (next !== undefined) select(options[next].id);
+    return next;
+  }
+  return { panel, select, move };
+}
 
 // A common zero line preserves comparisons for mixed gains and losses.
 // Normalize before subtraction, even for data near Number.MAX_VALUE.

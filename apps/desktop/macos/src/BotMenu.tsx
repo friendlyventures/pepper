@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ActionSheetIOS, Alert, findNodeHandle, ScrollView, StyleSheet, Text, View, type TextInput } from 'react-native';
+import { ActionSheetIOS, Alert, DeviceEventEmitter, findNodeHandle, ScrollView, StyleSheet, Text, View, type TextInput } from 'react-native';
 import { linkHost } from '../../../mobile/botBlock';
 import { BotBlocks } from '../../../mobile/screens/BotBlocks';
 import { openLink } from '../../../mobile/links/MessageText';
@@ -60,7 +60,7 @@ function Panel({ bot, title, sheetKey }: Props & { title: string; sheetKey: stri
   if (sheet) return <ComposeSheet close={close} animate={false} closing={false} onClosed={() => {}}>
     <PanelHeader title={sheet.label} disabled={pending} close={close} closeRef={cancel}/>
     <ScrollView style={s.fill} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingTop: 6 }}>
-      <BotBlocks key={sheetKey} blocks={sheet.blocks} onAction={kit.invoke} disabled={disabled} pending={pending}
+      <BotBlocks key={sheetKey} blocks={sheet.blocks} seenCursor={kit.seenCursor} onAction={kit.invoke} disabled={disabled} pending={pending}
         onLink={href => {
           const host = linkHost(href);
           if (host) openLink({ text: href, href, host, destination: href });
@@ -105,6 +105,14 @@ export function AppMenu({ bot, toolbar }: Props & { toolbar?: boolean }) {
   const { labels, choose, title, sheetKey, toast } = useBotMenu(bot);
   const alerted = useRef<string>(undefined);
   const opened = useRef(false);
+  const { setMenuOpen } = bot;
+  useLayoutEffect(() => {
+    const tracking = DeviceEventEmitter.addListener('PepperMenuTracking', setMenuOpen);
+    return () => {
+      tracking.remove();
+      setMenuOpen(false);
+    };
+  }, [setMenuOpen]);
   useLayoutEffect(() => () => {
     host?.(layer => layer?.owner === owner ? undefined : layer);
   }, [host, owner]);

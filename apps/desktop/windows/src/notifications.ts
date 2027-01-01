@@ -62,7 +62,7 @@ export function useNotificationOpen(chat: ChatsProps, open: (peer?: string, botV
       const target = resolveUpdate(chat, updates.current, destination.id);
       if (!target || !notifications?.verifyBotAlert) return;
       const expires = Date.now() + 15_000;
-      void notifications.verifyBotAlert(target.peer, target.view).then(active => {
+      void notifications.verifyBotAlert(target.peer, target.view, target.notice).then(active => {
         if (active) checked(destination.id, attempt, expires);
       }).catch(() => {});
     } else if (destination.requestSession === session && preference !== 'off' && connection !== 'revoked') open();
@@ -321,9 +321,9 @@ export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported
     for (const peer of arrivals.slice(-16)) notify(peer);
     for (const reaction of reacted) notify(reaction.peer, reaction);
   }, [session, total, counts, appOnly, mutedApps, mode, revision, reactionAlerts, unreadRevision, unreadEdits, recent]);
-  async function verifyBotAlert(peer: string, id: string) {
+  async function verifyBotAlert(peer: string, id: string, notice?: { id: string; revision: number }) {
     const { requestBotUI } = await import('../../../mobile/nodeApi.ts');
-    return authorizedUpdate(await requestBotUI(device, { action: 'sync', peer }), id);
+    return authorizedUpdate(await requestBotUI(device, { action: 'sync', peer }), id, notice);
   }
   return { enabled: mode !== 'off', previews: mode === 'preview', supported: true, busy: false, verifyBotAlert,
     change, offer, dismiss: () => change('later') };

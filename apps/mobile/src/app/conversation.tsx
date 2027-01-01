@@ -1,4 +1,4 @@
-import { useFocusEffect, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
+import { useFocusEffect, useIsPreview, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { SymbolView } from '../../screens/symbols';
 import { memo, type ReactNode, type Ref, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -42,7 +42,7 @@ import { BotApplication } from '../../screens/BotApplication';
 import { BotCards, BotPage, BotTabs, useBotDestination, useBotExposure } from '../../screens/BotConversation';
 import { BotKeyboard, useBotKeyboard } from '../../screens/BotKeyboard';
 import { applicationMode, archiveCard, botTimeline } from '../../botPlacement';
-import { useBotAppKit } from '../../botAppKit';
+import { useMobileBotKit } from '../../screens/BotTools';
 import type { BotConversation } from '../../botUi';
 import { headerTravel, nextHeaderLift } from '../../headerMotion';
 import { useChat, useReactionReceipts } from '../../chatContext';
@@ -1430,9 +1430,13 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   // Android dialogs take window focus. Keep the app session alive behind
   // its own menu, while keyboard requests still require the focused chat.
   const tab = page?.surface === 'tab' ? page : undefined;
-  const botActive = botPeer && !covered && (tab ? foreground : focused);
+  const preview = useIsPreview();
+  const botActive = botPeer && !covered && !preview && (tab ? foreground : focused);
   useEffect(() => botActive ? botFocus?.(peer) : undefined, [botActive, botFocus, peer]);
-  const kit = useBotAppKit(bot, tab, { scope: account.id + '/' + peer, active: botActive && !!tab, online: connection === 'online' });
+  const kit = useMobileBotKit(bot, tab, {
+    scope: account.id + '/' + peer, active: botActive && !!tab, online: connection === 'online',
+    covered: !focused || !!(member || forwarding || point || pickingLocation || session.list),
+  });
   const margins = useChatHeaderMargins();
   const interactive = focused && !page && !searching && !picks && !member && !viewingPhoto && !forwarding && !point && !pickingLocation;
   const recording = file.pending?.kind === 'voice';
@@ -2121,7 +2125,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
       </View>
       {bot && page && <View style={[StyleSheet.absoluteFill, protectedArea]}>
         <BotPage key={page.id} view={page} bot={bot} scope={account.id + '/' + peer} kit={tab ? kit : undefined}
-          active={focused && !covered} close={chatOnly} group={!!contact?.group} positions={positions} />
+          active={focused && !covered && !preview} close={chatOnly} group={!!contact?.group} positions={positions} />
       </View>}
       </View>
       <Animated.View pointerEvents={draft.active || botPanel.active ? 'auto' : 'none'} style={[s.tray, draft.inset]}>

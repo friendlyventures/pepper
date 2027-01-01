@@ -116,6 +116,12 @@ When an app offers a **…** menu, open it to find actions for that page. In a f
 
 You can select and copy a story’s headline or summary. Choose **Read article** or its photo to open the publisher’s link. Pepper displays the photo supplied by the bot without contacting the publisher from your device. The bot can fetch public pages to prepare previews.
 
+In a report, switch between periods such as **Today** and **7 days** to see the figures in place. This choice stays on this device. Anyone else in the group can look at a different period.
+
+An app can mark items that appeared since your last visit as **New**. Pepper remembers the latest version you saw across paired devices. Seeing the page does not mean you read each story. In a direct bot app, Pepper can tell the bot which version you saw. In groups, opening a page alone does not send a read receipt to the bot. Using a control that sends an action can share your last seen version with the bot.
+
+App notifications can take you straight to the page that sent them. With generic notifications on iPhone, iPad, Android or Mac, tapping the notification just opens Pepper. Open the bot or group to see what changed.
+
 When a bot asks for input, check which bot is asking and what you’re sending. Cancel closes the prompt without submitting. A confirmation or error from the bot appears on the device you used. If you lose the connection before a reply arrives, check the app before you try again.
 
 - **Use a card.** A bot can put a poll, list or form in the conversation. Choosing a button sends the action and the form values to the bot without posting your own message. The bot may update a shared result.
@@ -123,7 +129,7 @@ When a bot asks for input, check which bot is asking and what you’re sending. 
 - **Check the audience.** A group bot can send a personal result marked **Only you**. The bot and the nodes processing it can read it. Other group members do not receive it. An ordinary message you type in the group still goes to the group.
 - **Manage tabs.** A group creator can approve a tab from a bot with permission to post updates. Choose whether to receive alerts for a tab. Looking at the page leaves unread chat messages alone.
 
-If a bot offers a standalone app, the group creator can open group info, choose **App only** beside the app and confirm. You can skip **Add tab**. Everyone on updated nodes opens the app directly. Personal results remain available under **Updates**. To bring back the conversation and its existing history, open group info and choose **Restore chat**. On Pepper Node 1.1.12 or later, this also restores the previous set of tabs. On 1.1.11 the switch adds a tab first, so it can remain after you restore the chat or if the switch is interrupted. People on older home nodes may still send messages while the app is open.
+If a bot offers a standalone app, the group creator can open group info, choose **App only** beside the app and confirm. You can skip **Add tab**. Everyone on updated nodes opens the app directly. To bring back the conversation and its existing history, open group info and choose **Restore chat**. On Pepper Node 1.1.12 or later, this also restores the previous set of tabs. On 1.1.11 the switch adds a tab first, so it can remain after you restore the chat or if the switch is interrupted. People on older home nodes may still send messages while the app is open.
 
 These controls require an updated bot, Pepper app and Pepper Node. Bot operators can see what you submit. Avoid entering passwords, recovery codes or payment details.
 

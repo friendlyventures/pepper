@@ -52,6 +52,9 @@ target 'Pepper' do
       # Fabric can recycle a button as a plain view and then as a same-size
       # button. Never reuse an NSTrackingArea that AppKit no longer owns.
       apply_fix.call("#{views}/View/RCTViewComponentView.mm", '_trackingArea = nil;', 'hover-tracking')
+      # Fabric 0.83.2 offers accessibilityActivate but AppKit asks for AXPress.
+      # Opt in only our bot period controls, including after native view reuse.
+      apply_fix.call("#{views}/View/RCTViewComponentView.mm", 'pepperCanActivateBotSegment', 'bot-segment-press')
       # A scroll can enable maintainVisibleContentPosition during a mount. Only
       # use an anchor measured in that mount and still attached to this list.
       apply_fix.call("#{views}/ScrollView/RCTScrollViewComponentView.mm", '_firstVisibleView.superview != _contentView', 'scroll-anchor')

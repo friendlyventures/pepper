@@ -7,7 +7,7 @@ import { PanelHeader, Sheet } from './Sheet';
 import { Glass } from './Glass';
 import { Bell, BellOff, Ellipsis, ChevronDown, Keyboard, LockKeyhole } from 'lucide-react';
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
-import type { BotView } from '../../../mobile/botUi';
+import { tabUnread, type BotView } from '../../../mobile/botUi';
 import { viewTitle } from '../../shared/botSurfaces';
 import { useBotMenu, useMarkView, type BotApp, type BotKeyboard } from '../../shared/useBotApp';
 import { BotBlocks } from './BotBlocks';
@@ -22,6 +22,7 @@ export function Surface({ bot, view }: Props & { view: BotView }) {
   return <>
     {view.private && <span className="bot-private"><LockKeyhole size={12}/>Only you</span>}
     {view.approved && <BotBlocks key={bot.key(view)} blocks={view.blocks}
+      seenCursor={view.surface === 'tab' ? bot.kit.seenCursor : undefined}
       onLink={url => { void openExternal({ confirm: url }).catch(() => setError('Couldn’t open link.')); }}
       pending={app.pending === view.id} disabled={!!app.pending || !!(app.appOnly && app.loading)}
       onAction={view.surface === 'tab' ? bot.kit.invoke : (id, fields) => app.invoke(view, id, fields)} />}
@@ -83,10 +84,12 @@ export function AppMenu({ bot, toolbar }: Props & { toolbar?: boolean }) {
   async function open(button: HTMLButtonElement) {
     setError('');
     const { left, bottom } = button.getBoundingClientRect();
+    bot.setMenuOpen(true);
     try {
       const index = await botMenu(Math.round(left), Math.round(bottom), labels);
       if (button.isConnected) choose(index);
     } catch { setError('Couldn’t open the app menu.'); }
+    finally { bot.setMenuOpen(false); }
   }
   const note = toast ? <div className="bot-toast" role="status" key={toast.requestId}>{toast.text}</div> : null;
   const failure = (kit.error || error) && <div className="bot-failure" role="alert">{kit.error || error}</div>;
@@ -102,7 +105,7 @@ export function AppMenu({ bot, toolbar }: Props & { toolbar?: boolean }) {
       {sheet ? <Sheet title={sheet.label} busy={pending} dismiss={kit.close}>
         <PanelHeader title={sheet.label} busy={pending} dismiss={kit.close}/>
         <div className="bot-sheet-body">
-          <BotBlocks key={sheetKey} blocks={sheet.blocks} onAction={kit.invoke}
+          <BotBlocks key={sheetKey} blocks={sheet.blocks} seenCursor={kit.seenCursor} onAction={kit.invoke}
             onLink={url => { void openExternal({ confirm: url }).catch(() => setError('Couldn’t open link.')); }}
             pending={pending} disabled={kit.disabled}/>
         </div>
@@ -171,7 +174,7 @@ export function BotPanel({ bot, hidden }: Props & { hidden: boolean }) {
         const title = viewTitle(tab, bot.group);
         return <button key={tab.id} ref={selected ? active : undefined} aria-pressed={selected}
           title={title} disabled={!!app.pending} onClick={() => bot.choose(tab)}>
-          <span>{title}</span>{!tab.approved ? 'Review' : tab.unread && <i aria-label="Unread"/>}
+          <span>{title}</span>{!tab.approved ? 'Review' : tabUnread(app, tab) && <i aria-label="Unread"/>}
         </button>;
       })}
       </div>

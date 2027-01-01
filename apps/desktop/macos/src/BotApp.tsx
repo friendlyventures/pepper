@@ -8,7 +8,7 @@ import { ToolbarActions, toolbarCircle } from './ChatToolbar';
 import { GlassButton } from './Glass';
 import React, { useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { BotView } from '../../../mobile/botUi';
+import { tabUnread, type BotView } from '../../../mobile/botUi';
 import { linkHost } from '../../../mobile/botBlock';
 import { openLink } from '../../../mobile/links/MessageText';
 import { BotBlocks } from '../../../mobile/screens/BotBlocks';
@@ -27,6 +27,7 @@ export function Surface({ bot, view }: Props & { view: BotView }) {
       <Text style={{ color: c.muted, fontSize: 12 }}>Only you</Text>
     </View>}
     {view.approved && <BotBlocks key={bot.key(view)} blocks={view.blocks}
+      seenCursor={view.surface === 'tab' ? bot.kit.seenCursor : undefined}
       onLink={href => {
         const host = linkHost(href);
         if (host) openLink({ text: href, href, host, destination: href });
@@ -80,9 +81,10 @@ function Tabs({ bot }: Props) {
       const title = viewTitle(tab, bot.group);
       const id = tab.id;
       const selected = panel?.id === id;
+      const unread = tabUnread(app, tab);
       const suffix = !tab.approved ? ' · Review' : '';
       return <MacPressable key={id} accessibilityRole="tab" accessibilityState={{ selected }}
-        accessibilityLabel={title + suffix + (tab.unread ? ', unread' : '')}
+        accessibilityLabel={title + suffix + (unread ? ', unread' : '')}
         focusable={!app.pending} disabled={!!app.pending} onPress={() => choose(tab)}
         onFocus={() => reveal(id)}
         onLayout={e => { positions.current.set(id, e.nativeEvent.layout); if (selected) reveal(id); }}
@@ -90,7 +92,7 @@ function Tabs({ bot }: Props) {
         <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: '600', color: selected ? c.primary : c.muted, maxWidth: 190 }}>
           {title + suffix}
         </Text>
-        {tab.unread && <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: c.primary }}/>}
+        {unread && <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: c.primary }}/>}
       </MacPressable>;
     })}
   </ScrollView>
@@ -200,24 +202,19 @@ export function AppPage({ peer, destination, active, focused, obscured, forwardi
   backLabel, initialPosition, jump, onJump }: ConversationProps) {
   const c = useColors();
   const chat = useChat();
-  const { bot, view, updates, unread, update, index, show, toggle, bell, label, title } =
+  const { bot, view, bell, title } =
     useAppPage(chat, peer, destination, active && focused && !obscured && !forwarding);
   const app = bot.app;
   React.useEffect(() => { if (jump && view) onJump(true); }, [jump, view, onJump]);
   React.useImperativeHandle(ref, () => ({
     position: () => initialPosition, selecting: false, switchBlocked: !!app?.pending,
     focus() {}, dismissSelection: () => false, finishQuality() {},
-    dismissAction() {
-      if (app?.pending) return true;
-      if (!update) return false;
-      show();
-      return true;
-    },
+    dismissAction: () => !!app?.pending,
   }));
   return <View style={{ flex: 1, backgroundColor: c.background }}>
     <View style={[s.line, { paddingHorizontal: 10, height: 49, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.line }]}>
-      {(update || back) && <GlassButton toolbarButton label={update ? 'Back to app' : backLabel || 'Back'}
-        style={toolbarCircle} onPress={update ? () => show() : back} disabled={!!app?.pending}>
+      {back && <GlassButton toolbarButton label={backLabel || 'Back'}
+        style={toolbarCircle} onPress={back} disabled={!!app?.pending}>
         <Glyph name="chevron.left" color={c.primary}/>
       </GlassButton>}
       <GlassButton toolbarButton label={peer.name + (peer.group ? ', group details' : ', profile')} onPress={details}
@@ -230,31 +227,15 @@ export function AppPage({ peer, destination, active, focused, obscured, forwardi
         <Glyph name="chevron.right" color={c.muted} size={11}/>
       </GlassButton>
       <View style={{ flex: 1 }}/>
-      {!update && !!updates.length && <GlassButton toolbarButton label={label} style={toolbarCircle}
-        onPress={toggle} disabled={!!app?.pending}>
-        <Glyph name="tray" color={c.primary}/>
-        {!!unread && <View pointerEvents="none" style={{ position: 'absolute', right: 4, top: 4,
-          height: 8, width: 8, borderRadius: 4, backgroundColor: c.primary }}/>}
-      </GlassButton>}
       {view && app && <GlassButton toolbarButton label={bell} style={toolbarCircle} disabled={!!app.pending}
         onPress={() => app.alerts(view, !view.alerts)}>
         <Glyph name={view.alerts ? 'bell' : 'bell.slash'} color={c.primary}/>
       </GlassButton>}
-      {!update && view && <AppMenu bot={bot} toolbar/>}
+      {view && <AppMenu bot={bot} toolbar/>}
       <ToolbarActions sidebar={sidebar}/>
     </View>
     {!view ? <Text accessibilityRole="progressbar" style={{ color: c.muted, padding: 16 }}>Loading…</Text> : <>
-      <View style={{ flex: 1, display: update ? 'none' : 'flex' }}>
-        <Page bot={bot} view={view}/>
-      </View>
-      {update && <ScrollView key={update.id} style={{ flex: 1 }} contentContainerStyle={[s.content, { alignItems: 'center' }]}>
-        {updates.length > 1 && <View style={s.line}>
-          <Button label="Newer" disabled={!index || !!app?.pending} onPress={() => show(updates[index - 1])}/>
-          <Text style={{ color: c.muted }}>{index + 1} of {updates.length}</Text>
-          <Button label="Older" disabled={index === updates.length - 1 || !!app?.pending} onPress={() => show(updates[index + 1])}/>
-        </View>}
-        <View style={{ width: '100%', maxWidth: 410 }}><BotCard bot={bot} view={update}/></View>
-      </ScrollView>}
+      <Page bot={bot} view={view}/>
       <AppError bot={bot}/>
     </>}
   </View>;

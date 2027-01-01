@@ -6,9 +6,9 @@ import {
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 
 import { colorsById } from '../appearance';
-import type { BotAppKit } from '../botAppKit';
+import { useBotAppKit } from '../botAppKit';
 import { linkHost } from '../botBlock';
-import type { BotView } from '../botUi';
+import type { BotConversation, BotView } from '../botUi';
 import { maxColumn } from '../conversationLayout';
 import { openLink } from '../links/MessageText';
 import { showAlert } from '../showAlert';
@@ -18,11 +18,35 @@ import { SymbolView } from './symbols';
 import { themedStyles } from './theme';
 import { IconButton, noScrollIndicators } from './ui';
 
-type Tools = { kit: BotAppKit; view: BotView };
+export type MobileBotKit = ReturnType<typeof useMobileBotKit>;
+type Tools = { kit: MobileBotKit; view: BotView };
 
-export function openBotLink(url: string) {
+// UIKit menus and alerts don't suspend the route. Pause visible-read
+// receipts underneath them while retaining the current visit and form.
+export function useMobileBotKit(bot: BotConversation | undefined, view: BotView | undefined,
+  options: Parameters<typeof useBotAppKit>[2]) {
+  type Overlay = 'tabs' | 'menu' | 'alert';
+  const [panel, setPanel] = useState<{ owner?: string; kind: Overlay }>();
+  const overlay = panel?.owner === view?.id ? panel?.kind : undefined;
+  function setOverlay(kind: Overlay | undefined) {
+    if (kind) setPanel({ owner: view?.id, kind });
+    else setPanel(previous => previous?.owner === view?.id ? undefined : previous);
+  }
+  const kit = useBotAppKit(bot, view, { ...options, covered: options.covered || !!overlay });
+  // A synced removal can unmount the native control without a dismiss callback.
+  if ((panel && !overlay) || (overlay === 'menu' && !kit.menu.length && (!view?.canApprove || view.appOnly)) ||
+    (overlay === 'tabs' && !bot?.approvals.length && (bot?.tabs.length ?? 0) < 2)) setPanel(undefined);
+  function open(url: string) {
+    setOverlay('alert');
+    openBotLink(url, () => setOverlay(undefined));
+  }
+  return { ...kit, overlay, setOverlay, open };
+}
+
+export function openBotLink(url: string, onDismiss?: () => void) {
   const host = linkHost(url);
-  if (host) openLink({ href: url, host, text: url, destination: host });
+  if (!host) return onDismiss?.();
+  openLink({ href: url, host, text: url, destination: host }, onDismiss);
 }
 
 // Bot labels never participate in routing. A system command is a separate
@@ -30,7 +54,8 @@ export function openBotLink(url: string) {
 export function BotMenu({ kit, view, remove, tab }: Tools & { remove?: () => void; tab?: boolean }) {
   const { base, color, s } = useStyles();
   const { bottom, paddingTop } = useScreen();
-  const [open, setOpen] = useState(false);
+  const open = kit.overlay === 'menu';
+  function dismiss() { kit.setOverlay(undefined); }
   const anchor = useRef<React.ComponentRef<typeof View>>(null);
   const { menu } = kit;
   const current = useRef(kit);
@@ -40,7 +65,8 @@ export function BotMenu({ kit, view, remove, tab }: Tools & { remove?: () => voi
   const label = remove ? 'Tab options' : 'App menu';
   function show() {
     Keyboard.dismiss();
-    if (Platform.OS !== 'ios') return setOpen(true);
+    kit.setOverlay('menu');
+    if (Platform.OS !== 'ios') return;
     const options = menu.map(item => item.label);
     const destructive = menu.flatMap((item, i) => 'destructive' in item && item.destructive ? [i] : []);
     if (remove) {
@@ -53,6 +79,7 @@ export function BotMenu({ kit, view, remove, tab }: Tools & { remove?: () => voi
     }, index => {
       // An open native menu can outlive a repaint. Never reinterpret the
       // index against a new menu or dispatch after a navigation.
+      dismiss();
       if (!anchor.current) return;
       if (menu[index]) current.current.choose(menu[index]);
       else if (index === menu.length) remove?.();
@@ -63,16 +90,16 @@ export function BotMenu({ kit, view, remove, tab }: Tools & { remove?: () => voi
       testID="bot-menu" disabled={kit.menuDisabled} onPress={show}>
       <SymbolView name="ellipsis" size={20} tintColor={color.primary} />
     </Pressable> : <IconButton name="ellipsis" label={label} testID="bot-menu" disabled={kit.menuDisabled} onPress={show} />}
-    {open && <Modal transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+    {open && Platform.OS !== 'ios' && <Modal transparent animationType="fade" onRequestClose={dismiss}>
       <View style={[s.backdrop, s.bottom, { paddingTop }]}>
-        <Pressable accessibilityLabel="Dismiss" accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={() => setOpen(false)} />
+        <Pressable accessibilityLabel="Dismiss" accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={dismiss} />
         <ScrollView {...noScrollIndicators} style={s.choices} contentContainerStyle={{ paddingBottom: Math.max(12, bottom) }}>
           <Text style={s.publisher}>{title}</Text>
           {menu.map((item, i) => <Pressable key={i} accessibilityRole="button" style={s.choice}
-            android_ripple={{ color: color.selection }} onPress={() => { setOpen(false); kit.choose(item); }}>
+            android_ripple={{ color: color.selection }} onPress={() => { dismiss(); kit.choose(item); }}>
             <Text style={[base.title, 'destructive' in item && item.destructive && s.error]}>{item.label}</Text>
           </Pressable>)}
-          {remove && <Pressable accessibilityRole="button" onPress={() => { setOpen(false); remove(); }}
+          {remove && <Pressable accessibilityRole="button" onPress={() => { dismiss(); remove(); }}
             style={[s.choice, s.divider]} android_ripple={{ color: color.selection }}>
             <Text style={[base.title, s.error]}>Remove tab…</Text>
           </Pressable>}
@@ -145,7 +172,9 @@ export function BotPanels({ kit, view }: Tools) {
   const { sheet, feedback, prompt, confirmation } = kit;
   const present = useEffectEvent(() => {
     if (kit.feedback?.kind !== 'alert') return;
-    showAlert('Bot · ' + view.botName, kit.feedback.text);
+    kit.setOverlay('alert');
+    const done = () => kit.setOverlay(undefined);
+    showAlert('Bot · ' + view.botName, kit.feedback.text, [{ text: 'OK', onPress: done }], { onDismiss: done });
     kit.dismissFeedback();
   });
   useEffect(() => {
@@ -161,7 +190,7 @@ export function BotPanels({ kit, view }: Tools) {
       contentContainerStyle={s.page} keyboardDismissMode="on-drag">
       <Text style={base.note}>Bot · {view.botName}</Text>
       {!!kit.error && <Text accessibilityRole="alert" style={s.error}>{kit.error}</Text>}
-      <BotBlocks key={sheet.label} blocks={sheet.blocks} onAction={kit.invoke} onLink={openBotLink}
+      <BotBlocks key={sheet.label} blocks={sheet.blocks} seenCursor={kit.seenCursor} onAction={kit.invoke} onLink={openBotLink}
         pending={kit.pending} disabled={kit.disabled} />
     </ScrollView>
     {toast}

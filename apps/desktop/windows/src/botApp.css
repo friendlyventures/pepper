@@ -123,11 +123,6 @@
 .bot-setting p[role=alert] { margin-top: 10px; color: var(--error); }
 .bot-setting .win-buttons { justify-content: flex-end; flex: none; }
 .bot-setting .win-buttons button { flex: none; }
-.bot-updates { position: relative; }
-.bot-updates i { position: absolute; right: 4px; top: 4px; width: 8px; height: 8px; background: var(--primary); border-radius: 50%; }
-.bot-reader { position: absolute; inset: 0; }
-.bot-reader .bot-content { max-width: 438px; }
-.bot-reader button:disabled { opacity: .55; }
 .bot-app .bot-alert { position: relative; }
 
 .bot-more { height: 32px; border-radius: 16px; }

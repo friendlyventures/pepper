@@ -87,13 +87,13 @@ export function messageRuns(parts: MessagePart[], c: Colors, copy?: (text: strin
   });
 }
 
-export function openLink(link: WebLink) {
+export function openLink(link: WebLink, onDismiss?: () => void) {
   const open = () => { Linking.openURL(link.href).catch(() => showAlert('Couldn’t open this link')); };
   if (!link.destination) return open();
   showAlert(`Open ${link.host}?`, link.href, [
-    { text: 'Cancel', style: 'cancel' },
-    { text: 'Open', onPress: open },
-  ]);
+    { text: 'Cancel', style: 'cancel', onPress: onDismiss },
+    { text: 'Open', onPress: () => { onDismiss?.(); open(); } },
+  ], { onDismiss });
 }
 
 export function useMessageContent({ body, mentions, linkPreview, linkPreviewRemoved, previewPending, editedAt }: Message) {

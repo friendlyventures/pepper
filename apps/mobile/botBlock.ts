@@ -10,11 +10,12 @@ export type BotFeedback = { requestId: string; kind: 'toast' | 'error' | 'alert'
 
 /** Only these inert values cross from a bot into a Pepper control. */
 export type BotBlock =
-  | { type: 'article'; title: string; source: string; url?: string; description?: string; image?: string; featured?: boolean }
+  | { type: 'article'; newSince?: number; title: string; source: string; url?: string; description?: string; image?: string; featured?: boolean }
   | { type: 'image'; image: string; alt: string }
-  | { type: 'text'; text: string; style?: 'title' | 'body' | 'caption' | 'success' | 'error' }
+  | { type: 'text'; newSince?: number; text: string; style?: 'title' | 'body' | 'caption' | 'success' | 'error' }
   | { type: 'row' | 'stack' | 'grid'; blocks: BotBlock[] }
   | { type: 'section'; label: string; blocks: BotBlock[]; collapsed?: boolean }
+  | { type: 'segments'; id: string; options: { id: string; label: string; blocks: BotBlock[] }[] }
   | { type: 'divider' }
   | { type: 'metric'; label: string; value: string; detail?: string }
   | { type: 'chart'; label: string; values: number[]; labels?: string[] }
@@ -50,12 +51,12 @@ export function isBotBlock(value: unknown): value is BotBlock {
   return isBotBlocks([value]);
 }
 
-export function isBotBlocks(value: unknown): value is BotBlock[] {
-  return checkTree(value);
+export function isBotBlocks(value: unknown, cursor?: number): value is BotBlock[] {
+  return checkTree(value, cursor);
 }
 
-export function isBotMenu(value: unknown, blocks?: BotBlock[]): value is BotMenuItem[] {
-  return Array.isArray(value) && value.length > 0 && value.length <= 8 && checkTree(blocks, value);
+export function isBotMenu(value: unknown, blocks?: BotBlock[], cursor?: number): value is BotMenuItem[] {
+  return Array.isArray(value) && value.length > 0 && value.length <= 8 && checkTree(blocks, cursor, value);
 }
 
 export function isBotFeedback(value: unknown): value is BotFeedback {
@@ -70,7 +71,11 @@ function prompt(value: unknown): value is BotPrompt {
     (value.placeholder === undefined || text(value.placeholder));
 }
 
-function checkTree(value: unknown, menu?: unknown[]) {
+function checkTree(value: unknown, cursor?: number, menu?: unknown[]) {
+  if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor <= 0)) return false;
+  const validMarker = (v: unknown) => v === undefined ||
+    (typeof v === 'number' && Number.isSafeInteger(v) && v > 0 && cursor !== undefined && v <= cursor);
+  const segments = new Set<string>();
   const fields = new Set<string>();
   const actions = new Map<string, number>();
   let scope = 0;
@@ -89,21 +94,21 @@ function checkTree(value: unknown, menu?: unknown[]) {
     return pixels <= 2_097_152;
   }
   let count = 0;
-  function list(items: unknown, depth: number, section = false): boolean {
+  function list(items: unknown, depth: number, section = false, readOnly = false): boolean {
     return depth <= 4 && Array.isArray(items) && items.length > 0 && items.length <= 128 &&
-      items.every(item => valid(item, depth, section));
+      items.every(item => valid(item, depth, section, readOnly));
   }
-  function valid(item: unknown, depth: number, section: boolean): boolean {
+  function valid(item: unknown, depth: number, section: boolean, readOnly: boolean): boolean {
     if (++count > 128 || !object(item)) return false;
     const only = (...keys: string[]) => Object.keys(item).every(key => key === 'type' || keys.includes(key));
     const label = text(item.label);
     if (item.type === 'input' || item.type === 'choice' || item.type === 'toggle') {
-      if (section || !label || !id(item.id) || fields.has(item.id)) return false;
+      if (section || readOnly || !label || !id(item.id) || fields.has(item.id)) return false;
       fields.add(item.id);
     }
     switch (item.type) {
       case 'article':
-        return only('title', 'source', 'url', 'description', 'image', 'featured') &&
+        return only('title', 'source', 'url', 'description', 'image', 'featured', 'newSince') && validMarker(item.newSince) &&
           text(item.title, 4096) && text(item.source) && (item.url === undefined || !!linkHost(item.url)) &&
           (item.description === undefined || text(item.description, 4096)) &&
           (item.featured === undefined || typeof item.featured === 'boolean') &&
@@ -111,13 +116,25 @@ function checkTree(value: unknown, menu?: unknown[]) {
       case 'image':
         return only('image', 'alt') && text(item.alt) && image(item.image);
       case 'text':
-        return only('text', 'style') && text(item.text, 4096) && (item.style === undefined ||
+        return only('text', 'style', 'newSince') && validMarker(item.newSince) && text(item.text, 4096) && (item.style === undefined ||
           (typeof item.style === 'string' && ['title', 'body', 'caption', 'success', 'error'].includes(item.style)));
       case 'row': case 'stack': case 'grid':
-        return only('blocks') && list(item.blocks, depth + 1, section);
+        return only('blocks') && list(item.blocks, depth + 1, section, readOnly);
       case 'section':
         return only('blocks', 'label', 'collapsed') && label &&
-          (item.collapsed === undefined || typeof item.collapsed === 'boolean') && list(item.blocks, depth + 1, true);
+          (item.collapsed === undefined || typeof item.collapsed === 'boolean') && list(item.blocks, depth + 1, true, readOnly);
+      case 'segments': {
+        if (readOnly || !only('id', 'options') || !id(item.id) || segments.has(item.id)) return false;
+        segments.add(item.id);
+        const options = new Set<string>();
+        return Array.isArray(item.options) && item.options.length >= 2 && item.options.length <= 5 &&
+          item.options.every(option => {
+            if (!object(option) || !id(option.id) || options.has(option.id) || !text(option.label) ||
+                Object.keys(option).length !== 3) return false;
+            options.add(option.id);
+            return list(option.blocks, depth + 1, section, true);
+          });
+      }
       case 'divider':
         return only();
       case 'metric':
@@ -130,7 +147,7 @@ function checkTree(value: unknown, menu?: unknown[]) {
       case 'progress':
         return only('label', 'value') && label && typeof item.value === 'number' && item.value >= 0 && item.value <= 1;
       case 'button':
-        return only('label', 'actionId', 'style', 'confirm', 'disabled') && label && action(item.actionId) &&
+        return !readOnly && only('label', 'actionId', 'style', 'confirm', 'disabled') && label && action(item.actionId) &&
           (item.style === undefined || item.style === 'primary' || item.style === 'secondary' || item.style === 'destructive') &&
           (item.confirm === undefined || text(item.confirm)) && (item.disabled === undefined || typeof item.disabled === 'boolean');
       case 'link':

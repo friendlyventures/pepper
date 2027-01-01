@@ -2,13 +2,12 @@ import { useLocalSearchParams } from 'expo-router';
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppState, Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import type { BotAppKit } from '../botAppKit';
 import { botDestination, type Override } from '../botPlacement';
-import type { BotConversation, BotView } from '../botUi';
+import { tabUnread, type BotConversation, type BotView } from '../botUi';
 import { maxColumn } from '../conversationLayout';
 import { showAlert } from '../showAlert';
 import { BotBlocks } from './BotBlocks';
-import { BotMenu, BotPanels, openBotLink } from './BotTools';
+import { BotMenu, BotPanels, openBotLink, type MobileBotKit } from './BotTools';
 import { Sheet } from './Screen';
 import { SymbolView } from './symbols';
 import { themedStyles } from './theme';
@@ -36,18 +35,19 @@ export function useBotDestination(bot: BotConversation | undefined, jump: boolea
 }
 
 export function BotTabs({ bot, selected, choose, chatUnread, kit, scope }: {
-  kit: BotAppKit; scope: string;
+  kit: MobileBotKit; scope: string;
   bot: BotConversation; selected?: BotView; choose: (tab?: BotView) => void; chatUnread: boolean;
 }) {
   const { base, color, s } = useStyles();
-  const [choosing, setChoosing] = useState(false);
+  const choosing = kit.overlay === 'tabs';
+  function dismiss() { kit.setOverlay(undefined); }
   const current = selected?.id ?? '';
   const pinned = selected ?? bot.tabs[0];
   const extras = bot.tabs.length > 1 || !!bot.approvals.length;
   function tab(view?: BotView) {
     const id = view?.id ?? '';
     const active = current === id;
-    const badge = view ? view.unread : chatUnread;
+    const badge = view ? tabUnread(bot, view) : chatUnread;
     const label = view?.title ?? 'Chat';
     return <Pressable key={id} testID={view ? 'bot-tab-' + view.id : 'bot-chat-tab'} accessibilityRole="tab"
       accessibilityState={{ selected: active }} accessibilityLabel={view ? label + ', ' + view.botName : label}
@@ -62,23 +62,23 @@ export function BotTabs({ bot, selected, choose, chatUnread, kit, scope }: {
     {tab()}
     {pinned && tab(pinned)}
     {extras && <Pressable accessibilityLabel="All bot tabs" accessibilityRole="button"
-      onPress={() => { Keyboard.dismiss(); setChoosing(true); }} style={base.action}>
+      onPress={() => { Keyboard.dismiss(); kit.setOverlay('tabs'); }} style={base.action}>
       <SymbolView name={pinned ? 'chevron.down' : 'plus'} tintColor={color.primary} size={17} />
-      {(bot.approvals.length > 0 || bot.tabs.some(view => view.id !== pinned?.id && view.unread)) &&
+      {(bot.approvals.length > 0 || bot.tabs.some(view => view.id !== pinned?.id && tabUnread(bot, view))) &&
         <View style={[s.dot, s.moreDot]} />}
     </Pressable>}
-    {extras && choosing && <Sheet title="Tabs" close={() => setChoosing(false)}>
+    {extras && choosing && <Sheet title="Tabs" close={dismiss}>
       <ScrollView {...noScrollIndicators} contentContainerStyle={s.page}>
         {bot.tabs.map(view => <Pressable key={view.id} accessibilityRole="button"
           accessibilityState={{ selected: current === view.id }} style={s.option}
-          onPress={() => { setChoosing(false); choose(view); }}>
+          onPress={() => { dismiss(); choose(view); }}>
           <View style={s.shrink}><Text style={base.title}>{view.title}</Text><Text style={base.note}>{view.botName}</Text></View>
-          {view.unread && <View style={s.dot} />}
+          {tabUnread(bot, view) && <View style={s.dot} />}
           {current === view.id && <SymbolView name="checkmark" size={18} tintColor={color.primary} />}
         </Pressable>)}
         {bot.approvals.map(view => <Pressable key={view.id} accessibilityRole="button" style={s.option}
           disabled={!!bot.pending} onPress={() => showAlert('Add “' + view.title + '”?', view.botName + ' wants to add a tab to this conversation.', [
-            { text: 'Cancel', style: 'cancel' }, { text: 'Add tab', onPress: () => { setChoosing(false); approve(bot, view, true); } },
+            { text: 'Cancel', style: 'cancel' }, { text: 'Add tab', onPress: () => { dismiss(); approve(bot, view, true); } },
           ])}>
           <SymbolView name="plus" size={18} tintColor={color.primary} />
           <View style={s.shrink}><Text style={base.title}>{view.title}</Text><Text style={base.note}>{view.botName}</Text></View>
@@ -92,10 +92,13 @@ export function BotTabs({ bot, selected, choose, chatUnread, kit, scope }: {
         <SymbolView name={selected.alerts ? 'bell' : 'bell.slash'} size={19} tintColor={selected.alerts ? color.primary : color.muted} />
       </Pressable>
       <BotMenu key={JSON.stringify([scope, selected.botId, selected.id])} view={selected} kit={kit} remove={selected.canApprove
-        ? () => showAlert('Remove “' + selected.title + '”?', selected.botName, [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Remove tab', style: 'destructive', onPress: () => approve(bot, selected, false) },
-        ]) : undefined} tab />
+        ? () => {
+          kit.setOverlay('alert');
+          showAlert('Remove “' + selected.title + '”?', selected.botName, [
+            { text: 'Cancel', style: 'cancel', onPress: dismiss },
+            { text: 'Remove tab', style: 'destructive', onPress: () => { dismiss(); approve(bot, selected, false); } },
+          ], { onDismiss: dismiss });
+        } : undefined} tab />
     </View>}
   </View>;
 }
@@ -112,13 +115,14 @@ function Identity({ view }: { view: BotView }) {
   </View>;
 }
 
-type Content = { bot: BotConversation; view: BotView; scope: string; disabled?: boolean; kit?: BotAppKit };
+type Content = { bot: BotConversation; view: BotView; scope: string; disabled?: boolean; kit?: MobileBotKit };
 
 export function BotContent({ bot, view, scope, disabled, kit }: Content) {
-  return <BotBlocks key={JSON.stringify([scope, view.botId, view.surface, view.id, view.contentVersion ?? view.revision])}
+  return <BotBlocks key={JSON.stringify([scope, view.botId, view.surface, view.id, view.private])}
+    seenCursor={kit?.seenCursor}
     blocks={view.blocks} pending={kit?.pending || bot.pending === view.id}
     disabled={disabled || kit?.disabled || (!!bot.pending && bot.pending !== view.id)}
-    onAction={kit?.invoke ?? ((action, fields) => bot.invoke(view, action, fields))} onLink={openBotLink} />;
+    onAction={kit?.invoke ?? ((action, fields) => bot.invoke(view, action, fields))} onLink={kit?.open ?? openBotLink} />;
 }
 
 export function BotPage({ active, close, group, positions, ...content }: Content & {
@@ -130,8 +134,8 @@ export function BotPage({ active, close, group, positions, ...content }: Content
   const list = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const restored = useRef(false);
   useEffect(() => {
-    if (active && view.unread && AppState.currentState === 'active') bot.seen(view);
-  }, [active, bot, view]);
+    if (message && active && view.unread && AppState.currentState === 'active') bot.seen(view);
+  }, [message, active, bot, view]);
   return <><ScrollView {...noScrollIndicators} ref={list} style={base.screen} keyboardShouldPersistTaps="handled"
     onContentSizeChange={() => {
       if (restored.current) return;

@@ -1,9 +1,9 @@
 import React from 'react';
-import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Switch, Text, TextInput, type TextProps, type TextStyle, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, findNodeHandle, Image, Platform, Pressable, StyleSheet, Switch, Text, TextInput, type TextProps, type TextStyle, UIManager, useWindowDimensions, View } from 'react-native';
 
 import { colorsById, useAppearance } from '../appearance';
 import { botImageSize, linkHost, type BotBlock } from '../botBlock';
-import { useBotChart, useBotBlocks, useBotFormKey, type BotBlocksProps, type BotForm } from '../useBotBlocks';
+import { useBotChart, useBotBlocks, useBotFormKey, useBotSegments, type BotBlocksProps, type BotForm } from '../useBotBlocks';
 
 const desktop = String(Platform.OS) === 'macos';
 type Context = { form: BotForm; c: (typeof colorsById)[keyof typeof colorsById] };
@@ -24,12 +24,16 @@ function Controls(props: BotBlocksProps) {
   const c = colorsById[useAppearance().active];
   const form = useBotBlocks(props);
   return <View style={s.stack}>
-    {props.blocks.map((block, i) => <React.Fragment key={i}>
+    {props.blocks.map((block, i) => <React.Fragment key={itemKey(block, i)}>
       {block.type === 'article' && props.blocks[i - 1]?.type === 'article' &&
         <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.line }} />}
       <Block block={block} path={String(i)} form={form} c={c} />
     </React.Fragment>)}
   </View>;
+}
+
+function itemKey(block: BotBlock, index: number) {
+  return block.type === 'segments' ? 'segments:' + block.id : index;
 }
 
 function Block({ block, path, form, c }: Item & Context) {
@@ -40,6 +44,8 @@ function Block({ block, path, form, c }: Item & Context) {
       return <Article block={block} path={path} form={form} c={c} />;
     case 'image':
       return <Picture raw={block.image} alt={block.alt} c={c} />;
+    case 'segments':
+      return <Segments block={block} path={path} form={form} c={c} />;
     case 'section':
       return <Section block={block} path={path} form={form} c={c} />;
     case 'stack': case 'row': case 'grid': {
@@ -53,17 +59,19 @@ function Block({ block, path, form, c }: Item & Context) {
         {block.blocks.map((child, i) => {
           const childPath = path + '.' + i;
           const cell = block.type === 'grid' ? s.cell : child.type === 'link' ? s.link : s.item;
-          return <View key={i} style={wrap && cell}>
+          return <View key={itemKey(child, i)} style={wrap && cell}>
             <Block block={child} path={childPath} form={form} c={c} />
           </View>;
         })}
       </View>;
     }
-    case 'text':
-      return <Readable accessibilityRole={block.style === 'title' ? 'header' : undefined} style={[
+    case 'text': {
+      const copy = <Readable accessibilityRole={block.style === 'title' ? 'header' : undefined} style={[
         body, block.style === 'title' && s.title, block.style === 'caption' && label,
         block.style === 'error' && { color: c.error }, block.style === 'success' && { color: c.online },
       ]}>{block.text}</Readable>;
+      return form.isNew(block.newSince) ? <View style={s.field}><NewMark c={c} />{copy}</View> : copy;
+    }
     case 'divider':
       return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.line }} />;
     case 'metric':
@@ -173,7 +181,10 @@ function Article({ block, path, c, form }: Context & { block: Extract<BotBlock, 
     {featured && photo}
     <View style={[s.storyRow, hero && s.leadCopy]}>
       <View style={s.storyText}>
-        <Readable numberOfLines={2} style={[s.byline, { color: c.primary }]}>{source}</Readable>
+        <View style={s.source}>
+          {form.isNew(block.newSince) && <NewMark c={c} />}
+          <Readable numberOfLines={2} style={[s.byline, s.shrink, { color: c.primary }]}>{source}</Readable>
+        </View>
         <Readable accessibilityRole="header" numberOfLines={url ? (featured ? 5 : 4) : undefined}
           style={[featured ? s.headline : s.storyTitle, { color: c.text }]}>{title}</Readable>
         {description && <Readable numberOfLines={url ? (featured ? 3 : 2) : undefined}
@@ -193,6 +204,57 @@ function Article({ block, path, c, form }: Context & { block: Extract<BotBlock, 
   </View>;
 }
 
+function NewMark({ c }: Pick<Context, 'c'>) {
+  return <Text style={[s.mark, { backgroundColor: c.selection, color: c.primary }]}>New</Text>;
+}
+
+function Segments({ block, path, form, c }: Context & { block: Extract<BotBlock, { type: 'segments' }>; path: string }) {
+  const { panel, select, move } = useBotSegments(block);
+  const group = React.useId();
+  const { fontScale } = useWindowDimensions();
+  const buttons = React.useRef<(React.ElementRef<typeof Pressable> | null)[]>([]);
+  function focus(index: number) {
+    const tag = findNodeHandle(buttons.current[index]);
+    const mac = UIManager as { dispatchViewManagerCommand(tag: number, command: string | number, args: []): void };
+    if (tag != null) mac.dispatchViewManagerCommand(tag, 'focus', []);
+  }
+  return <View style={s.stack}>
+    <View accessibilityRole="tablist" style={[s.segments, { backgroundColor: c.surface }]}>
+      {block.options.map((option, index) => {
+        const active = option.id === panel.id;
+        const pick = () => {
+          select(option.id);
+          if (desktop) focus(index);
+        };
+        // The macOS port exposes hardware key events and AppKit's focus
+        // command. Native mobile focus and activation stay with Pressable.
+        const keys = desktop ? {
+          // RN macOS exposes AXPress only when given an accessibility handler.
+          nativeID: `pepper-bot-segment-${group}-${index}`,
+          onAccessibilityTap: pick,
+          // Keep Pressable's own activation keys when adding arrow navigation.
+          keyDownEvents: ['Enter', ' ', 'ArrowRight', 'ArrowLeft', 'Home', 'End'].map(key => ({ key })),
+          onKeyDown: ({ nativeEvent }: { nativeEvent: { key: string } }) => {
+            const next = move(index, nativeEvent.key);
+            if (next !== undefined) focus(next);
+          },
+        } : undefined;
+        return <Pressable key={option.id} {...keys} ref={node => { buttons.current[index] = node; }}
+          accessibilityRole="tab" accessibilityLabel={option.label} accessibilityState={{ selected: active }}
+          focusable onPress={pick}
+          style={({ pressed }) => [s.segment, s.hand, { flexBasis: Math.max(72, fontScale * 82) },
+            active && { backgroundColor: c.background, borderColor: c.line }, pressed && s.pressed]}>
+          <Text style={[s.segmentText, { color: active ? c.primary : c.text }]}>{option.label}</Text>
+        </Pressable>;
+      })}
+    </View>
+    <View key={panel.id} style={s.stack}>
+      {panel.blocks.map((child, i) =>
+        <Block key={i} block={child} path={path + '.' + panel.id + '.' + i} form={form} c={c} />)}
+    </View>
+  </View>;
+}
+
 function Section({ block, path, form, c }: Context & { block: Extract<BotBlock, { type: 'section' }>; path: string }) {
   const [open, setOpen] = React.useState(!block.collapsed);
   return <View style={s.field}>
@@ -203,7 +265,7 @@ function Section({ block, path, form, c }: Context & { block: Extract<BotBlock, 
       <View style={[s.chevron, { borderColor: c.muted, transform: [{ rotate: open ? '135deg' : '45deg' }] }]} />
     </Pressable>
     {open && <View style={s.stack}>{block.blocks.map((child, i) =>
-      <Block key={i} block={child} path={path + '.' + i} form={form} c={c} />)}</View>}
+      <Block key={itemKey(child, i)} block={child} path={path + '.' + i} form={form} c={c} />)}</View>}
   </View>;
 }
 
@@ -246,6 +308,13 @@ const s = StyleSheet.create({
   storyText: { flex: 1, minWidth: 0, gap: 4 },
   photo: { width: '100%', borderRadius: 13, maxHeight: 440 },
   thumbnail: { width: '29%', maxWidth: 128, borderRadius: 10, marginTop: 2 },
+  source: { flexDirection: 'row', gap: 6, alignItems: 'center' },
+  mark: { alignSelf: 'flex-start', borderRadius: 6, overflow: 'hidden', paddingHorizontal: 6,
+    fontSize: desktop ? 11 : 12, lineHeight: desktop ? 16 : 18, fontWeight: '700' },
+  segments: { flexDirection: 'row', flexWrap: 'wrap', gap: 2, padding: 3, borderRadius: 12 },
+  segment: { flexGrow: 1, flexShrink: 1, minWidth: 0, minHeight: desktop ? 30 : 44, borderRadius: 9,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: 'transparent', justifyContent: 'center', padding: 4 },
+  segmentText: { textAlign: 'center', fontSize: desktop ? 13 : 14, fontWeight: '600' },
   byline: { fontSize: desktop ? 12 : 13, lineHeight: desktop ? 16 : 18, fontWeight: '600' },
   headline: { fontSize: desktop ? 22 : 24, lineHeight: desktop ? 26 : 29, fontWeight: '700', letterSpacing: desktop ? 0 : -0.35 },
   storyTitle: { fontSize: desktop ? 16 : 17, lineHeight: desktop ? 20 : 22, fontWeight: '600', letterSpacing: desktop ? 0 : -0.2 },

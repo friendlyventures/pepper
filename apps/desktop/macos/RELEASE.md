@@ -2,6 +2,12 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.45 beta
+
+- Switch between periods in a supported bot dashboard without changing anyone else’s view.
+- Bot apps can mark what’s new since your last visit. Your reading progress follows you across paired devices.
+- App notifications can open the page directly. App-only views no longer have a separate Updates inbox.
+
 ## Pepper 1.1.44 beta
 
 - Keep listening to a voice message while using another app. Pause, drag across the waveform or choose a speed up to 2×.

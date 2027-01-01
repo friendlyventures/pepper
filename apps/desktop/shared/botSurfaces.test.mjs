@@ -58,9 +58,19 @@ test('an advertised app stays optional until authorized, then overrides navigati
   assert.equal(appRoute(chat, peer), undefined);
 });
 
-test('unchanged form updates keep their identity, while another audience or new content resets it', () => {
+test('a live tab keeps its local segments through repaints, scoped to one publisher and audience', () => {
+  const tab = { surface: 'tab', botId: 'sales', id: 'sales-tab', contentVersion: 1, revision: 1 };
+  const key = botKey('me', 'room', tab);
+  assert.equal(key, botKey('me', 'room', { ...tab, contentVersion: 2, revision: 2 }));
+  assert.notEqual(key, botKey('me', 'room', { ...tab, botId: 'different' }));
+  assert.notEqual(key, botKey('me', 'room', { ...tab, id: 'reissued' }));
+  assert.notEqual(key, botKey('me', 'other', tab));
+  assert.notEqual(key, botKey('other', 'room', tab));
+});
+
+test('unchanged message form updates keep their identity, while another audience or new content resets it', () => {
   const key = (peer, contentVersion, revision) => botKey('me', peer, {
-    id: 'feed', surface: 'tab', botId: 'rss', contentVersion, revision,
+    id: 'feed', surface: 'message', botId: 'rss', contentVersion, revision,
   });
   assert.equal(key('group', 1, 1), key('group', 1, 2));
   assert.notEqual(key('group', 1, 2), key('group', 3, 3));
