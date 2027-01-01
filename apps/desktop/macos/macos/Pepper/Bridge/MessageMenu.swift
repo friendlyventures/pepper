@@ -519,10 +519,18 @@ final class MessageMenu: NSObject {
         panel.hasShadow = true
         panel.contentView = content
         panel.isReleasedWhenClosed = false
+        let wasKey = window.isKeyWindow
         Self.completion = { [weak window] action in
             guard action as? String == "delete" else { resolve(action); return }
-            guard let window, window.isKeyWindow, window.attachedSheet == nil,
+            guard let window, window.isVisible, !window.isMiniaturized, window.attachedSheet == nil,
                   let scope = options["deleteScope"] as? String else { resolve(nil); return }
+            // A secondary click can open this nonactivating panel on a background
+            // chat. Bring it forward only for the explicit confirmation request.
+            if !window.isKeyWindow {
+                guard !wasKey else { resolve(nil); return }
+                NSApp.activate()
+                window.makeKeyAndOrderFront(nil)
+            }
             Self.confirmDelete(in: window, scope: scope, name: options["peerName"] as? String ?? "", resolve: resolve)
         }
         Self.panel = panel
