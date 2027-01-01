@@ -218,13 +218,15 @@
     margin-left: 4px;
   }
 }
-@container (max-width:720px) {
+@container (max-width:800px) {
   #pw-site.public-page .pw-nav {
     width: 90%;
     padding: 16px 0;
     font-size: 14px;
     gap: 14px;
   }
+}
+@container (max-width:720px) {
   #pw-site.public-page .pw-split {
     gap: 32px;
     min-height: 0;
@@ -240,9 +242,6 @@
   }
 }
 @container (max-width:520px) {
-  #pw-site.public-page .pw-brand svg + svg {
-    display: none;
-  }
   #pw-site.public-page .pw-nav {
     gap: 9px;
     font-size: clamp(13px, 3.5cqw, 14px);

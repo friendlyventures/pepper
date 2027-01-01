@@ -12,6 +12,7 @@ import { why } from './why.js';
 import { privacy, support } from './help.js';
 import { symbols, details } from './siteArt.js';
 import { botDocs, botPaths } from './botDocs.js';
+import { basketExample } from './basketExample.js';
 import { scoutExample } from './scoutExample.js';
 import { home } from './home.js';
 import { byteRange } from './byteRange.js';
@@ -75,7 +76,7 @@ if (location.pathname === '/get/linux') {
 `;
 
 const nav = [
-  ['/why', 'Why Pepper?'], ['/setup', 'Self-host'], ['/download', 'Downloads'],
+  ['/why', 'Why Pepper?'], ['/apps', 'Apps'], ['/bots', 'Bots'], ['/setup', 'Self-host'], ['/download', 'Downloads'],
 ];
 const help = (title, content) => `<article><h1>${title}</h1>${content}</article>`;
 
@@ -100,9 +101,10 @@ function html(path, remote, downloads) {
   const [title, content, privateLink] = docs ?? page(path, remote, downloads);
   if (!content) return;
   const landing = path === '/';
+  const demos = path === '/apps' ? ['showcase'] : path === '/bots' ? ['parcel', 'tally', 'ha'] : [];
   const description = docs ? docs[3]
     : privateLink ? 'Open this private Pepper link on your own device.'
-    : landing ? 'Pepper is an open source messaging app you can host yourself. Keep your chats and photos on a computer you own and talk to friends on other servers.'
+    : landing ? 'Pepper is an open source messaging app you can host yourself. Talk to friends on other servers, open apps and message bots.'
     : path === '/get/linux' ? 'Download Pepper for 64-bit Linux and choose how to install it on your desktop.'
     : path === '/why' ? 'Why we built a personal messenger you can host yourself, how independent servers connect and what you can do with your own chat history.'
     : path.startsWith('/changelog') || path === '/release-notes' ? 'Release notes for the Pepper apps and Pepper Node.'
@@ -117,8 +119,9 @@ function html(path, remote, downloads) {
   <title>Pepper · ${title}</title>
   <meta property="og:title" content="Pepper · ${title}">
   <meta property="og:description" content="${description}">
-  ${docs ? `<meta property="og:image" content="https://peppermessenger.com/site/scout.webp">
-  <meta property="og:image:alt" content="Scout, a little red robot, reads a map in the mountains.">` : landing ? `<meta property="og:image" content="https://peppermessenger.com/site/jump-small.webp">
+  ${path === '/bots' ? `<meta property="og:image" content="https://peppermessenger.com/site/bot-parcel.webp">
+  <meta property="og:image:alt" content="Parcel’s delivery box in a Pepper chat bubble.">` : docs ? `<meta property="og:image" content="https://peppermessenger.com/site/bushel.webp">
+  <meta property="og:image:alt" content="An illustrated market bag full of fresh ingredients.">` : landing ? `<meta property="og:image" content="https://peppermessenger.com/site/jump-small.webp">
   <meta property="og:image:type" content="image/webp">
   <meta property="og:image:width" content="1440">
   <meta property="og:image:height" content="960">
@@ -134,6 +137,8 @@ function html(path, remote, downloads) {
   <link rel="stylesheet" href="${docs ? '/site/bots.css' : landing ? '/site/home.css' : '/site.css'}">
   ${!docs && !landing && !privateLink ? '<link rel="stylesheet" href="/site/pages.css">' : ''}
   <script defer${privateLink ? '' : ' blocking="render"'} src="/site.js"></script>
+  ${demos.map(name =>
+    `<link rel="stylesheet" href="/site/${name}.css"><script defer src="/site/${name}.js"></script>`).join('')}
   ${docs ? '<script defer src="/site/bots.js"></script>' : ''}
   ${landing ? '<script defer src="/site/home.js"></script>' : ''}
   ${privateLink ? '<script defer src="/contact.js"></script>' : ''}
@@ -142,14 +147,15 @@ function html(path, remote, downloads) {
   ${symbols}
   ${landing || docs ? content : `<nav class="pw-nav" aria-label="Pepper">
     <a class="pw-brand" href="/" aria-label="Pepper home"><svg><use href="#pepper-cayenne"/></svg><svg><use href="#pepper-sans"/></svg></a>
-    ${nav.map(([href, label]) => `<a href="${href}" ${path.startsWith(href) ? 'aria-current="page"' : ''}>${label}</a>`).join('')}
+    <div class="pw-links">${nav.map(([href, label]) => `<a href="${href}" ${path.startsWith(href) ? 'aria-current="page"' : ''}>${label}</a>`).join('')}</div>
     <button class="pw-theme" type="button" aria-label="Use dark theme"><svg class="ic"><use href="#pw-moon"/></svg></button>
   </nav>
   <main>${content}</main>
   <footer>
     <span>© Friendly Ventures</span>
     <a href="https://github.com/friendlyventures/pepper-node" rel="noreferrer">GitHub ↗</a>
-    <a href="/bots" rel="noreferrer">Bots &amp; agents</a>
+    <a href="/apps">Apps</a>
+    <a href="/bots">Bots</a>
     <a href="/changelog">Changelog</a>
     <a href="/support.html">Support</a>
     <a href="/privacy.html">Privacy</a>
@@ -159,6 +165,8 @@ function html(path, remote, downloads) {
 }
 
 const assets = new Map([
+  ['/bots/basket.py', ['text/plain', basketExample + '\n']],
+  // Existing installs still need their original script to restore their chats.
   ['/bots/scout.py', ['text/plain', scoutExample + '\n']],
   ['/site.js', ['text/javascript', script]],
   ['/themes.css', ['text/css', themes]],

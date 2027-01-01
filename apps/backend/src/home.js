@@ -1,3 +1,5 @@
+import { parcelArt } from './parcelArt.js';
+
 const brand = `<a class="brand" href="#top" aria-label="Pepper home"><svg aria-hidden="true"><use href="#pepper-cayenne"/></svg><svg aria-hidden="true"><use href="#pepper-sans"/></svg></a>`;
 const go = `<svg viewBox="0 0 24 24" class="icon go" aria-hidden="true"><path d="M3 12h18m-8-8 8 8-8 8"/></svg>`;
 const down = `<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M12 2v14m-6-6 6 6 6-6M4 16v5h16v-5"/></svg>`;
@@ -7,7 +9,9 @@ export const home = linux => /* HTML */ `
     <div class="in">
       ${brand}
       <nav id="links" aria-label="Pepper">
-        <a href="#tour">The app</a>
+        <a href="#tour">Messenger</a>
+        <a href="/apps">Apps</a>
+        <a href="/bots">Bots</a>
         <a href="#network">How it works</a>
         <a href="/privacy.html">Privacy</a>
         <a href="/setup">Self-host ${go}</a>
@@ -115,6 +119,20 @@ export const home = linux => /* HTML */ `
         </div>
       </div>
     </section>
+    <div class="discover in">
+      <section>
+        <div class="discover-art"><div class="bushel-art"></div></div>
+        <h2>Pepper <em>Apps</em></h2>
+        <p>Shop together or catch up on your feeds. Open a full page in Pepper, with a chat alongside if you like.</p>
+        <a class="line" href="/apps">Explore apps ${go}</a>
+      </section>
+      <section>
+        <div class="discover-art">${parcelArt}</div>
+        <h2>Pepper <em>Bots</em></h2>
+        <p>Track a package or ask the group when to meet. Send a message and use the controls right in the reply.</p>
+        <a class="line" href="/bots">Explore bots ${go}</a>
+      </section>
+    </div>
     <section id="start">
       <div class="in">
         <div>
@@ -139,6 +157,7 @@ export const home = linux => /* HTML */ `
       ${brand}
       <div>
         <a href="/why">Why Pepper?</a>
+        <a href="/apps">Apps</a>
         <a href="/bots">Bots</a>
         <a href="/changelog">Changelog</a>
         <a href="/support.html">Support</a>
