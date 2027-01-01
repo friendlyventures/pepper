@@ -39,6 +39,10 @@ enum Command {
         id: String,
         enabled: bool,
     },
+    ActivateApp {
+        id: String,
+        revision: i64,
+    },
     Invoke(bot_ui::Invoke),
 }
 
@@ -89,6 +93,7 @@ impl Store {
             .query_row(
                 "SELECT v.surface<>'tab'
                  OR (?3 AND v.destination='owner' AND v.actor='' AND json_extract(v.body,'$.appOnly') IS 1)
+                 OR EXISTS(SELECT 1 FROM bot_ui_group_app WHERE peer=?1 AND id=?2)
                  OR coalesce(p.approved, ?3)
              FROM bot_ui_views v LEFT JOIN bot_ui_preferences p USING(peer,id)
              WHERE v.peer=?1 AND v.id=?2",
@@ -124,6 +129,34 @@ impl Store {
         Ok(active_app(&self.ui_device_views(peer)?).is_some())
     }
 
+    // A pending tab gets no permanent placement. The app row itself grants
+    // access until Restore chat, including for member actions and replication.
+    fn activate_group_app(&self, peer: &str, id: &str, revision: i64) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        ensure!(
+            peer.starts_with("group:") && self.ui_authority(peer)? == Some(true),
+            Denied::Owner
+        );
+        self.owner(peer)?;
+        let views = self.ui_device_views(peer)?;
+        let view = find(&views, id)?;
+        ensure!(
+            view["directAppOnly"] == true && device_view_revision(view)? == revision,
+            Denied::BotUnavailable
+        );
+        ensure!(
+            tx.execute(
+                "INSERT INTO bot_ui_group_app(peer,id) VALUES(?,?) ON CONFLICT(peer) DO NOTHING",
+                [peer, id],
+            )? == 1,
+            Denied::BotUnavailable
+        );
+        self.ui_publish_group(peer, None, id, revision, false)?;
+        advance(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     fn set_group_app(&self, peer: &str, id: &str, view: &Value, enabled: bool) -> Result<()> {
         self.owner(peer)?;
         ensure!(
@@ -131,6 +164,13 @@ impl Store {
             Denied::BotUnavailable
         );
         let tx = self.db.unchecked_transaction()?;
+        let prior: Option<String> = tx
+            .query_row(
+                "SELECT id FROM bot_ui_group_app WHERE peer=?",
+                [peer],
+                |r| r.get(0),
+            )
+            .optional()?;
         let changed = if enabled {
             tx.execute(
                 "INSERT INTO bot_ui_group_app(peer,id) VALUES(?,?)
@@ -144,6 +184,20 @@ impl Store {
             )?
         };
         if changed != 0 {
+            // Either Restore chat or switching to a previously added tab
+            // can retire a temporary placement. Never replay its old event.
+            if let Some(old) = prior
+                && !self.ui_approved(peer, &old)?
+            {
+                tx.execute(
+                    "UPDATE bot_ui_preferences SET event=0 WHERE peer=? AND id=?",
+                    [peer, &old],
+                )?;
+                self.ui_clear_alert(peer, &old)?;
+                if old != id {
+                    self.ui_publish_group(peer, None, &old, 0, false)?;
+                }
+            }
             self.ui_publish_group(peer, None, id, device_view_revision(view)?, false)?;
             advance(&tx)?;
         }
@@ -274,11 +328,9 @@ impl Store {
             let group = peer.starts_with("group:");
             let supports = tab(view) && view["private"] == false && view["supportsAppOnly"] == true;
             let can_approve = authority && tab(view) && (group || !supports);
-            let visible = !can_approve || placement.unwrap_or(!group);
             // A declaration is never sufficient to change a group. Members
             // get the effective flag only from the creator's projection.
-            let active = visible
-                && supports
+            let active = supports
                 && if !group {
                     true
                 } else if authority {
@@ -286,6 +338,10 @@ impl Store {
                 } else {
                     view["appOnly"] == true
                 };
+            let visible = active || !can_approve || placement.unwrap_or(!group);
+            if supports && !visible {
+                view["directAppOnly"] = json!(true);
+            }
             if active {
                 view["appOnly"] = json!(true);
             } else if let Some(map) = view.as_object_mut() {
@@ -372,9 +428,14 @@ impl Store {
             .optional()?
             .ok_or(Denied::Auth)?;
         ensure!(!peer.is_empty() && peer.len() <= 128, Denied::Invalid);
+        // Activation checks the live snapshot inside its write transaction.
+        // Only read the post-commit snapshot for the response in that case.
+        if let Command::ActivateApp { id, revision } = &command {
+            self.activate_group_app(&peer, id, *revision)?;
+        }
         let mut views = self.ui_device_views(&peer)?;
         match command {
-            Command::Sync {} => (),
+            Command::Sync {} | Command::ActivateApp { .. } => (),
             Command::Invoke(action) => {
                 let view = find(&views, &action.id)?;
                 ensure!(approved(view), Denied::BotUnavailable);

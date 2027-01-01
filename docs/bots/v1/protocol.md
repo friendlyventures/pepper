@@ -229,7 +229,7 @@ Use `appOnly:true` on a public `tab` when the entire workflow fits on one page. 
 
 For `owner`, opening the bot goes straight to this app. Publish a replacement view with the same ID to show a form, return to the list or load the next page. A refresh can notify the reader without creating a message. Keep navigation state in the worker, including a route back from each form.
 
-For a group destination the same flag offers a choice. Only the group creator can switch an approved tab to **App only**. Approval alone leaves Chat available. One app can be active for the whole group. The creator can restore Chat, and removing the app also ends this mode. Existing history stays in the archive. Group members on older home nodes may still send messages, so do not rely on this setting for moderation.
+For a group destination the same flag offers a choice. Only the group creator can choose **App only** in group settings. They can confirm directly without adding a tab first. **Restore chat** brings back the existing conversation and keeps previously added tabs. An app opened directly returns to the list of available apps. Adding a tab alone leaves Chat available. One app can be active for the whole group. Removing it also ends this mode. Group members on older home nodes may still send messages, so do not rely on this setting for moderation.
 
 Each bot can offer one app per destination. Keep the declaration on updates and withdraw the view to remove it. Personal grants cannot set the mode. Shared dashboard data is visible to the group. Send individual results using the participant's grant.
 
