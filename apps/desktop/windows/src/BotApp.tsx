@@ -191,7 +191,7 @@ export function BotPanel({ bot, hidden }: Props & { hidden: boolean }) {
     {panel?.approved && <AppMenu bot={bot}/>}</div>
     {panel && <div key={panel.id} className="bot-page" role="region" aria-label={panel.title} tabIndex={0}>
       <div className="bot-content">
-        {bot.group && <small>{panel.botName}</small>}
+        {bot.group && panel.blocks[0]?.type !== 'quickAdd' && <small>{panel.botName}</small>}
         {!panel.approved && <p>Allow {panel.botName} to add “{panel.title}” to this conversation?</p>}
         <Surface bot={bot} view={panel} />
         {panel.canApprove && <div className="bot-allow">

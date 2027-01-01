@@ -897,3 +897,80 @@ test('background alerts honor privacy even if a preview finishes after preferenc
   assert.equal(opened, b);
   assert.equal(win.visible, true);
 });
+
+test('one delayed group tab alert per edit, including unprivileged members and silent baselines', async () => {
+  const { authorizedUpdate, reconcileUpdates, resolveUpdate } = await import('../../shared/botAlerts.ts');
+  const peer = 'group:room';
+  for (const grant of [undefined, 'creator-grant']) {
+    const tab = { id: 'local', viewId: 'list', botId: b, botName: 'Shop', surface: 'tab', revision: 7,
+      approved: true, private: false, alerts: true, cursor: 8, seenCursor: 3, notify: false, unread: false,
+      title: '  Market\u202eOne\n', fallback: 'Private items', groupAppRevision: grant };
+    const page = { tabs: [tab], messages: [] };
+    const chat = { contacts: [{ id: peer }], botUI: { forPeer: () => page } };
+    let state;
+    const deliver = (send, preference = 'preview') => {
+      tab.notify = tab.unread = send;
+      const { next, arrivals } = reconcileUpdates(chat, preference, state, () => 'handle');
+      state = next;
+      return arrivals;
+    };
+    assert.deepEqual(deliver(false), []);
+    assert.deepEqual(deliver(false), []);
+    assert.deepEqual(deliver(true), [{ id: 'handle', title: 'Shop', body: 'Market One updated' }]);
+    assert.deepEqual(deliver(true), []);
+    const target = resolveUpdate(chat, state, 'handle');
+    const valid = extra => authorizedUpdate({ ok: true, views: [{ ...tab, ...extra }] }, target.view, target.notice);
+    assert.equal(valid({}), true);
+    for (const stale of [{ revision: 8 }, { cursor: 9 }, { seenCursor: 8 }, { notify: false },
+      { groupAppRevision: 'other' }, { approved: false }, { botId: a }, { private: true }]) {
+      assert.equal(valid(stale), false);
+    }
+    assert.deepEqual(deliver(false), []);
+    assert.deepEqual(deliver(true), []);
+    tab.revision++;
+    tab.cursor++;
+    assert.deepEqual(deliver(false), []);
+    tab.title = '🛒'.repeat(65);
+    assert.equal(deliver(true)[0].body, 'New update');
+    state = undefined;
+    assert.deepEqual(deliver(true), []);
+    assert.deepEqual(deliver(false), []);
+    assert.deepEqual(deliver(true), []);
+    tab.revision++;
+    tab.cursor++;
+    assert.deepEqual(deliver(false, 'generic'), []);
+    assert.deepEqual(deliver(true, 'generic'), [{ id: 'handle' }]);
+  }
+});
+
+test('quiet delivery respects reads, mute, opt-out, app-only, changed cursors and stale snapshots', async () => {
+  const { reconcileUpdates } = await import('../../shared/botAlerts.ts');
+  const peer = 'group:room';
+  for (const suppression of ['seen', 'mute', 'opt-out', 'off', 'denied', 'hidden', 'cursor', 'stale', 'private']) {
+    const tab = { id: 'local', viewId: 'list', botId: b, botName: 'Shop', surface: 'tab', revision: 7,
+      approved: true, private: false, alerts: true, cursor: 8, seenCursor: 3, notify: false, unread: false, title: 'Market' };
+    const page = { tabs: [tab], messages: [] };
+    const chat = { contacts: [{ id: peer }], botUI: { forPeer: () => page } };
+    let state;
+    const silent = (preference = 'preview') => {
+      const { next, arrivals } = reconcileUpdates(chat, preference, state, () => 'handle');
+      state = next;
+      assert.deepEqual(arrivals, [], suppression);
+    };
+    silent();
+    if (suppression === 'seen') tab.seenCursor = tab.cursor;
+    if (suppression === 'mute') chat.mutedUntil = { [peer]: -1 };
+    if (suppression === 'opt-out') tab.alerts = false;
+    if (suppression === 'denied') tab.approved = false;
+    if (suppression === 'hidden') page.tabs.push({ id: 'other', appOnly: true, revision: 1 });
+    if (suppression === 'cursor') tab.cursor++;
+    if (suppression === 'stale') tab.revision--;
+    if (suppression === 'private') tab.private = true;
+    tab.notify = tab.unread = true;
+    silent(suppression === 'off' ? 'off' : 'preview');
+    delete chat.mutedUntil;
+    page.tabs = [tab];
+    Object.assign(tab, { approved: true, private: false, alerts: true, revision: 7, cursor: 8 });
+    silent();
+  }
+});

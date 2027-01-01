@@ -1,7 +1,4 @@
 **Unsigned beta installer.** Windows may warn about an unknown publisher. A checksum from this same download location does not authenticate the publisher. The in-app updater requires Pepper's signed manifest and verifies the installer digest.
 
-- Search from the bottom of an app tab. Pick an illustrated result or press Return to add several items in a row.
-- In shopping lists, tap an item to check it off and tap it under Recently used to bring it back.
-- Set up a shared app from one invitation, even when the group has several notices about the same bot.
-
-These features require Pepper Node 1.1.20 and a compatible app.
+- Shopping tiles stay the same size when you check off an item or bring it back. Quick updates finish without a spinner.
+- On Pepper Node 1.1.21 or later, open a shared tab in a compatible app and use the bell to turn on notifications. You get one alert 45 seconds after the last edit by others.

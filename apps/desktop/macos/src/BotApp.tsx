@@ -129,7 +129,7 @@ function Page({ bot, view }: Props & { view: BotView }) {
   return <>
   <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
     <View style={[s.content, { maxWidth: 660, alignSelf: 'center', width: '100%' }]}>
-      {bot.group && <Text style={{ color: c.muted, fontSize: 12 }}>{view.botName}</Text>}
+      {bot.group && view.blocks[0]?.type !== 'quickAdd' && <Text style={{ color: c.muted, fontSize: 12 }}>{view.botName}</Text>}
       {!view.approved && <Text style={{ color: c.text }}>Allow {view.botName} to add “{view.title}” to this conversation?</Text>}
       <Surface bot={bot} view={view}/>
       {!app.appOnly && view.canApprove && <View style={[s.line, { justifyContent: 'flex-end' }]}>

@@ -4,7 +4,7 @@ import { ActivityIndicator, DeviceEventEmitter, findNodeHandle, Image, NativeMod
 
 import { colorsById, useAppearance } from '../appearance';
 import { botImageSize, linkHost, type BotBlock } from '../botBlock';
-import { isTileGrid, useTileGrid, useBotChart, useBotBlocks, useBotFormKey, useBotSegments, type BotBlocksProps, type BotForm } from '../useBotBlocks';
+import { blockRows, isTileGrid, useTileGrid, useBotChart, useBotBlocks, useBotFormKey, useBotSegments, type BotBlocksProps, type BotForm } from '../useBotBlocks';
 
 const desktop = String(Platform.OS) === 'macos';
 type Context = { form: BotForm; c: (typeof colorsById)[keyof typeof colorsById] };
@@ -26,11 +26,20 @@ function Controls(props: BotBlocksProps) {
   const c = colorsById[useAppearance().active];
   const form = useBotBlocks(props);
   return <View style={s.stack} onTouchStart={desktop ? cancelHeadlineClick : undefined}>
-    {props.blocks.map((block, i) => <React.Fragment key={itemKey(block, i)}>
-      {block.type === 'article' && props.blocks[i - 1]?.type === 'article' &&
-        <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.line }} />}
-      <Block block={block} path={String(i)} form={form} c={c} />
-    </React.Fragment>)}
+    {blockRows(props.blocks).map(row => {
+      if ('shelves' in row) return <View key={row.key} style={[s.shelves, { backgroundColor: c.surface }]}>
+        {row.shelves.map(({ block, index, key }, i) => <View key={key} style={i > 0 && {
+          borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.line }}>
+          <Section block={block} path={String(index)} form={form} c={c} shelf />
+        </View>)}
+      </View>;
+      const { block, index, gridCaption } = row;
+      return <React.Fragment key={itemKey(block, index)}>
+        {block.type === 'article' && props.blocks[index - 1]?.type === 'article' &&
+          <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.line }} />}
+        <Block block={block} path={String(index)} form={form} c={c} gridCaption={gridCaption} />
+      </React.Fragment>;
+    })}
   </View>;
 }
 
@@ -45,7 +54,7 @@ function focusMacButton(button: React.ElementRef<typeof Pressable> | null) {
   if (tag != null) mac.dispatchViewManagerCommand(tag, 'focus', []);
 }
 
-function Block({ block, path, form, c, list }: Item & Context & { list?: boolean }) {
+function Block({ block, path, form, c, list, gridCaption }: Item & Context & { list?: boolean; gridCaption?: boolean }) {
   const label = [s.label, { color: c.muted }];
   const body = [s.body, { color: c.text }];
   switch (block.type) {
@@ -78,8 +87,8 @@ function Block({ block, path, form, c, list }: Item & Context & { list?: boolean
       </View>;
     }
     case 'text': {
-      const copy = <Readable accessibilityRole={block.style === 'title' ? 'header' : undefined} style={[
-        body, block.style === 'title' && s.title, block.style === 'caption' && label,
+      const copy = <Readable accessibilityRole={gridCaption || block.style === 'title' ? 'header' : undefined} style={[
+        body, block.style === 'title' && s.title, block.style === 'caption' && label, gridCaption && s.gridCaption,
         block.style === 'error' && { color: c.error }, block.style === 'success' && { color: c.online },
       ]}>{block.text}</Readable>;
       return form.isNew(block.newSince) ? <View style={s.field}><NewMark c={c} />{copy}</View> : copy;
@@ -178,6 +187,7 @@ function Tile({ block, path, form, c, list }: Context & {
   const showPencil = hover || focused || pencilFocus;
   const disabled = form.blocked || !!block.disabled;
   const busy = form.busy === path;
+  const waiting = busy && form.slowTile === block.actionId;
   const primary = block.style === 'primary';
   const danger = block.style === 'destructive';
   const label = [s.label, { color: c.muted }];
@@ -188,12 +198,13 @@ function Tile({ block, path, form, c, list }: Context & {
   const tint = filled ? c.onPrimary : danger ? c.error : c.primary;
   const activate = () => void form.press(path, block);
   const edit = block.tile!.edit;
-  const editable = !!edit && !!form.onEdit && !disabled;
+  const canEdit = !!edit && !!form.onEdit && !block.disabled && (!disabled || form.updating);
+  const editable = canEdit && !disabled;
   function change() {
     if (!editable) return;
     form.onEdit?.(block.label, edit, desktop ? () => focusMacButton(editButton.current) : undefined);
   }
-  const mouse = desktop && editable ? {
+  const mouse = desktop && canEdit ? {
     onMouseEnter: () => setHover(true),
     onMouseLeave: () => setHover(false),
   } : undefined;
@@ -217,8 +228,8 @@ function Tile({ block, path, form, c, list }: Context & {
         (filled || soft) && { minHeight: 100, paddingTop: 12, gap: 4, borderRadius: 12 },
         list && s.tileRow, list && edit && desktop && { paddingRight: 36 }, !disabled && s.hand, {
         backgroundColor: filled ? c.primary : soft ? c.selection : checked ? c.selection : c.panel,
-        borderColor: filled || busy ? c.primary : soft ? c.selection : checked ? c.primary : c.line,
-        opacity: busy ? 1 : disabled ? 0.55 : pressed ? 0.7 : 1 }]}>
+        borderColor: filled || waiting ? c.primary : soft ? c.selection : checked ? c.primary : c.line,
+        opacity: block.disabled || (disabled && !form.updating) ? 0.55 : pressed ? 0.86 : 1 }]}>
       {/* Native macOS image views otherwise intercept clicks on the artwork. */}
       {(mask || image) ? <View collapsable={false} pointerEvents="none">{mask ? <TileInk mask={mask} tint={tint} size={list ? 30 : 40} /> :
         <Image accessible={false} fadeDuration={0} resizeMode="cover" source={{ uri: 'data:image/jpeg;base64,' + image }}
@@ -229,16 +240,16 @@ function Tile({ block, path, form, c, list }: Context & {
           !list && s.center, checked && !soft && { textDecorationLine: 'line-through' }]}>{block.label}</Text>
         {detail && <Text style={[...label, filled && { color: tint }, !list && s.center]}>{detail}</Text>}
       </View>
-      {busy ? <ActivityIndicator size="small" color={tint} style={!list && s.corner} /> :
+      {waiting ? <ActivityIndicator size="small" color={tint} style={s.corner} /> :
         checked !== undefined && !filled && !soft && <View style={[s.ring, !list && s.corner, {
           borderColor: checked ? c.primary : c.muted, backgroundColor: checked ? c.primary : c.panel }]}>
           {checked && <View style={[s.check, { borderColor: c.onPrimary }]} />}
         </View>}
     </Pressable>
-    {desktop && glyph && editable && <Pressable ref={editButton} focusable accessibilityRole="button"
+    {desktop && glyph && canEdit && <Pressable ref={editButton} focusable={editable} disabled={!editable} accessibilityRole="button"
       accessibilityLabel={'Edit ' + block.label} onAccessibilityTap={change}
       onFocus={() => setPencilFocus(true)} onBlur={() => setPencilFocus(false)}
-      onPress={change} pointerEvents={showPencil ? 'auto' : 'none'}
+      onPress={change} pointerEvents={showPencil && editable ? 'auto' : 'none'}
       style={({ pressed }) => [s.edit, s.hand, list ? { right: 4, top: 13 } : { left: 2, top: 2 },
         filled && { backgroundColor: c.background, borderRadius: 14 },
         { opacity: showPencil ? (pressed ? 0.55 : 1) : 0 }]}>
@@ -255,12 +266,13 @@ function TileInk({ mask, tint, size }: { mask: string; tint: string; size: numbe
 
 function TileGrid({ block, path, form, c }: Context & { block: Extract<BotBlock, { type: 'grid' }>; path: string }) {
   const { list, setList, query, setQuery, visible } = useTileGrid(block.blocks, path);
-  const [width, setWidth] = React.useState(0);
   const { fontScale } = useWindowDimensions();
-  // Use the app pane, not the window, for compact desktop and split views.
-  const columns = list ? 1 : Math.max(1, Math.min(6, Math.floor((width + 8) / (92 * Math.max(1, fontScale) + 8))));
-  const cell = Math.floor((width + 8) / columns) - 8;
-  return <View style={s.stack} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
+  // Yoga wraps and sizes the tiles in the first layout pass, including in a
+  // split pane. Five empty slots complete the last row of up to six columns.
+  // Slots have no height or gap, so any trailing rows occupy no space.
+  const slot = [s.slot, { flexBasis: 92 * Math.max(1, fontScale) + 8 }];
+  const fill = !list && Array.from({ length: 5 }, (_, i) => <View key={i} pointerEvents="none" style={slot} />);
+  return <View style={s.stack}>
     {block.browse && <View style={s.axis}>
       <View style={[s.tools, { flex: 1, backgroundColor: c.surface }]}>
         <View style={[s.glass, { borderColor: c.muted }]}><View style={[s.handle, { backgroundColor: c.muted }]} /></View>
@@ -279,11 +291,17 @@ function TileGrid({ block, path, form, c }: Context & { block: Extract<BotBlock,
         <Text style={[s.segmentText, { color: c.primary }]}>{list ? 'Grid' : 'List'}</Text>
       </Pressable>
     </View>}
-    {visible.length ? <View style={s.wrap}>
-      {visible.map(item => <View key={item.key} style={{
-        width: cell > 0 && !form.confirming(item.path, item.button) ? cell : '100%' }}>
-        <Block block={item.button} path={item.path} form={form} c={c} list={list} />
-      </View>)}
+    {visible.length ? <View style={list ? s.tileList : s.slots}>
+      {visible.map(item => {
+        const full = !list && form.confirming(item.path, item.button);
+        return <React.Fragment key={item.key}>
+          {full && fill}
+          <View style={!list && [full ? s.fullSlot : slot, s.slotInset]}>
+            <Block block={item.button} path={item.path} form={form} c={c} list={list} />
+          </View>
+        </React.Fragment>;
+      })}
+      {fill}
     </View> : <Text accessibilityRole="alert" style={[s.label, { color: c.muted }]}>No matches in this section</Text>}
   </View>;
 }
@@ -430,16 +448,16 @@ function Segments({ block, path, form, c }: Context & { block: Extract<BotBlock,
   </View>;
 }
 
-function Section({ block, path, form, c }: Context & { block: Extract<BotBlock, { type: 'section' }>; path: string }) {
+function Section({ block, path, form, c, shelf }: Context & { shelf?: boolean; block: Extract<BotBlock, { type: 'section' }>; path: string }) {
   const [open, setOpen] = React.useState(!block.collapsed);
   return <View style={s.field}>
     <Pressable focusable accessibilityRole="button" accessibilityLabel={block.label} accessibilityState={{ expanded: open }}
       onPress={() => { form.cancel(); setOpen(!open); }}
-      style={({ pressed }) => [s.axis, s.section, s.hand, { opacity: pressed ? 0.7 : 1 }]}>
-      <Text style={[s.body, s.shrink, { fontWeight: '600', color: c.text }]}>{block.label}</Text>
+      style={({ pressed }) => [s.axis, s.section, shelf && s.shelf, s.hand, { opacity: pressed ? 0.7 : 1 }]}>
+      <Text style={[s.body, s.shrink, { fontWeight: '600', color: c.text }, shelf && s.shelfLabel]}>{block.label}</Text>
       <View style={[s.chevron, { borderColor: c.muted, transform: [{ rotate: open ? '135deg' : '45deg' }] }]} />
     </Pressable>
-    {open && <View style={s.stack}>{block.blocks.map((child, i) =>
+    {open && <View style={[s.stack, shelf && { paddingBottom: 12 }]}>{block.blocks.map((child, i) =>
       <Block key={itemKey(child, i)} block={child} path={path + '.' + i} form={form} c={c} />)}</View>}
   </View>;
 }
@@ -500,12 +518,21 @@ const s = StyleSheet.create({
   destination: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: desktop ? 24 : 40 },
   domain: { fontSize: desktop ? 12 : 13, lineHeight: desktop ? 16 : 18 },
   grow: { flexGrow: 1 },
+  shelves: { borderRadius: 14, paddingHorizontal: 12 },
+  shelf: { minHeight: desktop ? 42 : 50, paddingRight: 4 },
+  shelfLabel: { fontSize: desktop ? 14 : 15, fontWeight: '500' },
+  gridCaption: { fontSize: desktop ? 14 : 15, lineHeight: desktop ? 18 : 20, fontWeight: '600' },
   section: { minHeight: desktop ? 32 : 44, paddingRight: 6 },
   chevron: { width: 8, height: 8, borderRightWidth: 2, borderTopWidth: 2 },
   stack: { gap: 12, minWidth: 0 },
   field: { gap: 6 },
   axis: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   shrink: { flexShrink: 1 },
+  tileList: { gap: 8 },
+  slots: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -4, marginBottom: -8 },
+  slot: { flexGrow: 1, flexShrink: 1, minWidth: '16.66%', maxWidth: '100%' },
+  fullSlot: { width: '100%' },
+  slotInset: { paddingHorizontal: 4, paddingBottom: 8 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   // Let larger labels move to the next line before wrapping inside a choice.
   choice: { minWidth: 86, maxWidth: '100%', flexGrow: 1, flexShrink: 1 },

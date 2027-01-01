@@ -174,7 +174,7 @@ export function BotPage({ active, close, group, positions, keyboardManaged, ...c
     scrollEventThrottle={50}
     contentContainerStyle={[s.page, { paddingBottom: Math.max(16, bottom) }]}
     testID="bot-page" keyboardDismissMode="on-drag">
-    {(group || message || view.private) && <View style={s.row}>
+    {((group && !docked) || message || view.private) && <View style={s.row}>
       <Identity view={view} />
       {message && close && <Pressable onPress={close} style={base.action} accessibilityRole="button" accessibilityLabel="Back to chat">
         <SymbolView name="xmark" size={18} tintColor={color.muted} />
