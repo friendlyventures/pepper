@@ -34,7 +34,7 @@ export function useGroupBots(chat: ChatsProps, creating: boolean) {
   function current({ person, choice }: Review) {
     const contact = chat.contacts.find(p => p.id === person.id);
     return creating && !!chat.bots && !!contact && currentGroupBotChoice(contact, choice) &&
-      person.name === contact.name && person.bot?.operator === contact.bot?.operator &&
+      person.name === contact.name &&
       editableBotVersion(person) === editableBotVersion(contact);
   }
 
@@ -52,7 +52,7 @@ export function useGroupBots(chat: ChatsProps, creating: boolean) {
     if (!creating || !chat.bots || !canSelectGroupBot(person) || !bot?.accessRevision || !bot.groupCreationVersion) return;
     setPending({
       person: { ...person, bot: { ...bot } },
-      choice: { id: person.id, profileVersion: bot.groupCreationVersion, accessRevision: bot.accessRevision,
+      choice: { id: person.id, operator: bot.operator, profileVersion: bot.groupCreationVersion, accessRevision: bot.accessRevision,
         allowGroup: bot.groupCreation === 'approve', allowUpdates: false },
     });
   }

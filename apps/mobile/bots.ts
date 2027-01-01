@@ -68,14 +68,14 @@ export function canSelectGroupBot(person: Person) {
   const { bot } = person;
   return !!bot?.assigned && !bot.blocked && !bot.pilot && !person.deleted && !person.saved && !person.group &&
     ['new', 'connected', 'offline'].includes(bot.status) &&
-    !!bot.accessRevision && !!bot.groupCreationVersion && Number.isSafeInteger(bot.groupCreationVersion) && bot.groupCreationVersion > 0 &&
+    typeof bot.operator === 'string' && !!bot.accessRevision && !!bot.groupCreationVersion && Number.isSafeInteger(bot.groupCreationVersion) && bot.groupCreationVersion > 0 &&
     (bot.profileVersion === undefined || bot.profileVersion === bot.groupCreationVersion) &&
     (bot.groupCreation === 'allowed' || (bot.groupCreation === 'approve' && !!editableBotVersion(person)));
 }
 
 export function currentGroupBotChoice(person: Person | undefined, choice: GroupBotChoice) {
   return !!person && canSelectGroupBot(person) && choice.id === person.id &&
-    choice.allowGroup === (person.bot?.groupCreation === 'approve') &&
+    choice.operator === person.bot?.operator && choice.allowGroup === (person.bot?.groupCreation === 'approve') &&
     choice.profileVersion === person.bot?.groupCreationVersion && choice.accessRevision === person.bot?.accessRevision &&
     (choice.allowUpdates === false || (choice.allowUpdates === true && !!editableBotVersion(person)));
 }

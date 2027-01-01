@@ -40,6 +40,7 @@ export class GroupAttachmentError extends Error {
 }
 export type GroupBotChoice = {
   id: string;
+  operator: string;
   accessRevision: string;
   profileVersion: number;
   allowGroup: boolean;

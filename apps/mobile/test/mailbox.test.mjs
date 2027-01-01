@@ -2429,7 +2429,7 @@ test('creating with bots retries the same reviewed operation and never falls bac
   };
   capabilities = true;
   const { groups } = useMailbox(device, assert.fail, () => {}, {});
-  const approve = { id: bot.id, accessRevision: 'one', profileVersion: 4, allowGroup: true, allowUpdates: true };
+  const approve = { id: bot.id, operator: bot.bot.operator, accessRevision: 'one', profileVersion: 4, allowGroup: true, allowUpdates: true };
   const allowed = { ...approve, id: guest.id, allowGroup: false, allowUpdates: false };
   const selection = { requestId: 'uuid', bots: [approve, allowed] };
   await assert.rejects(groups.create([bot.id]), /Review/);
@@ -2439,7 +2439,7 @@ test('creating with bots retries the same reviewed operation and never falls bac
   assert.deepEqual(writes[0], { path: '/v1/groups', body: { action: 'createWithBots', members: [], title: 'Trip', ...selection } });
   assert.deepEqual(writes[1], writes[0]);
   for (const invalid of [{ ...allowed, allowUpdates: true }, { ...approve, allowGroup: false },
-    { ...approve, accessRevision: 'old' }, { ...approve, profileVersion: 3 }]) {
+    { ...approve, operator: 'Old operator' }, { ...approve, accessRevision: 'old' }, { ...approve, profileVersion: 3 }]) {
     await assert.rejects(groups.create([], 'Trip', undefined, { ...selection, bots: [invalid] }), /review/);
   }
   mail.applyPage(device, botPage);
