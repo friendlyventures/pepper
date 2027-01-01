@@ -137,6 +137,7 @@ function html(path, remote, downloads) {
   <link rel="stylesheet" href="${docs ? '/site/bots.css' : landing ? '/site/home.css' : '/site.css'}">
   ${!docs && !landing && !privateLink ? '<link rel="stylesheet" href="/site/pages.css">' : ''}
   <script defer${privateLink ? '' : ' blocking="render"'} src="/site.js"></script>
+  ${landing || demos.length ? '<link rel="stylesheet" href="/site/examples.css">' : ''}
   ${demos.map(name =>
     `<link rel="stylesheet" href="/site/${name}.css"><script defer src="/site/${name}.js"></script>`).join('')}
   ${docs ? '<script defer src="/site/bots.js"></script>' : ''}

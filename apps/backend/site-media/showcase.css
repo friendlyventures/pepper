@@ -25,9 +25,7 @@
 .inspect>div { position:relative; color:#fff4df; background:#262626; border-radius:16px; padding:14px 18px; margin-bottom:16px }
 .inspect b { display:block; padding-right:54px; font-size:14px; color:#ffbf8c }
 body:not([data-js]) :is(.market-choices,.market-example,.market-device,.m-palette,.market-stage>button,.market-stage>span,.reader-description) { display:none }
-.market-stage { position:relative; color:var(--p-text); display:grid; place-items:center; border-radius:26px; padding:22px 24px 46px;
-  --tint:color-mix(in srgb,var(--p-primary) 10%,transparent);
-  background-color:var(--p-surface); background-image:linear-gradient(90deg,var(--tint) 50%,transparent 50%),linear-gradient(var(--tint) 50%,transparent 50%); background-size:44px 44px }
+.market-stage { position:relative; color:var(--p-text); display:grid; place-items:center; border-radius:26px; padding:22px 24px 46px }
 .market-stage>span,#market-reset { position:absolute; bottom:0; font-size:14px; right:24px; padding:11px 0; font-weight:550 }
 #market-reset { left:24px; right:auto }
 #market-reset:hover { text-decoration:underline }
@@ -40,41 +38,9 @@ body:not([data-js]) :is(.market-choices,.market-example,.market-device,.m-palett
 .m-logo { flex:none }
 .m-status,.m-tools { justify-content:space-between; font-weight:550 }
 .m-status { margin:10px 0 12px; font-size:14px }
-.market-device progress { width:100%; display:block; height:6px; accent-color:var(--p-primary); margin-bottom:12px; appearance:none; border:none }
-.market-device progress::-webkit-progress-bar { background:var(--p-line); border-radius:12px }
-.market-device progress::-webkit-progress-value { background:var(--p-primary); border-radius:12px }
-.products { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; max-height:265px; overflow:auto; padding:4px; margin:-4px; overscroll-behavior:contain }
-.products button { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:7px 4px; min-height:120px; background:var(--p-panel); border-radius:13px; font-size:14px; font-weight:600; overflow-wrap:anywhere }
-.products button>span:last-child { min-width:0; max-width:100% }
-.products button[hidden] { display:none }
 #progress-text { display:block; margin:10px 0 7px; font-weight:550; font-size:14px }
 #find-food { flex:1; min-width:0; font-size:16px; border-radius:10px; padding:7px 12px; background:var(--p-surface); color:var(--p-text); border:0 }
 #find-food::placeholder { color:var(--p-muted) }
-.products button:hover { box-shadow:inset 0 0 0 2px var(--p-primaryHover) }
-.products button::after { content:''; position:absolute; top:9px; right:8px; width:14px; height:14px; font-size:12px; color:var(--p-onPrimary); border:1.5px solid var(--p-muted); border-radius:50% }
-.products button[aria-pressed=true] { background:var(--p-selection); color:var(--p-text) }
-.products button[aria-pressed=true]>span:last-child>span { text-decoration:line-through }
-.products button[aria-pressed=true]::after { content:'✓'; border-color:var(--p-primary); background:var(--p-primary) }
-.products button[aria-pressed=true] .produce { background-color:var(--p-muted); opacity:.72 }
-.produce,.recipe-plate {
-  background:var(--p-primary); mask:url(/site/produce.webp) var(--produce-x,0%) var(--produce-y,0%)/800% no-repeat;
-  width:48px; height:48px; display:block; flex:none;
-}
-.column-1 { --produce-x:calc(100% * 1 / 7) }
-.column-2 { --produce-x:calc(100% * 2 / 7) }
-.column-3,.recipe-plate { --produce-x:calc(100% * 3 / 7) }
-.column-4 { --produce-x:calc(100% * 4 / 7) }
-.column-5 { --produce-x:calc(100% * 5 / 7) }
-.column-6 { --produce-x:calc(100% * 6 / 7) }
-.column-7 { --produce-x:calc(100% * 7 / 7) }
-.row-1,.recipe-plate { --produce-y:calc(100% * 1 / 7) }
-.row-2 { --produce-y:calc(100% * 2 / 7) }
-.row-3 { --produce-y:calc(100% * 3 / 7) }
-.row-4 { --produce-y:calc(100% * 4 / 7) }
-.row-5 { --produce-y:calc(100% * 5 / 7) }
-.row-6 { --produce-y:calc(100% * 6 / 7) }
-.row-7 { --produce-y:calc(100% * 7 / 7) }
-.products small { display:block; font-weight:430; color:var(--p-muted); font-size:12px; min-height:16px; margin-top:1px }
 .products.compact { grid-template-columns:100% }
 .products.compact button { min-height:56px; flex-direction:row; justify-content:flex-start; padding:6px 35px 6px 10px; text-align:left; gap:10px }
 .products.compact .produce { width:44px; height:44px }

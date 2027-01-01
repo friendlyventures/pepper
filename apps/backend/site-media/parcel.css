@@ -40,25 +40,6 @@
   border-radius: 18px 18px 4px;
   font-size: 14px;
 }
-.parcel-reply, .parcel-stopped {
-  background: var(--soft);
-  width: min(100%, 312px);
-  border-radius: 20px 20px 20px 4px;
-  padding: 12px 14px;
-}
-.parcel-reply b { font-size: 14px; letter-spacing: 0 }
-.parcel-reply strong { display: block; font-size: 22px; letter-spacing: -.04em; margin-top: 8px }
-.parcel-reply small { display: block; color: var(--quiet); font-size: 13px; margin-top: 4px }
-.parcel-street { display: block; width: 100%; height: auto; border-radius: 10px; margin-top: 8px }
-.parcel-van { transform: translateX(20%) }
-.parcel-box { opacity: 0 }
-[data-stop="1"] .parcel-van { transform: translateX(46%) }
-[data-stop="2"] .parcel-van { transform: translateX(60%) }
-[data-stop="2"] .parcel-box { opacity: 1 }
-@media (prefers-reduced-motion: no-preference) {
-  .parcel-van { transition: transform .48s ease-in-out }
-  [data-stop="2"] .parcel-box { transition: opacity .24s ease .4s }
-}
 .parcel-actions:not([hidden]) { display: flex; gap: 8px; margin-top: 12px }
 .parcel-actions button { flex: 1; padding: 6px; min-height: 44px; background: var(--paper); color: var(--cool); border-radius: 11px; font-size: 14px; font-weight: 550 }
 .parcel-actions button:last-child { color: var(--accent) }

@@ -64,6 +64,12 @@ const street = `<svg class="parcel-street" viewBox="0 0 560 130" aria-hidden="tr
   </g>
 </svg>`;
 
+export const deliveryCard = `<b>UPS (sample) · •••• 3456<span hidden> · Muted</span></b>
+${street}
+<div role="status" aria-atomic="true">
+  ${journey.map(([status, detail, location], index) => `<p${index ? ' hidden' : ''}><strong>${status}</strong>${detail}<small>${location}</small></p>`).join('')}
+</div>`;
+
 export const parcel = `<section id="parcel" aria-labelledby="parcel-title">
   <div class="parcel-about">
     <h2 id="parcel-title">Track a package<br> with <em>Parcel</em></h2>
@@ -82,11 +88,7 @@ export const parcel = `<section id="parcel" aria-labelledby="parcel-title">
         </div>
         <p class="parcel-send">1Z8A3V620349273456</p>
         <div class="parcel-reply">
-          <b>UPS (sample) · •••• 3456<span hidden> · Muted</span></b>
-          ${street}
-          <div role="status" aria-atomic="true">
-            ${journey.map(([status, detail, location], index) => `<p${index ? ' hidden' : ''}><strong>${status}</strong>${detail}<small>${location}</small></p>`).join('')}
-          </div>
+          ${deliveryCard}
           <div class="parcel-actions" hidden>
             <button type="button">Mute</button>
             <button type="button">Stop tracking</button>

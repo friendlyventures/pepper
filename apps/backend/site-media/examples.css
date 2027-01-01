@@ -1,0 +1,58 @@
+/* Product details shared by the homepage and full interactive examples. */
+.market-stage {
+  --tint:color-mix(in srgb,var(--p-primary) 10%,transparent);
+  background-color:var(--p-surface);
+  background-image:linear-gradient(90deg,var(--tint) 50%,transparent 50%),linear-gradient(var(--tint) 50%,transparent 50%);
+  background-size:44px 44px;
+}
+:is(.market-device, .groceries) progress { width:100%; display:block; height:6px; accent-color:var(--p-primary); margin-bottom:12px; appearance:none; border:none }
+:is(.market-device, .groceries) progress::-webkit-progress-bar { background:var(--p-line); border-radius:12px }
+:is(.market-device, .groceries) progress::-webkit-progress-value { background:var(--p-primary); border-radius:12px }
+.products { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; max-height:265px; overflow:auto; padding:4px; margin:-4px; overscroll-behavior:contain }
+.products button { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:7px 4px; min-height:120px; background:var(--p-panel); border-radius:13px; font-size:14px; font-weight:600; overflow-wrap:anywhere }
+.products button>span:last-child { min-width:0; max-width:100% }
+.products button[hidden] { display:none }
+.products button:enabled:hover { box-shadow:inset 0 0 0 2px var(--p-primaryHover) }
+.products button::after { content:''; position:absolute; top:9px; right:8px; width:14px; height:14px; font-size:12px; color:var(--p-onPrimary); border:1.5px solid var(--p-muted); border-radius:50% }
+.products button[aria-pressed=true] { background:var(--p-selection); color:var(--p-text) }
+.products button[aria-pressed=true]>span:last-child>span { text-decoration:line-through }
+.products button[aria-pressed=true]::after { content:'✓'; border-color:var(--p-primary); background:var(--p-primary) }
+.products button[aria-pressed=true] .produce { background-color:var(--p-muted); opacity:.72 }
+.produce,.recipe-plate {
+  background:var(--p-primary); mask:url(/site/produce.webp) var(--produce-x,0%) var(--produce-y,0%)/800% no-repeat;
+  width:48px; height:48px; display:block; flex:none;
+}
+.column-1 { --produce-x:calc(100% * 1 / 7) }
+.column-2 { --produce-x:calc(100% * 2 / 7) }
+.column-3,.recipe-plate { --produce-x:calc(100% * 3 / 7) }
+.column-4 { --produce-x:calc(100% * 4 / 7) }
+.column-5 { --produce-x:calc(100% * 5 / 7) }
+.column-6 { --produce-x:calc(100% * 6 / 7) }
+.column-7 { --produce-x:calc(100% * 7 / 7) }
+.row-1,.recipe-plate { --produce-y:calc(100% * 1 / 7) }
+.row-2 { --produce-y:calc(100% * 2 / 7) }
+.row-3 { --produce-y:calc(100% * 3 / 7) }
+.row-4 { --produce-y:calc(100% * 4 / 7) }
+.row-5 { --produce-y:calc(100% * 5 / 7) }
+.row-6 { --produce-y:calc(100% * 6 / 7) }
+.row-7 { --produce-y:calc(100% * 7 / 7) }
+.products small { display:block; font-weight:430; color:var(--p-muted); font-size:12px; min-height:16px; margin-top:1px }
+.parcel-reply, .parcel-stopped {
+  background: var(--soft);
+  width: min(100%, 312px);
+  border-radius: 20px 20px 20px 4px;
+  padding: 12px 14px;
+}
+.parcel-reply b { font-size: 14px; letter-spacing: 0 }
+.parcel-reply strong { display: block; font-size: 22px; letter-spacing: -.04em; margin-top: 8px }
+.parcel-reply small { display: block; color: var(--quiet); font-size: 13px; margin-top: 4px }
+.parcel-street { display: block; width: 100%; height: auto; border-radius: 10px; margin-top: 8px }
+.parcel-van { transform: translateX(20%) }
+.parcel-box { opacity: 0 }
+[data-stop="1"] .parcel-van { transform: translateX(46%) }
+[data-stop="2"] .parcel-van { transform: translateX(60%) }
+[data-stop="2"] .parcel-box { opacity: 1 }
+@media (prefers-reduced-motion: no-preference) {
+  .parcel-van { transition: transform .48s ease-in-out }
+  [data-stop="2"] .parcel-box { transition: opacity .24s ease .4s }
+}
