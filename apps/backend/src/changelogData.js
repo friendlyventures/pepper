@@ -1,6 +1,18 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-01', id: 'ios-draft-height', builds: { ios: 'App update · Internal TestFlight 1.1.20 (39)' },
+    changes: [
+      'When you cancel an edit, the message field resizes to fit your draft and keeps the cursor in view.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'mac-composer-wrap', builds: { mac: '1.1.49' },
+    changes: [
+      'The message field grows as soon as your text wraps, keeping the first line visible.',
+    ],
+  },
+  {
     date: '2027-01-01', id: 'mac-background-delete', builds: { mac: '1.1.48' },
     changes: [
       'When you right-click a message in a background window and choose Delete, Pepper now asks for confirmation.',
