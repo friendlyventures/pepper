@@ -36,6 +36,7 @@ class PepperActionsModule : Module() {
   }
   private val shares = IncomingShare
   private val selectionShare = SelectionShare()
+  private var browser: Promise? = null
   private val context get() = requireNotNull(appContext.reactContext)
   private val pastes = mutableMapOf<Int, ImagePaste>()
 
@@ -89,6 +90,24 @@ class PepperActionsModule : Module() {
       }
     }.runOnQueue(Queues.MAIN)
     Function("uses24HourClock") { android.text.format.DateFormat.is24HourFormat(context) }
+    AsyncFunction("openInAppBrowser") { url: String, promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null || activity.isFinishing || activity.isDestroyed || browser != null ||
+        (context as? ReactContext)?.lifecycleState != LifecycleState.RESUMED || !isBrowserLink(url)) {
+        promise.reject("ERR_BROWSER", "Can’t open this link right now.", null)
+      } else if (openBrowserTab(activity, url)) {
+        browser = promise
+      } else {
+        promise.resolve(false)
+      }
+    }.runOnQueue(Queues.MAIN)
+    // A tab runs in the browser's activity. Resume on return to Pepper even
+    // when the browser was minimized or the activity changed on rotation.
+    OnActivityEntersForeground {
+      val pending = browser
+      browser = null
+      pending?.resolve(true)
+    }
     AsyncFunction("canPlayHdrVideo") Coroutine { width: Int, height: Int ->
       val display = withContext(Dispatchers.Main) { appContext.currentActivity?.window?.decorView?.display }
       withContext(Dispatchers.Default) { canPlayHdrVideo(display, width, height) }

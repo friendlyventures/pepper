@@ -10,6 +10,7 @@ public final class PepperActionsModule: Module {
   private let selectionShare = SelectionShare()
   private let documents = DocumentFiles()
   private let preview = DocumentPreview()
+  private let browser = InAppBrowser()
   private let voice = VoiceMessages()
   private var pastes = [Int: ImagePaste]()
 
@@ -85,6 +86,14 @@ public final class PepperActionsModule: Module {
         promise.resolve(self.preview.present(file, from: self.appContext?.utilities?.currentViewController()))
       }
     }
+    AsyncFunction("openInAppBrowser") { (url: String, promise: Promise) in
+      MainActor.assumeIsolated {
+        self.browser.open(url, from: self.appContext?.utilities?.currentViewController()) { opened in
+          if opened { promise.resolve(true) }
+          else { promise.reject("ERR_BROWSER", "Can’t open this link right now.") }
+        }
+      }
+    }.runOnQueue(.main)
     AsyncFunction("saveAttachment") { (name: String, jpeg: String, promise: Promise) in
       guard let data = Data(base64Encoded: jpeg) else {
         promise.reject("ERR_DOCUMENT", "File unavailable")
@@ -136,10 +145,11 @@ public final class PepperActionsModule: Module {
       try await VoiceTranscript.transcribe(VoiceWave.decode(jpeg))
     }
     OnAppEntersBackground { [voice] in voice.suspend() }
-    OnDestroy { [voice, preview] in
+    OnDestroy { [voice, preview, browser] in
       Task { await DraftMedia.shared.clear() }
       DispatchQueue.main.async {
         preview.cancel()
+        browser.cancel()
         voice.cancel()
         voice.stopPlayback()
       }
