@@ -85,3 +85,57 @@ if (typeof finder.showModal === 'function') {
     }
   });
 }
+
+const sandbox = document.querySelector('.sandbox');
+if (sandbox) {
+  const app = location.pathname === '/apps';
+  const action = sandbox.querySelector('button');
+  const [label, id] = sandbox.querySelectorAll('code b');
+  const times = ['10:20 AM', '11:40 AM', '1:00 PM'];
+  let step = 0;
+  action.disabled = false;
+  action.onclick = () => {
+    const previous = id.textContent;
+    step = (step + 1) % (app ? 2 : times.length);
+    if (app) {
+      sandbox.querySelector('[role=status] span').textContent = step ? 'You’re bringing it' : 'Unclaimed';
+      label.textContent = action.textContent = step ? 'Release task' : 'Claim task';
+      id.textContent = step ? 'tent.release' : 'tent.claim';
+    } else {
+      sandbox.querySelector('strong').textContent = times[step];
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        sandbox.querySelector('.ferry').animate([
+          {transform: 'translateX(0)'}, {transform: 'translateX(42px)', opacity: 0},
+          {transform: 'translateX(-42px)', opacity: 0}, {transform: 'translateX(0)'}
+        ], {duration: 540, easing: 'ease-in-out'});
+      }
+    }
+    sandbox.querySelector('output').textContent = 'Action received · ' + previous;
+  };
+}
+
+// A direct MP4 link remains usable without JS or dialog support.
+for (const link of document.querySelectorAll('[data-tour]')) {
+  const player = link.nextElementSibling;
+  if (!player.showModal) continue;
+  const video = player.querySelector('video');
+  link.onclick = event => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    video.poster = '/site/tour-' + link.dataset.tour + '.webp';
+    video.src = link.href;
+    player.showModal();
+    video.play().catch(() => {}); // Native controls remain available.
+  };
+  player.onclick = event => {
+    if (event.target !== player) return;
+    const rect = player.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX > rect.right ||
+        event.clientY < rect.top || event.clientY > rect.bottom) player.close();
+  };
+  player.onclose = () => {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  };
+}

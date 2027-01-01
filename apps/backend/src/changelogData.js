@@ -1,6 +1,22 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-01', id: 'mac-back-arrow',
+    builds: { mac: '1.1.56' },
+    changes: [
+      'When you swipe back on the trackpad, the arrow stays at the left edge and fades as the page slides away.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'app-tile-search',
+    builds: { ios: 'App update · Internal TestFlight 1.1.21 (40)', android: 'App update · Google Play internal 1.1.21 (30)', mac: '1.1.55', windows: '1.1.49', linux: '1.1.26' },
+    changes: [
+      'Search from the bottom of a supported app tab. Type a quantity and part of a name to find matching items.',
+      'In shopping lists, tap a filled tile to check it off. Tap it under Recently used to put it back with its quantity and notes.',
+      'Group owners see one setup invitation for each app, even after a change to posting permissions.',
+    ],
+  },
+  {
     date: '2027-01-01', id: 'shared-group-apps',
     builds: { ios: 'App update · Internal TestFlight 1.1.21 (40)', android: 'App update · Google Play internal 1.1.21 (30)', mac: '1.1.54', windows: '1.1.48', linux: '1.1.25' },
     changes: [

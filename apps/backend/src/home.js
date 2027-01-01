@@ -92,9 +92,13 @@ export const home = linux => /* HTML */ `
       </div>
     </section>
     <div class="discover in" id="discover">
+      <div class="discover-intro">
+        <h2>A group chat you can <em>build on.</em></h2>
+        <p>Ask a bot a question and it can answer in a message. Add buttons for a quick vote, or build a whole app your group can use without leaving the conversation.</p>
+      </div>
       <section aria-labelledby="app-story">
-        <h2 id="app-story"><em>Apps</em> you open</h2>
-        <p>Each app gets a full screen of its own in Pepper. It can be private or shared with a group, and it can include chat.</p>
+        <h3 id="app-story">Shared <em>apps</em></h3>
+        <p>An app is a tool that opens in a full-screen tab beside Chat. Check off a grocery and everyone sees what’s left.</p>
         <div class="market-stage">
           <div class="groceries">
             <div class="identity"><img src="/site/bot-bushel.webp" loading="lazy" width="36" height="36" alt="">Bushel <span>Example app</span></div>
@@ -110,8 +114,8 @@ export const home = linux => /* HTML */ `
         <a class="line" href="/apps">Explore Pepper Apps ${go}</a>
       </section>
       <section aria-labelledby="bot-story">
-        <h2 id="bot-story"><em>Bots</em> you message</h2>
-        <p>Bots reply with live cards and buttons right in chat. A card can update for everyone while the bot replies privately to you.</p>
+        <h3 id="bot-story">Interactive <em>bots</em></h3>
+        <p>A bot can put controls right in a message. Try the next delivery update to see a package move without filling up the chat.</p>
         <div class="delivery-stage">
           <div class="delivery" data-stop="0">
             <div class="identity"><img src="/site/bot-parcel.webp" loading="lazy" width="36" height="36" alt="">Parcel <span>Example bot</span></div>

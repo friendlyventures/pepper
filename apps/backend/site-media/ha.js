@@ -54,7 +54,7 @@
     if (speaker) {
       reply(reviewTitle, proposal);
       option('Cancel', () => finish('Cancelled', 'No change was made.'));
-      option('Apply', () => finish('Current state', 'Studio speaker · Idle · character warm'), true);
+      option('Apply', () => finish('Current state', 'Studio speaker · Warm sound'), true);
     } else {
       fan(true);
     }

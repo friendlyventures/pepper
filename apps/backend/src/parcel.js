@@ -1,3 +1,4 @@
+import { tour } from './platform.js';
 // A fictional delivery. No tracking details or provider credentials reach the browser.
 const journey = [
   ['In transit', 'Expected Friday, Jan 8', 'Tacoma, WA · Jan 6, 14:00 UTC'],
@@ -71,6 +72,7 @@ export const parcel = `<section id="parcel" aria-labelledby="parcel-title">
   <div class="parcel-about">
     <h2 id="parcel-title">Track a package<br> with <em>Parcel</em></h2>
     <p>Send a tracking number in a private chat. Parcel replies with a delivery card and keeps you posted until your package arrives.</p>
+    ${tour('parcel', 'Parcel')}
     <p>In sample mode, try <code>1Z8A3V620349273456</code> for the delivery shown here or <code>1Z8A3V620349274321</code> for a weather delay. Both numbers are fictional. Neither contacts a carrier.</p>
     <p>Parcel needs Pepper Node 1.1.17 or later. Live tracking uses EasyPost and may incur charges.</p>
     <a href="https://github.com/friendlyventures/pepper-parcel#setup">Set up Parcel ↗</a><br>

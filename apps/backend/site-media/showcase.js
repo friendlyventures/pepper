@@ -196,7 +196,7 @@
   };
   el('#market-reset').onclick = reset;
   el('#shopping-add').oninput = e => { current().draft = e.target.value; };
-  el('form').onsubmit = e => {
+  el('#shopping-add').form.onsubmit = e => {
     e.preventDefault();
     const data = current();
     const value = el('#shopping-add').value.trim();

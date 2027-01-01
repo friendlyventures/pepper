@@ -1,3 +1,4 @@
+import { tour } from './platform.js';
 // This preview never connects to a node. Product art is shared with the Bushel worker.
 const rssSource = 'https://github.com/friendlyventures/pepper-rss';
 const install = 'Install Pepper RSS from https://github.com/friendlyventures/pepper-rss on my chosen host for my Pepper node. Read AGENTS.md and use a pinned release. For a new installation, use the bundled portrait and keep access owner-only. For an existing installation, preserve its identity, name, portrait (even if blank), access, preferences and data. Guide me through private credential entry. Verify the connection, Feeds view and persistence. Show me how to open, update and stop the service.';
@@ -6,6 +7,7 @@ export const shopping = `<section id="bushel" class="bushel" aria-labelledby="bu
   <div class="market-copy">
     <h2 id="bushel-title">Meet <em>Bushel</em></h2>
     <p>Share a shopping list with your group or keep your own. Tap a tile to check off an item, or switch to Chat to add a few at once. Try it here with sample data.</p>
+    ${tour('bushel', 'Bushel')}
     <div class="market-choices" role="group" aria-label="Bushel examples">
       <button data-tab="shop" aria-pressed="true">List</button>
       <button data-tab="recipe" aria-pressed="false">Recipe</button>
@@ -82,6 +84,7 @@ export const reader = `<section id="rss" class="reader-demo" aria-labelledby="re
   <div class="reader-copy">
     <h2 id="reader-title">Pepper <em>RSS</em></h2>
     <p>Everyone gets a private reader. Your feeds, article history, New markers and alert preferences sync across your paired devices.</p>
+    ${tour('rss', 'Pepper RSS')}
     <div class="market-choices" role="group" aria-label="Preview a reader">
       <button data-reader="night" aria-pressed="true">Sam’s feeds</button>
       <button data-reader="market" aria-pressed="false">Jo’s feeds</button>
