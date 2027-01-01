@@ -1,5 +1,5 @@
 import type { ChatsProps, GroupInvite, NotificationMode, Person, mediaLabel } from '../../mobile/model';
-import type { AddressBook, ReactionAlert } from '../../mobile/pushInbox';
+import type { AddressBook, PushSnapshot, ReactionAlert } from '../../mobile/pushInbox';
 
 function text(value: string, max: number) {
   return value.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, ' ').trim()
@@ -89,6 +89,25 @@ export type Baseline = {
   lastReaction?: number;
   unreadRevision?: number;
 };
+
+// History and mute state can repaint while the next page of unread IDs
+// and quiet peers is still in flight. Only consume the history once the
+// mailbox publishes its matching counts (or a new unread revision).
+export function reconcileSnapshot(before: Baseline | null, counts: Baseline['counts'],
+  messages: AddressBook['messages'], snapshot?: PushSnapshot): ReturnType<typeof reconcile> {
+  if (before?.counts === counts &&
+      (snapshot?.unreadRevision === undefined || before.unreadRevision === snapshot.unreadRevision)) {
+    return { latest: before.latest, unreadIds: before.unreadIds ?? {}, retained: [], replaced: [], arrivals: [],
+      reports: new Map<string, AddressBook['messages'][number]>() };
+  }
+  const next = reconcile(before, counts, messages, snapshot?.unreadEdits, snapshot?.unreadIds);
+  if (snapshot?.quietPeers?.length) {
+    // Keep the full baseline even when a desktop slept through an entire mute.
+    const quiet = new Set(snapshot.quietPeers);
+    next.arrivals = next.arrivals.filter(peer => !quiet.has(peer));
+  }
+  return next;
+}
 
 // Coalesce a batch per chat. Removing the newest reaction can expose older
 // entries in the bounded window, so diffing sets alone would replay them.

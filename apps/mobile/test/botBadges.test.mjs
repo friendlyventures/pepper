@@ -54,6 +54,11 @@ test('app-only unread belongs to the row, while restoring Chat recovers the orig
   assert.deepEqual(hidden.book.appOnly, [bot.id, group.id]);
   assert.deepEqual(hidden.book.mutedApps, [bot.id]);
   assert.equal(hidden.total, 3);
+  const muted = { ...book, mutedUntil: { [group.id]: -1 } };
+  assert.equal(botBadges(muted, botUI, counts, 14).total, 3);
+  const chat = botBadges(muted, undefined, counts, 14);
+  assert.equal(chat.total, 7);
+  assert.equal(chat.unreadByPeer, counts);
   const restored = botBadges(book, undefined, counts, 14);
   assert.equal(restored.unreadByPeer, counts);
   assert.equal(restored.book, book);

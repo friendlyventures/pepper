@@ -56,6 +56,53 @@ function session(platform = 'win32') {
 const a = 'a'.repeat(64), b = 'b'.repeat(64);
 const pairing = '58274e25-73d3-4eb2-82d0-7f20dced05b7';
 
+test('catch-up waits for mute history, then resumes with the first fresh message', async () => {
+  const { reconcileSnapshot } = await import('../../shared/incoming.ts');
+  // Long histories can lack a full unread ID window. The transcript
+  // updates before the next authenticated counts and quiet list arrive.
+  const row = (sender, id) => ({ sender, id, status: 'received', createdAt: id });
+  const messages = [row(a, 1)];
+  const counts = { [a]: 150 };
+  const initial = { ...reconcileSnapshot(null, counts, messages), counts, unreadRevision: 1 };
+  messages.push(row(a, 2), row(b, 3));
+  const partial = reconcileSnapshot(initial, counts, messages, { unreadRevision: 1 });
+  assert.deepEqual(partial.arrivals, []);
+  const next = { [a]: 151, [b]: 1 };
+  const complete = reconcileSnapshot({ ...initial, ...partial }, next, messages,
+    { unreadRevision: 3, quietPeers: [a] });
+  assert.deepEqual(complete.arrivals, [b]);
+  const baseline = { ...complete, counts: next, unreadRevision: 3 };
+  assert.deepEqual(reconcileSnapshot(baseline, next, messages, { unreadRevision: 4 }).arrivals, []);
+  messages.push(row(a, 4));
+  const fresh = reconcileSnapshot(baseline, { ...next, [a]: 152 }, messages, { unreadRevision: 5 });
+  assert.deepEqual(fresh.arrivals, [a]);
+});
+
+test('a conversation mute retires messages and reactions, preserving other chats and their badge', () => {
+  const group = 'group:' + a + ':' + pairing;
+  for (const platform of ['win32', 'linux']) {
+    const { sync, arrive, toasts, win } = session(platform);
+    const update = mutedPeers => sync({ [a]: 1, [group]: 2 }, 'preview', [], { [a]: 10 }, [], { mutedPeers });
+    update([]);
+    arrive(a, pairing);
+    arrive(a, undefined, 10);
+    arrive(group, pairing, undefined, 2);
+    toasts.forEach(toast => toast.emit('show'));
+    update([a]);
+    assert.deepEqual(toasts.map(t => !!t.closed), [true, true, false]);
+    if (platform === 'linux') assert.equal(win.count, 2);
+    else assert.match(win.badge, /2 unread/);
+    // Old preview decodes finishing after the mute must stay silent.
+    arrive(a, pairing);
+    arrive(a, undefined, 10);
+    update([]);
+    assert.equal(toasts.length, 3);
+    sync({ [a]: 2, [group]: 2 }, 'preview');
+    arrive(a, pairing, undefined, 2);
+    assert.equal(toasts.length, 4);
+  }
+});
+
 test('switching to an app retires chat replies, keeps sales alerts and honors mute', () => {
   for (const platform of ['win32', 'linux']) {
     const { win, sync, arrive, toasts } = session(platform);
@@ -178,6 +225,21 @@ test('app notices independently target the live tab, respect peer reads and neve
     assert.equal(toasts.length, 2);
     assert.equal(toasts[1].options.title, 'Pepper');
     assert.equal(toasts[1].options.body, 'New update');
+    // Conversation mute covers app-only notices, without changing the tab
+    // preference, consuming unread markers, or replaying on unmute.
+    toasts[1].emit('show');
+    chat.mutedUntil = { [a]: -1 };
+    assert.equal(resolveUpdate(chat, state, state.live[0].handle), undefined);
+    notice.revision++;
+    deliver('generic');
+    assert.equal(toasts[1].closed, true);
+    chat.mutedUntil = {};
+    deliver('generic');
+    assert.equal(toasts.length, 2);
+    assert.ok(tab.alerts && notice.unread);
+    notice.revision++;
+    deliver('generic');
+    assert.equal(toasts.length, 3);
   }
 });
 

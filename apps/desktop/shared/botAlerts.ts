@@ -1,7 +1,7 @@
 import type { BotConversation, BotView } from '../../mobile/botUi';
 import type { ChatsProps, NotificationMode } from '../../mobile/model';
 
-type Inbox = Pick<ChatsProps, 'contacts' | 'botUI'>;
+type Inbox = Pick<ChatsProps, 'contacts' | 'botUI' | 'mutedUntil'>;
 type Active = { peer: string; view: string; handle: string; notice?: { id: string; revision: number } };
 
 function available(page: BotConversation) {
@@ -52,7 +52,7 @@ export type UpdateState = {
 
 export function resolveUpdate(chat: Inbox, state: UpdateState | undefined, handle: string) {
   const target = state?.live.find(t => t.handle === handle);
-  if (!target || !chat.contacts.some(p => !p.deleted && p.id === target.peer)) return;
+  if (!target || chat.mutedUntil?.[target.peer] || !chat.contacts.some(p => !p.deleted && p.id === target.peer)) return;
   const conversation = chat.botUI?.forPeer(target.peer);
   if (!conversation || conversation.loading) return;
   return matches(available(conversation), target.view, target.notice) ? target : undefined;
@@ -76,7 +76,8 @@ export function reconcileUpdates(chat: Inbox, preference: NotificationMode,
     const views = available(page);
     for (const view of views) {
       next.set(view.id, view.revision);
-      if (!old || !view.notify || preference === 'off' || (old.get(view.id) ?? 0) >= view.revision) continue;
+      // Consume muted revisions too, so unmuting can't replay them.
+      if (!old || !view.notify || chat.mutedUntil?.[person.id] || preference === 'off' || (old.get(view.id) ?? 0) >= view.revision) continue;
       const target = destination(views, view);
       if (!target) continue;
       const replacing = live.findIndex(t => t.peer === person.id && (t.notice?.id ?? t.view) === view.id);

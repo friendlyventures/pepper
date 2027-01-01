@@ -1375,6 +1375,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
               const alerts = readReactionAlerts(page.reactionAlerts);
               if (alerts) mail.rememberReactionAlerts(alerts);
               const unreadRevision = Platform.OS === 'windows' ? page.unreadRevision : undefined;
+              const quietPeers = Platform.OS === 'windows' && Array.isArray(page.quietPeers) ? page.quietPeers : undefined;
               const unreadEdits = unreadRevision !== lastEditRevision && ids ? mail.unreadEdits(ids) : undefined;
               lastEditRevision = unreadRevision;
               setPushSnapshot(previous => {
@@ -1385,7 +1386,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
                   if (prior > next || (prior === next && previous.unreadRevision === unreadRevision && previous.reactionAlerts?.length === alerts?.length &&
                       !alerts?.some((alert, i) => previous.reactionAlerts?.[i].entry !== alert.entry))) return previous;
                 }
-                return { device, inbox, reactionAlerts: alerts, unreadRevision, unreadEdits,
+                return { device, inbox, reactionAlerts: alerts, unreadRevision, unreadEdits, quietPeers,
                   unreadIds: unreadRevision === undefined ? undefined : ids };
               });
               if (validCount(page.unreadCount) && values.every(validCount)) {

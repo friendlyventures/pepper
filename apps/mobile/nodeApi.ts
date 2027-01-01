@@ -107,6 +107,7 @@ export type Page = {
   canReadEditAlerts?: boolean;
   inbox?: Inbox;
   reactionAlerts?: ReactionAlert[];
+  quietPeers?: string[];
   quickReactions?: string[];
   mutes?: { peers: Record<string, number>; ack: number; scopes?: Record<string, string> };
   pins?: PinSnapshot;
