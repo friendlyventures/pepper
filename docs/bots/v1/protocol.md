@@ -189,7 +189,7 @@ Wait for a `dm` that carries a `target`. Match its `senderId`, `target` and `own
 {"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d952","kind":"dm","owner":false,"senderId":"user2","chatId":"chat2","messageId":"msg2","target":"cnp_91df7ac1025b438fa54a9eec51ba20ad","text":"DEMO123456"}
 ```
 
-Publish a `message` view to that exact route, even for the host. Give each delivery an opaque view ID. After `published`, acknowledge the DM by event ID. Keep updates scoped to the sender and route. Use the same view ID to update in place, a new request ID for each change and the original request ID for an identical retry.
+Publish a `message` view to that exact route, even for the host. Give each delivery an opaque view ID. Acknowledge the DM by event ID after receiving `published` or after persisting the exact pending publication for reliable retry. Keep updates scoped to the sender and route. Use the same view ID to update in place, a new request ID for each change and the original request ID for an identical retry.
 
 ```json
 {"type":"ui","target":"cnp_91df7ac1025b438fa54a9eec51ba20ad","requestId":"1a879d276b062cd6d9a943f7201ebf942eca69be993a2211cca4dcb860a17f95","notify":false,"view":{"id":"delivery.1","surface":"message","title":"On the way","fallback":"In transit","blocks":[{"type":"text","text":"In transit"},{"type":"button","label":"Stop tracking","actionId":"stop"}]}}
