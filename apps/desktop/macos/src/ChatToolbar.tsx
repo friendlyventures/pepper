@@ -1,5 +1,6 @@
 import React, { useContext, useState } from 'react';
-import { Text, View } from 'react-native';
+import { ActionSheetIOS, findNodeHandle, Text, View } from 'react-native';
+import type { ChatMuteMenu } from '../../../mobile/chatMuteMenu';
 import { PresentCall, symbols } from './CallChooser';
 import type { Person } from '../../../mobile/model';
 import type { CallRecord } from '../../../mobile/calling';
@@ -12,6 +13,17 @@ import { Button, Glyph, MacPressable, s, useColors } from './ui';
 
 const { size } = chatToolbar;
 export const toolbarCircle = { width: size, height: size, borderRadius: size / 2, paddingHorizontal: 0, cursor: 'default' as const };
+
+export function showMuteOptions(anchor: React.RefObject<View | null>, menu: ChatMuteMenu,
+  tab?: { label: string; run: () => void }) {
+  const target = anchor.current;
+  if (!target) return;
+  const options = tab ? [...menu.choices, tab] : menu.choices;
+  ActionSheetIOS.showActionSheetWithOptions({
+    anchor: findNodeHandle(target) ?? undefined,
+    options: options.map(choice => choice.label),
+  }, index => { if (target === anchor.current) options[index]?.run(); });
+}
 
 export function CallButton({ peer, source = 'history', record, selecting, search }: {
   peer: Person; source?: 'profile' | 'history'; record?: CallRecord; selecting?: boolean; search?: () => void;

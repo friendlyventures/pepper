@@ -4,11 +4,13 @@ import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, FlatList, Image, NativeModules, ScrollView, StyleSheet, Text, View, type ViewToken } from 'react-native';
 
 import { avatarUri } from '../../../mobile/avatarUri';
+import { chatMuteHint } from '../../shared/chatMute';
+import { chatMuteMenu } from '../../../mobile/chatMuteMenu';
 import { useChat } from '../../../mobile/chatContext';
 import { fileAuthor, posted, profileCategories, profilePage, profilePreviewActions, profilePreviewLayout } from '../../shared/chatProfile';
 import { chatToolbar, compactChat, wideChat, type SidebarAction } from '../../shared/transcript';
 import { isCallContact } from '../../../mobile/calling';
-import { CallButton, ToolbarActions, toolbarCircle } from './ChatToolbar';
+import { CallButton, showMuteOptions, ToolbarActions, toolbarCircle } from './ChatToolbar';
 import { railWidth, sidebarWidth, type windowMode } from '../../shared/inboxLayout';
 import { useGroupConnection } from '../../shared/useGroupConnection';
 import { openLink } from '../../../mobile/links/MessageText';
@@ -248,6 +250,9 @@ export function ChatProfile({ peer, active, back, open, reduceMotion, children, 
   const presence = useProfilePresence(peer, chat);
   const limited = member === 'member';
   const direct = !limited && isCallContact(chat, peer);
+  const anchor = React.useRef<View>(null);
+  const mute = limited ? undefined : chatMuteMenu(chat, peer);
+  const muteHint = chatMuteHint(peer, !!appOnly);
   const { counts, loading } = useSharedMedia(limited ? '' : peer.id, chat);
   const editor = useBotProfileEditor(chat, peer);
   if (editor?.editing) return <BotEditor peer={peer} editor={editor} />;
@@ -261,6 +266,20 @@ export function ChatProfile({ peer, active, back, open, reduceMotion, children, 
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}>
       {!member && peer.group && <AppSettings peer={peer} active={active}/>}
       {!appOnly && !limited && <CallButton key={peer.id} peer={peer} source="profile" search={search}/>}
+      {mute && <MacPressable ref={anchor} focusable accessibilityRole="button"
+        accessibilityLabel={'Chat notifications, ' + mute.status} accessibilityHint={muteHint}
+        onPress={() => showMuteOptions(anchor, mute)} highlight={c.surface}
+        style={[s.row, { gap: 12, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 9, cursor: 'pointer' }]}>
+        <Glyph name={mute.muted ? 'bell.slash' : 'bell'} size={18} color={c.text}/>
+        <View style={[s.fill, { gap: 3 }]}>
+          <View style={[s.row, { gap: 5, flexWrap: 'wrap', justifyContent: 'space-between' }]}>
+            <Text style={{ fontSize: 14, color: c.text }}>Chat notifications</Text>
+            <Text style={{ fontSize: 13, color: c.muted }}>{mute.status}</Text>
+          </View>
+          {muteHint && <Text style={{ fontSize: 12, color: c.muted }}>{muteHint}</Text>}
+        </View>
+        <Glyph name="chevron.up.chevron.down" size={11} color={c.muted}/>
+      </MacPressable>}
       {!!page.bio && <View style={{ padding: 12, gap: 4 }}>
         <Note>Bio</Note>
         <Text selectable style={{ color: c.text, fontSize: 14, lineHeight: 19 }}>{page.bio}</Text>
