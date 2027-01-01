@@ -79,12 +79,19 @@
       "description": "Sensitive current route from accounts. Recheck it before sending.",
       "type": "string", "pattern": "^cnp_[0-9a-f]{32}$", "maxLength": 36
     },
+    "groupAppTarget": {
+      "type": "string", "pattern": "^cga_[0-9a-f]{32}$", "maxLength": 36,
+      "description": "Opaque shared tab address from groupApps. No message, alert or posting permission."
+    },
+    "groupAppLabel": {"type":"string","maxLength":80,"pattern":"\\S","description":"Trimmed, no controls, 1–80 UTF-8 bytes."},
+    "uiLine": {"type":"string","maxLength":4096,"pattern":"\\S","description":"One trimmed line, up to 4,096 UTF-8 bytes."},
     "uiSender": {"type": "string", "maxLength": 256, "pattern": "\\S"},
     "uiTarget": {
       "oneOf": [
         {"const": "owner"},
         {"$ref": "#/$defs/personalTarget"},
         {"$ref": "#/$defs/destinationId"},
+        {"$ref": "#/$defs/groupAppTarget"},
         {"type": "string", "pattern": "^cua_[a-zA-Z0-9_-]{43}$"}
       ]
     },
@@ -107,6 +114,7 @@
       "properties": {
         "requestId": {"$ref": "#/$defs/uiActionRequest"},
         "kind": {"enum": ["toast", "error", "alert"]},
+        "selectViewId": {"$ref":"#/$defs/uiViewId"},
         "text": {"$ref": "#/$defs/uiLabel"}
       }
     },
@@ -119,8 +127,10 @@
         "label": {"$ref": "#/$defs/uiLabel"},
         "field": {"$ref": "#/$defs/uiKey"},
         "submit": {"$ref": "#/$defs/uiLabel"},
-        "placeholder": {"$ref": "#/$defs/uiLabel"}
-      }
+        "placeholder": {"$ref": "#/$defs/uiLabel"},
+        "allowEmpty": {"const":true}
+      },
+      "dependentRequired": {"allowEmpty":["placeholder"]}
     },
     "uiMenuItem": {
       "type": "object",
@@ -151,6 +161,33 @@
       "type": "object",
       "not": {"properties": {"type": {"enum": ["button", "input", "toggle", "choice", "segments"]}}},
       "properties": {"blocks": {"type": "array", "items": {"$ref": "#/$defs/readOnlyTree"}}}
+    },
+    "uiQuickAdd": {
+      "type": "object",
+      "description": "ui.instances.v1. First top-level tab block only. The action submits just one field.",
+      "required": ["type", "id", "actionId", "field", "placeholder", "allowCustom", "options", "recent"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const":"quickAdd"},
+        "id": {"$ref":"#/$defs/uiKey"},
+        "actionId": {"$ref":"#/$defs/uiKey"},
+        "field": {"$ref":"#/$defs/uiKey"},
+        "placeholder": {"$ref":"#/$defs/uiLabel"},
+        "allowCustom": {"const":true},
+        "recent": {"type":"array","items":{"$ref":"#/$defs/uiLine"}},
+        "options": {
+          "type":"array",
+          "items":{
+            "type":"object","required":["label"],"additionalProperties":false,
+            "properties":{
+              "label":{"$ref":"#/$defs/uiLabel"},
+              "aliases":{"type":"array","items":{"$ref":"#/$defs/uiLabel"}},
+              "detail":{"$ref":"#/$defs/uiLabel"},
+              "value":{"$ref":"#/$defs/uiLine"}
+            }
+          }
+        }
+      }
     },
     "uiBlock": {
       "description": "Up to 128 blocks across the whole view, four levels deep. Byte limits and field uniqueness are checked separately.",
@@ -298,6 +335,27 @@
               "not": {"required": ["image", "mask"]},
               "additionalProperties": false,
               "properties": {
+                "edit": {
+                  "type": "object",
+                  "description": "ui.instances.v1 and ui.tiles.v1, tab body only. Assign a unique edit action ID. An enabled tile submits only the prompt field for this action.",
+                  "additionalProperties": false,
+                  "required": ["actionId", "prompt"],
+                  "properties": {
+                    "actionId": {"$ref": "#/$defs/uiKey"},
+                    "prompt": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["title", "label", "field", "value", "submit"],
+                      "properties": {
+                        "title": {"$ref": "#/$defs/uiLabel"},
+                        "label": {"$ref": "#/$defs/uiLabel"},
+                        "field": {"$ref": "#/$defs/uiKey"},
+                        "value": {"$ref": "#/$defs/uiLine"},
+                        "submit": {"$ref": "#/$defs/uiLabel"}
+                      }
+                    }
+                  }
+                },
                 "mask": {"type": "string", "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$", "minLength": 300, "maxLength": 3072, "description": "ui.tiles.v1. Standard padded base64. Each byte encodes a two-bit alpha level in the high bits and run length minus one in the low six bits. Runs span exactly 120 by 120 pixels in row-major order. Use instead of image."},
                 "icon": {"type": "string", "maxLength": 32, "pattern": "\\S"},
                 "detail": {"type": "string", "maxLength": 128, "pattern": "\\S"},
@@ -328,6 +386,7 @@
           "additionalProperties": false,
           "properties": {
             "type": {"const": "input"},
+            "submitActionId": {"$ref": "#/$defs/uiKey"},
             "id": {"$ref": "#/$defs/uiKey"},
             "label": {"$ref": "#/$defs/uiLabel"},
             "placeholder": {"$ref": "#/$defs/uiLabel"},
@@ -373,6 +432,39 @@
   },
   "oneOf": [
     {
+      "type":"object",
+      "required":["type","viewId","name","description"],
+      "additionalProperties":false,
+      "properties":{
+        "type":{"const":"groupApp"},
+        "viewId":{"$ref":"#/$defs/uiViewId"},
+        "name":{"$ref":"#/$defs/groupAppLabel"},
+        "description":{"type":"string","pattern":"\\S","maxLength":512},
+        "instances":{"type":"boolean"},
+        "creation":{
+          "type":"object","required":["label","placeholder","submit"],"additionalProperties":false,
+          "properties":{
+            "label":{"$ref":"#/$defs/groupAppLabel"},
+            "placeholder":{"$ref":"#/$defs/groupAppLabel"},
+            "submit":{"$ref":"#/$defs/groupAppLabel"}
+          }
+        }
+      },
+      "if":{"required":["creation"]},
+      "then":{"required":["instances"],"properties":{"instances":{"const":true}}}
+    },
+    {
+      "type":"object",
+      "required":["type","destinations"],
+      "additionalProperties":false,
+      "properties":{
+        "type":{"const":"groupApps"},
+        "destinations":{"type":"array","uniqueItems":true,"items":{"$ref":"#/$defs/groupAppTarget"}},
+        "previous":{"type":"object","propertyNames":{"$ref":"#/$defs/groupAppTarget"},"additionalProperties":{"$ref":"#/$defs/destinationId"}},
+        "initialNames":{"type":"object","propertyNames":{"$ref":"#/$defs/groupAppTarget"},"additionalProperties":{"$ref":"#/$defs/groupAppLabel"}}
+      }
+    },
+    {
       "type": "object",
       "required": [
         "type",
@@ -396,7 +488,7 @@
         "capabilities": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Request ui.v1 for views. Add ui.apps.v1 for menus, embedded images, articles and feedback. Add ui.activity.v1 for notices, segments and read cursors. Add ui.tiles.v1 to those three for tile buttons. Add ui.personal.v1 to those three for assigned local accounts, then ui.direct.v1 for DM-initiated cards. Request reactions, edit, delete, ownerVoice or ownerTimes independently on each connection. Check ready before use."
+          "description": "Request ui.v1 for views. Add ui.apps.v1 for menus, embedded images, articles and feedback. Add ui.activity.v1 for notices, segments and read cursors. Add ui.tiles.v1 to those three for tile buttons. Add ui.group.v1 or ui.instances.v1 to ui.v1 and ui.apps.v1 for approved shared apps or separate tab instances. Add ui.personal.v1 to those three for assigned local accounts, then ui.direct.v1 for DM-initiated cards. Request reactions, edit, delete, ownerVoice or ownerTimes independently on each connection. Check ready before use."
         }
       }
     },
@@ -473,7 +565,7 @@
     },
     {
       "type": "object",
-      "description": "Worker typing activity for a pending DM, echoed by the node. Expires after six seconds.",
+      "description": "Worker typing activity for a pending DM or, with typing.group.v1, a group mention or reply. The node echoes each accepted frame. Expires after six seconds.",
       "required": ["type", "eventId", "active"],
       "additionalProperties": false,
       "properties": {
@@ -829,11 +921,11 @@
       "properties": {
         "type": {"const": "appNotice"},
         "requestId": {"$ref": "#/$defs/uiRequest"},
-        "target": {"$ref": "#/$defs/uiTarget"},
+        "target": {"$ref": "#/$defs/uiTarget","not":{"$ref":"#/$defs/groupAppTarget"}},
         "viewId": {"$ref": "#/$defs/uiViewId"},
         "text": {"$ref": "#/$defs/uiLabel"},
         "notify": {"type": "boolean"},
-        "feedback": {"$ref": "#/$defs/uiFeedback"}
+        "feedback": {"$ref": "#/$defs/uiFeedback","not":{"required":["selectViewId"]}}
       },
       "if": {"required": ["feedback"]},
       "then": {"properties": {"target": {"not": {"$ref": "#/$defs/destinationId"}}}},
@@ -851,7 +943,8 @@
         "viewId": {"$ref": "#/$defs/uiViewId"}
       },
       "if": {"properties": {"target": {"$ref": "#/$defs/personalTarget"}}},
-      "then": {"properties": {"surface": {"enum": ["tab", "message"]}}}
+      "then": {"properties": {"surface": {"enum": ["tab", "message"]}}},
+      "else": {"if":{"properties":{"target":{"$ref":"#/$defs/groupAppTarget"}}},"then":{"properties":{"surface":{"const":"tab"}}}}
     },
     {
       "type": "object",
@@ -871,7 +964,13 @@
             "surface": {"$ref": "#/$defs/uiSurface"},
             "title": {"$ref": "#/$defs/uiLabel"},
             "fallback": {"type": "string", "maxLength": 4096, "pattern": "\\S"},
-            "blocks": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/uiBlock"}},
+            "instanceOf": {"$ref":"#/$defs/uiViewId"},
+            "feedbackOnly": {"const":true},
+            "blocks": {
+              "type":"array","minItems":1,"maxItems":128,
+              "prefixItems":[{"oneOf":[{"$ref":"#/$defs/uiBlock"},{"$ref":"#/$defs/uiQuickAdd"}]}],
+              "items":{"$ref":"#/$defs/uiBlock"}
+            },
             "menu": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/$defs/uiMenuItem"}},
             "feedback": {"$ref": "#/$defs/uiFeedback"},
             "open": {"type": "boolean"},
@@ -882,6 +981,26 @@
         "notify": {"type": "boolean"}
       },
       "allOf": [
+        {
+          "if":{"properties":{"target":{"$ref":"#/$defs/groupAppTarget"}}},
+          "then":{"properties":{"notify":{"const":false},"view":{"properties":{"surface":{"const":"tab"}},"not":{"anyOf":[{"required":["appOnly"]},{"required":["archive"]},{"required":["feedback"]},{"required":["open"]}]}}}}
+        },
+        {
+          "if":{"properties":{"view":{"required":["feedbackOnly"]}}},
+          "then":{"properties":{
+            "target":{"pattern":"^cua_"},"notify":{"const":false},
+            "view":{"required":["feedback"],"not":{"anyOf":[{"required":["open"]},{"required":["menu"]}]},
+              "properties":{"surface":{"const":"keyboard"},"blocks":{"maxItems":1,"items":{"properties":{"type":{"const":"text"}}}}}}
+          }}
+        },
+        {
+          "if":{"properties":{"view":{"anyOf":[{"required":["instanceOf"]},{"properties":{"blocks":{"contains":{"$ref":"#/$defs/uiQuickAdd"}}}}]}}},
+          "then":{"properties":{"view":{"properties":{"surface":{"const":"tab"}}}}}
+        },
+        {
+          "if":{"properties":{"view":{"required":["instanceOf"]}}},
+          "then":{"properties":{"target":{"not":{"$ref":"#/$defs/destinationId"}}}}
+        },
         {
           "if": {"properties": {"target": {"$ref": "#/$defs/personalTarget"}}},
           "then": {"properties": {"view": {"properties": {"surface": {"enum": ["tab", "message"]}}, "not": {"anyOf": [{"required": ["open"]}, {"required": ["archive"]}]}}}}
@@ -923,7 +1042,7 @@
       "properties": {
         "type": {"const": "rejected"},
         "requestId": {"$ref": "#/$defs/uiRequest"},
-        "code": {"enum": ["invalid", "forbidden"]}
+        "code": {"enum": ["invalid", "forbidden", "capacity"]}
       }
     },
     {
@@ -958,7 +1077,7 @@
         "eventId": {"$ref": "#/$defs/eventId"},
         "owner": {"type": "boolean"},
         "senderId": {"$ref": "#/$defs/uiSender"},
-        "target": {"$ref": "#/$defs/personalTarget"},
+        "target": {"oneOf":[{"$ref":"#/$defs/personalTarget"},{"$ref":"#/$defs/groupAppTarget"}]},
         "chatId": {"type": "string", "maxLength": 256, "pattern": "\\S"},
         "viewId": {"$ref": "#/$defs/uiViewId"},
         "surface": {"$ref": "#/$defs/uiSurface"},
@@ -970,12 +1089,23 @@
           "additionalProperties": {"type": "string", "maxLength": 4096}
         },
         "actorGrant": {"type": "string", "pattern": "^cua_[a-zA-Z0-9_-]{43}$"},
-        "destinationId": {"$ref": "#/$defs/destinationId"}
+        "destinationId": {"oneOf":[{"$ref":"#/$defs/destinationId"},{"$ref":"#/$defs/groupAppTarget"}]}
       },
       "dependentSchemas": {
         "createdMs": {"properties": {"owner": {"const": true}}}
       },
-      "if": {"required": ["target"]},
+      "allOf":[
+        {
+          "if":{"anyOf":[
+            {"required":["target"],"properties":{"target":{"$ref":"#/$defs/groupAppTarget"}}},
+            {"required":["destinationId"],"properties":{"destinationId":{"$ref":"#/$defs/groupAppTarget"}}}
+          ]},
+          "then":{"required":["requestId","actorGrant","target","destinationId"],
+            "properties":{"owner":{"const":false},"surface":{"enum":["tab","keyboard"]},
+              "target":{"$ref":"#/$defs/groupAppTarget"},"destinationId":{"$ref":"#/$defs/groupAppTarget"}}}
+        }
+      ],
+      "if": {"required": ["target"],"properties":{"target":{"$ref":"#/$defs/personalTarget"}}},
       "then": {
         "required": ["requestId"],
         "not": {"anyOf": [{"required": ["actorGrant"]}, {"required": ["destinationId"]}]}

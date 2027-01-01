@@ -29,6 +29,8 @@ pub(crate) enum Action {
         after: i64,
     },
     CreateWithBots(super::groups::creation::CreateWithBots),
+    AddBot(super::groups::addition::AddBot),
+    SetupGroupApp(super::bot_ui::group_apps::Setup),
     Create {
         members: Vec<EndpointId>,
         title: Option<String>,
@@ -41,6 +43,12 @@ pub(crate) enum Action {
     Rename {
         group: String,
         title: String,
+    },
+    UseBotPhoto {
+        group: String,
+        id: EndpointId,
+        bot_addition_revision: String,
+        photo_revision: String,
     },
     SetPhoto {
         group: String,
@@ -259,7 +267,7 @@ fn summaries(db: &Connection, local: EndpointId, only: Option<&str>) -> Result<V
         }
     }
     let mut bots=db.prepare_cached(
-        "SELECT b.group_id,b.id,b.name,b.operator,b.description,b.status,coalesce(p.assigned,0),coalesce(p.blocked,0)
+        "SELECT b.group_id,b.id,b.name,b.operator,b.description,b.status,coalesce(p.assigned,0),coalesce(p.blocked,0),b.photo IS NOT NULL AND b.status NOT IN ('paused','removed')
          FROM group_bots b LEFT JOIN bot_contacts p ON b.id=p.id WHERE b.active AND (?1 IS NULL OR b.group_id=?1) ORDER BY b.group_id,b.rowid")?;
     let mut rows = bots.query([only])?;
     while let Some(row) = rows.next()? {
@@ -272,10 +280,12 @@ fn summaries(db: &Connection, local: EndpointId, only: Option<&str>) -> Result<V
                 id,
                 name: row.get(2)?,
             });
-            result[idx].bots.push((id,json!({
+            let mut details = json!({
                 "operator":row.get_ref(3)?.as_str()?, "description":row.get_ref(4)?.as_str()?,
                 "status":row.get_ref(5)?.as_str()?, "assigned":row.get::<_,bool>(6)?, "blocked":row.get::<_,bool>(7)?
-            })));
+            });
+            details["canUseGroupPhoto"] = json!(row.get::<_, bool>(8)?);
+            result[idx].bots.push((id, details));
         }
     }
     Ok(result)
@@ -389,6 +399,7 @@ impl Shared {
             &action,
             Action::Add { .. }
                 | Action::CreateWithBots(_)
+                | Action::AddBot(_)
                 | Action::Reaction {
                     target: Target::Caption,
                     ..
@@ -406,6 +417,15 @@ impl Shared {
                 .await?;
             let fallback = if matches!(action, Action::Send { .. }) {
                 self.needs_jpeg_fallback(peers.clone(), capability).await?
+            } else if matches!(action, Action::AddBot(_)) {
+                if !peers.is_empty() {
+                    self.probe
+                        .as_ref()
+                        .ok_or(Denied::GroupBotUnreachable)?
+                        .check_bot_review(peers.clone(), capability)
+                        .await?;
+                }
+                false
             } else {
                 // A new member must understand the actual signed history.
                 self.require_capability(peers.clone(), capability).await?;
@@ -418,7 +438,8 @@ impl Shared {
                     // Another paired retry can have committed the receipt
                     // while we were probing. It now needs no network work.
                     ensure!(
-                        (matches!(action, Action::CreateWithBots(_)) && current.0.is_empty())
+                        (matches!(action, Action::CreateWithBots(_) | Action::AddBot(_))
+                            && current.0.is_empty())
                             || current == (peers, capability),
                         capability.unavailable()
                     );
@@ -496,6 +517,7 @@ impl Store {
                 Ok((peers, Capability::CaptionReactions))
             }
             Action::CreateWithBots(req) => req.requirements(self),
+            Action::AddBot(req) => req.requirements(self),
             Action::Add { group, members } => {
                 self.owner(group)?;
                 let capability = if self.group_has_large_video(group)? {
@@ -705,10 +727,22 @@ impl Store {
                     && let Some((grant, destination)) = self.posting_seat(&chat.id, *id)?
                 {
                     profile["posting"] = json!({"grant":grant,"destinationId":destination});
+                    if let Some(app) = self.group_app_details(*id, Some(grant))? {
+                        profile["groupApp"] = app;
+                    }
                 }
             }
         }
         let mut rendered = chat.group(local);
+        if !chat.bots.is_empty() {
+            rendered["group"]["photoRevision"] = json!(self.group_photo_revision(&chat.id)?);
+            if let Some(id) = self.group_photo_source(&chat.id)? {
+                rendered["group"]["photoBot"] = json!(id);
+            }
+        }
+        if chat.creator == local || !chat.bots.is_empty() {
+            rendered["group"]["botAdditionRevision"] = json!(self.bot_addition_revision(&chat.id)?);
+        }
         if !chat.bots.is_empty() {
             rendered["group"]["botAccessRevision"] =
                 json!(self.group_bot_revision(&chat.id, local)?);
@@ -734,6 +768,8 @@ impl Store {
                 )?;
             }
             Action::Sync { after } => return self.group_sync(token, after),
+            Action::AddBot(req) => return req.commit(self),
+            Action::SetupGroupApp(req) => return self.setup_group_app(req),
             Action::CreateWithBots(req) => {
                 let id = req.commit(self)?;
                 let chat = summaries(&self.db, self.account.id, Some(&id))?
@@ -751,10 +787,16 @@ impl Store {
                 let chat = summaries(&self.db, self.account.id, Some(&id))?
                     .pop()
                     .ok_or(Denied::Invalid)?;
-                return Ok(chat.group(self.account.id));
+                return self.render_group(chat);
             }
             Action::Respond { group, accept } => self.respond_group(&group, accept)?,
             Action::Rename { group, title } => self.rename_group(&group, &title)?,
+            Action::UseBotPhoto {
+                group,
+                id,
+                bot_addition_revision,
+                photo_revision,
+            } => self.use_bot_photo(&group, id, &bot_addition_revision, &photo_revision)?,
             Action::SetPhoto { group, photo } => self.set_group_photo(&group, photo)?,
             Action::Photo { group } => {
                 let (photo, version) = self.group_photo(&group)?;
@@ -764,7 +806,12 @@ impl Store {
                 ensure!((1..10).contains(&members.len()), Denied::Invalid);
                 self.add_group(&group, &members)?
             }
-            Action::Remove { group, member } => self.remove_group(&group, member)?,
+            Action::Remove { group, member } => {
+                self.remove_group(&group, member)?;
+                if let Some(hub) = &self.bots {
+                    hub.notify_bots();
+                }
+            }
             Action::Leave { group } => self.leave_group(&group)?,
             Action::Send {
                 group,

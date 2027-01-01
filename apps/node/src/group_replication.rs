@@ -89,6 +89,8 @@ pub(crate) enum Summary {
         ui_activity: bool,
         #[serde(default)]
         ui_tiles: bool,
+        #[serde(default)]
+        ui_instances: bool,
         // Signed edit records reject unknown fields. Only include the
         // optional alert when the recipient explicitly understands it.
         #[serde(default)]
@@ -97,6 +99,11 @@ pub(crate) enum Summary {
         // immutable group stream that those peers must be able to parse.
         #[serde(default)]
         avatar: Option<avatar::Stamp>,
+        // Signed avatar bodies on earlier nodes reject unknown fields.
+        // Nil requests repair after a legacy relay or upgrade. Otherwise the
+        // grant breaks ties when different members choose identical photos.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar_source: Option<Uuid>,
     },
 }
 #[derive(Serialize, Deserialize, Clone)]
@@ -418,6 +425,7 @@ impl Store {
             ui_apps: true,
             ui_activity: true,
             ui_tiles: true,
+            ui_instances: true,
             ui_app_only: if state == "joined" && !profiles.is_empty() && key_creator(g)? == peer {
                 Some(self.ui_version(g)?)
             } else {
@@ -434,6 +442,7 @@ impl Store {
                 None
             },
             avatar: Some(avatar::stamp(&self.db, g)?),
+            avatar_source: Some(self.avatar_grant(g)?),
             revision,
             head,
             tips,
@@ -469,8 +478,10 @@ impl Store {
             ui_apps,
             ui_activity,
             ui_tiles,
+            ui_instances,
             bot_edit_alerts,
             avatar,
+            avatar_source,
             revision,
             head,
             tips,
@@ -573,7 +584,8 @@ impl Store {
         // original author has since left. Never go beyond a signed departure.
         let mut bytes = 256;
         if let Some(remote) = avatar
-            && let Some(snapshot) = self.avatar_for(g, head, remote, png_avatars.is_some())?
+            && let Some(snapshot) =
+                self.avatar_for(g, head, remote, png_avatars.is_some(), avatar_source)?
         {
             bytes += serde_json::to_vec(&snapshot)?.len() + 10;
             batch.avatar = Some(snapshot);
@@ -716,6 +728,7 @@ impl Store {
                 ui_apps,
                 ui_activity && ui_apps,
                 ui_tiles,
+                ui_instances && ui_apps,
             )?
         {
             if batch.posts.is_empty() && batch.avatar.is_none() && batch.bot_edits.is_empty() {
@@ -830,11 +843,13 @@ impl Store {
                     && batch.profiles.is_empty()
             );
             self.install(g, &batch.rosters)?;
+            self.refresh_bot_avatars(Some(g))?;
         } else {
             self.receive_profiles(g, peer, batch.profiles)?;
             if let Some(snapshot) = batch.avatar {
                 self.accept_avatar(g, head, peer, snapshot)?;
             }
+            self.refresh_bot_avatars(Some(g))?;
             ensure!(batch.posts.len() <= PAGE_SIZE);
             ensure!(batch.proofs.len() <= batch.posts.len());
             for proof in &batch.proofs {

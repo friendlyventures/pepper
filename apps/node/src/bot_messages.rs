@@ -1,6 +1,8 @@
 //! Bots live outside peers. Their queue contains references into this
 //! account's archive, never an independent copy of a private conversation.
 use super::*;
+#[path = "group_bot_typing.rs"]
+pub(super) mod group_progress;
 use std::{
     sync::{OnceLock, Weak},
     time::Instant,
@@ -141,6 +143,8 @@ pub struct BotContact {
         skip_serializing_if = "Option::is_none"
     )]
     group_creation_version: Option<i64>,
+    #[serde(rename = "groupApp", skip_serializing_if = "Option::is_none")]
+    group_app: Option<serde_json::Value>,
 }
 
 impl Store {
@@ -330,6 +334,11 @@ impl Store {
                     profile_version,
                     group_creation,
                     group_creation_version: group_creation.and(row.get(8)?),
+                    group_app: if profile_version.is_some() && group_creation.is_some() {
+                        self.group_app_details(id, None)?
+                    } else {
+                        None
+                    },
                 }),
             });
         }
@@ -346,6 +355,7 @@ impl Store {
         let me = self.account.id;
         if me == hub.owner() {
             hub.finish_initial_bots(&self.db)?;
+            hub.finish_pending_seats(&self.db)?;
         }
         let profiles = hub.profiles(me)?;
         let tx = self.db.unchecked_transaction()?;
@@ -609,7 +619,7 @@ pub(super) fn enqueue_group(
     Ok(())
 }
 
-// Each in-flight DM has its own lifetime, even when a worker reconnects
+// Each in-flight message has its own lifetime, even when a worker reconnects
 // to the same event. Dropping the transport wakes clients immediately,
 // without leaving a disconnect task that could cancel the next lease.
 #[derive(Default)]
@@ -617,6 +627,11 @@ pub(crate) struct ActivityLease(OnceLock<tokio::sync::watch::Sender<u64>>);
 
 impl Drop for ActivityLease {
     fn drop(&mut self) {
+        self.wake();
+    }
+}
+impl ActivityLease {
+    pub(crate) fn wake(&self) {
         if let Some(wake) = self.0.get() {
             wake.send_modify(|rev| *rev = rev.wrapping_add(1));
         }

@@ -127,7 +127,7 @@ Each account has its own pages, read progress and notification settings. Devices
 
 ### Limit access to a hosted bot
 
-Open **Manage node → Bots**, select a bot you host and choose **Edit access**. Only the hosting node owner can change these limits through a private setup session. The bot token cannot change them. Defaults preserve existing behavior. Turning a setting on still requires the corresponding contact or group permission.
+Open **Manage node → Bots**, select a bot you host and choose **Edit access**. Use a private setup session as the hosting node owner to edit the general policy. From a paired device, that owner can also approve a bot for one group while adding it. The bot token cannot change these limits. Defaults preserve existing behavior. Turning a setting on still requires the corresponding contact or group permission.
 
 - **Direct messages** lets the bot receive and reply to private messages.
 - **Owner alerts** lets it send you private updates independently of direct messages.
@@ -160,9 +160,11 @@ A worker can opt in to receiving photos with `ownerPhotos` at sign-in. The hosti
 
 ### Optional group access and updates
 
-On Pepper Node 1.1.19 or later, choose **Bots and apps** in **New group** in an updated client. Name the group if you are starting with bots alone. If you own the node and the bot needs group access, you can approve just this new group. **No groups** becomes **Selected groups** and earlier selections stay in place. Other accounts can invite only assigned bots that already allow all groups. **Allow updates** is a separate choice for a bot you host. Adding a bot keeps Chat visible and leaves its app tab off.
+On Pepper Node 1.1.19 or later, choose **Bots and apps** in **New group** in an updated client. Name the group if you are starting with bots alone. If you own the node and the bot needs group access, you can approve just this new group. **No groups** becomes **Selected groups** and earlier selections stay in place. Other accounts can invite only assigned bots that already allow all groups. **Allow updates** is a separate choice for a bot you host. Adding a bot keeps Chat visible. A shared app starts only if you explicitly choose it.
 
-To invite a bot, upgrade all participating nodes for group bot support. A group owner can select a bot from their contacts in **Add members**. The bot can respond to mentions and replies by default. Workers can opt in to receive reactions to the bot’s own messages, including standalone posts. This grants no reply permission. Adding it to a group doesn't add it to everyone's contacts.
+For an existing group you own, open **Add members** and choose the bot or app from your contacts. On updated nodes and clients, you can approve access for just this group if you also host the bot. Earlier selections and other permissions stay in place. Choose **Allow updates** separately if the bot needs to post on its own. Other owners can invite an assigned bot only if its host allows all groups. The nodes of members and pending invitees must be online and support the requested permissions.
+
+The bot can respond to mentions and replies by default. Workers can opt in to receive reactions to the bot’s own messages, including standalone posts. This grants no reply permission. Adding it to a group doesn't add it to everyone's contacts.
 
 You can let a bot post without a mention or reply before the worker connects. Open **Manage node → Bots** and choose a bot you host. Add it to your contacts if needed, then use **Groups** to create a private group or choose one you own. Add the bot and confirm **Allow updates** separately. Every participating node, including those of pending invitees, must support group posts.
 
@@ -173,6 +175,34 @@ An incoming group mention or reply can include `event.destinationId` only if the
 To change permission in the app, open the group's member list and select the bot. **Stop updates** retires that destination permanently. After re-enabling or re-adding the bot, use the new destination only for new posts. Keep queued retries bound to their original destination.
 
 Owner setup tooling can invite the first trusted human contact to a group created here. Send the exact bot ID, group ID, current membership grant, destination ID and contact ID as `{id, group, grant, destinationId, contactId}` to `POST /admin/invite-group-contact` using the authenticated private setup session. If the peer cannot confirm group post support, no invitation is sent. Explicitly submit the same fields to `POST /admin/queue-group-contact` to wait up to seven days. The response gives a request ID and expiry in Unix milliseconds. The owner can see and cancel the wait under **Groups**. The node sends a regular invitation only after confirming support, with the original deadline. The contact still needs to accept. No group content is sent during the wait.
+
+### Shared group apps
+
+If you own both the group and the local bot, you can choose its shared app when adding it. For a bot already in the group, open its member profile and review the app there. Chat alone leaves the app off. Choosing the app lets the worker publish its shared tabs to the whole group. A worker that supports several lists can give each one its own tab. People in the group can interact through the tabs without receiving a personal assignment. Neither choice enables standalone posts, notifications or App only mode. Those have separate controls. Turning off the app removes its tabs and invalidates pending interactions. The worker may retain data already received.
+
+Request `ui.v1`, `ui.apps.v1` and `ui.group.v1` in worker authentication. For a family of tabs also request `ui.instances.v1`. Only send the following frame if the node echoes `ui.group.v1` in `ready`. Send it once, within ten seconds. Omit `instances` for a single fixed tab or if the node did not echo `ui.instances.v1`. The view ID follows normal tab rules. The trimmed name and description allow up to 80 and 512 UTF-8 bytes respectively.
+
+```json
+{"type":"groupApp","viewId":"list","name":"Lists","description":"Keep shared lists together.","instances":true}
+```
+
+To name the first list during setup, add `"creation":{"label":"List name","placeholder":"Groceries","submit":"Create shared list"}` to an instance declaration. Each string takes 1–80 trimmed UTF-8 bytes. When setup offers these fields, the device can send an optional `initialName` with its approval. A confirmed empty string accepts the placeholder. Omission leaves naming to the app. The node returns a map of destinations to submitted names in `groupApps.initialNames`. Use each name once, only for a fresh installation. Existing tabs retain their data and name.
+
+The node answers with a complete `{"type":"groupApps","destinations":[]}` snapshot and replaces it whenever authorized destinations change. Reconnect with the identical declaration to resume. Changing or removing the declaration retires its grants. The snapshot contains only opaque `cga_` destinations and, during migration, an optional `previous` map from each new address to its still-active `cng_` predecessor. Migrate worker data idempotently before republishing. An explicit setup can adopt a pending or approved tab of the same bot, seat and view ID in place. Turn off an active App only mode first. The posting permission remains independent. An address that disappears is no longer authorized.
+
+Publish a quiet `ui` tab with the declared `view.id`. Single tabs use the declared name as title. Instance titles can change. Give additional tabs their own stable IDs and `instanceOf` set to the declared ID. Use the same convention on a personal target. Withdrawing any instance archives that tab alone. Withdrawing a single fixed tab retires its grant. Each audience supports at most eight controls totaling 150 KiB and each view up to 48 KiB. Workers negotiating instances receive rejection code `capacity` for the combined limit. The shared address supports neither chat posts nor app notices.
+
+With both `ui.tiles.v1` and `ui.instances.v1`, a tile button in the tab body may offer `tile.edit`. Its unique action submits exactly one named field, independent of the page form. The prompt requires `title`, `label`, `field`, `value` and `submit`. Use a trimmed nonempty line of at most 4,096 UTF-8 bytes for both the starting value and the submission. Older peers retain the tap action without editing.
+
+With `ui.instances.v1`, a tab can start with a local search and entry control. Only the committed value goes to the worker, under the specified field and action. A choice sends its optional `value` or its label. Recent choices send their exact string. Input must be a nonempty trimmed line of at most 4,096 UTF-8 bytes. Older group peers receive the tab fallback in place of this control.
+
+```json
+{"type":"quickAdd","id":"find","field":"item","actionId":"add","placeholder":"Search or add","allowCustom":true,"options":[{"label":"Milk","aliases":["dairy"],"detail":"One bottle"}],"recent":["Oats"]}
+```
+
+An optional top-level input can use `submitActionId` to submit its named button on Return. Only a direct, enabled button without a confirmation or destructive style can be the target. To accept the placeholder on a menu prompt use `allowEmpty:true` and a placeholder. The worker receives an explicit empty string when the user confirms an empty prompt.
+
+Shared action events include the actual `viewId`, the shared address in `target` and `destinationId`, and a private `actorGrant`. Use that grant only for a private keyboard. For temporary feedback publish a quiet keyboard with `feedbackOnly:true`, a single text block, no open request, and the original action's `requestId` in `feedback`. Feedback expires after one minute. To open a newly created tab only on the initiating device, publish it first, then include its exact `selectViewId` in private feedback for the same bot and destination. Devices must match the originating request. Personal actions can use feedback on the personal tab.
 
 ### Share or import a contact
 
@@ -244,6 +274,8 @@ A pending invitation alone gives no access to photos or bios. Once a node learns
 ## Group photos
 
 Any joined member can change the group photo or remove it to restore the member collage. New members receive the current photo when they join. Older nodes can still exchange messages and pick up the photo after upgrading. Changes to the photo do not create messages or unread counts.
+
+A joined member can also choose to follow the portrait of a bot in the group. Compatible nodes follow future portrait changes for that exact membership. Older peers see the current photo. Replacing or clearing the group photo stops following. Removing the bot ends the link even if someone adds the same bot again. Choosing a portrait gives the bot no new access.
 
 ## Saved Messages
 
@@ -390,8 +422,11 @@ JSON requests and responses. Send `Content-Type: application/json` with POST and
 | `POST /v1/messages/edit` | When sync reports `canEdit`, send `{id,body,expectedEditedAt}` with the last known `editedAt` or zero for an unedited message. Only a photo caption can be empty. Returns `{message}`. A stale edit returns 409 unless the requested text already matches |
 | `POST /v1/messages/delete` | When sync reports `canDelete`, send `{sender,id,scope}`. The scope is `me` or `everyone`. Returns `{ok:true}` |
 | `POST /v1/groups` with `action:"createWithBots"` | Send a fresh UUID `requestId`, human `members`, optional `photo`, a `title` (required without humans), and one or more `bots`. Each entry includes `id`, `operator`, `accessRevision`, `profileVersion` from `bot.groupCreationVersion`, `allowGroup` and `allowUpdates`. A contact with `bot.groupCreation` set to `approve` requires explicit approval and `allowGroup:true`. For `allowed`, send `false`. Omit ineligible contacts. Only the hosting owner can choose `allowUpdates:true`. Retry an unchanged request with its original ID to get the current group without repeating invitations or restoring revoked permissions. |
+| `POST /v1/groups` with `action:"addBot"` | When the creator’s group snapshot includes `group.botAdditionRevision`, send `group` (the ID), that `botAdditionRevision`, a fresh UUID `requestId` and one `bot` with the same fields and consent rules as an entry in `createWithBots`. Retry an unchanged request with the same ID. The response includes `ok:true` and `botAccessRevision`. Refresh and review again on 412. A 428 requires approval, 403 denies authority, 422 means a peer needs an update and 503 means a peer could not be reached. |
+| `POST /v1/groups` with `action:"setupGroupApp"` | For an existing seat, send `group`, bot `id`, the current `posting.grant`, `botAdditionRevision`, `groupApp` equal to the reviewed member's `bot.groupApp.revision`, a fresh UUID `requestId` and `enabled`. Retry unchanged with the same ID. To opt in during `createWithBots` or `addBot`, include `groupApp` on the chosen bot using the contact's declaration revision instead. Omit the field for chat alone. Refresh stale reviews. Older nodes omit the declaration and reject the new action. |
 | `POST /v1/groups` with `action:"delete"` | Include `group`, `sender`, `id` and `scope`. Only the message author or group creator can request `everyone`. Returns `{ok:true}` |
 | `POST /v1/groups` with `action:"setPhoto"` | Include `group` and `photo`, a base64 portrait (same format as `/v1/profile`), or explicit `null` to remove it. Returns `{ok:true}` |
+| `POST /v1/groups` with `action:"useBotPhoto"` | When a joined group has a member with `bot.canUseGroupPhoto`, send `group`, that member's `id`, and the current group's `photoRevision` and `botAdditionRevision`. Group sync returns `group.photoBot` while following. Refresh the roster and photo on a stale response. |
 | `POST /v1/groups` with `action:"photo"` | Include `group` to fetch `{photo,version}`. Group sync exposes only `group.photoVersion`, an opaque cache key. Zero restores the default avatar. An absent key indicates an older node. |
 | `POST /v1/image` | `{sender,id}` returns `{jpeg}` for an attachment in the authorized account’s archive, or 404 if none exists |
 | `POST /v1/file-preview` | When sync advertises `supportsVoiceWaveforms`, `{sender,id,group?,voice:true}` returns `{waveform}` with 48 levels from 0 to 255 for a visible voice message. This read does not mark it as heard or download the audio. |

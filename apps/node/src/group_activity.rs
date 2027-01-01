@@ -304,6 +304,7 @@ impl Store {
                 *latest = (*latest).max(ms);
             }
         }
+        self.append_group_bot_typing(&mut groups);
         Ok(groups)
     }
 

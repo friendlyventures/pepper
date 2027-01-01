@@ -6,6 +6,10 @@ use iroh_relay::server::{RelayConfig, Server, ServerConfig};
 use pepper_relays::Relays;
 use tokio::time::{Duration, timeout};
 
+#[path = "group_avatar_tests.rs"]
+mod group_avatar;
+#[path = "group_bot_addition_tests.rs"]
+mod group_bot_addition;
 #[path = "group_contact_tests.rs"]
 mod group_contacts;
 #[path = "group_voice_tests.rs"]
@@ -4052,5 +4056,85 @@ fn interrupted_group_creation_cannot_extend_authority_on_restart() -> Result<()>
     owner.sync_bots()?;
     assert_eq!(hub.access(bot)?.groups, [keep]);
     assert!(owner.joined(&id).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn group_bot_typing_expires_with_the_pending_event_and_lease() -> Result<()> {
+    use serde_json::{from_value, json};
+    use std::sync::Arc;
+    let root = tempfile::tempdir()?;
+    let mut owner = Store::open(&root.path().join("owner"), Some("Owner"))?;
+    let (hub, session) = test_group_bot(&mut owner, root.path())?;
+    let (bot, generation) = (session.id, session.generation);
+    let group = owner.create_group(Some("Test"), &[])?;
+    owner.confirm_group_bot(&group, bot, Uuid::new_v4())?;
+    owner.submit_content(
+        &group,
+        Uuid::new_v4(),
+        crate::store::Outgoing {
+            voice_transcript_revision: None,
+            body: "Scout hello".into(),
+            mentions: vec![from_value(json!({"id":bot,"start":0,"length":5}))?],
+            reply_to: None,
+            image: None,
+        },
+        Kind::Message,
+    )?;
+    let event = from_value(owner.next_worker_event(bot)?.unwrap()["eventId"].clone())?;
+    let db = Shared::new(owner);
+    hub.attach(&db).await?;
+    let first = Arc::new(crate::store::bot_messages::ActivityLease::default());
+    let second = Arc::new(crate::store::bot_messages::ActivityLease::default());
+    let check = |visible| {
+        let group = group.clone();
+        db.run(move |s| {
+            let typing = s.group_typers()?;
+            assert_eq!(
+                typing
+                    .members
+                    .get(&group)
+                    .is_some_and(|m| m.contains_key(&bot.to_string())),
+                visible
+            );
+            assert_eq!(typing.remaining.contains_key(&group), visible);
+            assert!(s.bot_typing.is_empty());
+            Ok(())
+        })
+    };
+    assert!(
+        db.group_bot_progress(bot, Uuid::new_v4(), generation, true, first.clone())
+            .await
+            .is_err()
+    );
+    check(false).await?;
+    db.group_bot_progress(bot, event, generation, true, first.clone())
+        .await?;
+    check(true).await?;
+    db.group_bot_progress(bot, event, generation, false, first.clone())
+        .await?;
+    check(false).await?;
+    db.group_bot_progress(bot, event, generation, true, first.clone())
+        .await?;
+    db.group_bot_progress(bot, event, generation, true, second.clone())
+        .await?;
+    db.group_bot_progress(bot, event, generation, false, first.clone())
+        .await?;
+    check(true).await?;
+    drop(second);
+    check(false).await?;
+    db.group_bot_progress(bot, event, generation, true, first.clone())
+        .await?;
+    db.run(move |s| {
+        s.ack_bot_event(bot, event, generation)?;
+        Ok(())
+    })
+    .await?;
+    check(false).await?;
+    assert!(
+        db.group_bot_progress(bot, event, generation, true, first)
+            .await
+            .is_err()
+    );
     Ok(())
 }

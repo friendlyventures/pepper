@@ -79,7 +79,9 @@ After saving a changed access policy, restart the example worker. Contact change
 
 With Pepper Node 1.1.19 or later and an updated client, choose **New group** and select a contact under **Bots and apps**. If you host the bot, you can approve it for just the group you’re creating. Choose **Allow updates** separately if it needs to post on its own. You can start with just yourself and a bot by giving the group a name.
 
-Under **Groups** on the bot page, choose **New private group** or **Add to an existing group**. If you use **Selected groups**, include the group in **Edit access** before you confirm **Add bot**.
+In an existing group you own, choose **Add members** and select a bot or app. On updated nodes and clients, hosting owners can approve access for this group alone. If the worker offers a [shared group app](https://docs.peppermessenger.com/bots/v1/protocol.md#shared-group-apps), you can choose it during setup or open its member profile later. Published tabs are visible to everyone in the group. Approving the app leaves Chat available and grants no permission to post standalone updates.
+
+For the administrative setup path, under **Groups** on the bot page, choose **New private group** or **Add to an existing group**. If you use **Selected groups**, include the group in **Edit access** before you confirm **Add bot**.
 
 Mention the bot using Pepper’s member picker or reply to one of its messages. The worker receives the new text. It can’t browse group history, read attachments or see the member list. It can [opt in to reactions](https://docs.peppermessenger.com/bots/v1/protocol.md#reaction-feedback) on its own messages.
 

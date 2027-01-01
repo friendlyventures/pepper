@@ -381,7 +381,15 @@ impl Store {
                 .unwrap_or_default();
             let group = peer.starts_with("group:");
             let supports = tab(view) && view["private"] == false && view["supportsAppOnly"] == true;
-            let can_approve = authority && tab(view) && (group || !supports);
+            let mut shared_revision = None;
+            let mut can_approve = authority && tab(view) && (group || !supports);
+            if group && can_approve && let Some((bot,grant))=self.db.query_row(
+                "SELECT a.bot,a.grant FROM bot_ui_views v JOIN group_app_routes a USING(destination)
+                 WHERE v.peer=? AND v.id=?",params![peer,id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?
+                && let Some(app)=self.group_app_details(bot.parse()?,Some(grant.parse()?))? {
+                shared_revision=Some(app["revision"].clone());
+                can_approve=false;
+            }
             // A declaration is never sufficient to change a group. Members
             // get the effective flag only from the creator's projection.
             let active = supports
@@ -400,6 +408,9 @@ impl Store {
                 let bot = view["botId"].as_str().context("Missing tab author")?;
                 let seen = self.ui_seen_cursor(peer, id, bot)?;
                 view["seenCursor"] = json!(seen.min(cursor));
+            }
+            if let Some(shared) = shared_revision {
+                view["groupAppRevision"] = shared;
             }
             if supports && !visible {
                 view["directAppOnly"] = json!(true);

@@ -273,6 +273,7 @@ impl Store {
         }
         r.bots.retain(|b| b.id != id);
         self.revise_seats(g, r.members, r.bots, None)?;
+        self.refresh_bot_avatars(Some(g))?;
         Ok(true)
     }
 }
@@ -608,6 +609,7 @@ impl Store {
                 }
             }
         }
+        self.refresh_bot_avatars(None)?;
         tx.commit()?;
         Ok(())
     }

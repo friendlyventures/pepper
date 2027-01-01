@@ -112,9 +112,13 @@ Unlock the phone and check the recipient in Pepper. If more than one chat matche
 
 Choose **New group** in New message and select up to nine participants. Name the group if you don’t invite any people. A group you create on Pepper Node 1.1.19 or later appears below your pinned chats on your paired devices, even before the first message. Invitees can join or decline. **People who join can see the full history, including earlier photos.** Start a separate group if you want a fresh conversation.
 
-On an updated client, you can also choose from **Bots and apps** as you create the group. Review what each one can see. If you host it, you can approve access just for this group and choose **Allow updates** to let it post without a mention or reply. Bots and apps can’t browse the group history.
+Choose **Bots and apps** while creating a group. In a group you already own, select the title and **Add members**. On Pepper Node 1.1.20 or later with an updated client, you can approve a bot you host for this group alone. Review what it can see. Bots and apps can’t browse group history.
 
-Select the group title to rename it, change its photo or see members. Removing the group photo restores a collage of up to four members. To message someone privately, select them under **Members** and choose **Request to connect**. They decide whether to accept.
+If an app offers a shared tab, choose its setup action or **Chat only**. Everyone in the group can use shared tabs. To set one up later, select the action in chat or open the app’s member profile. **Allow updates** in **Group permissions** lets a bot post without a mention or reply. Shared tabs work without this permission.
+
+A shared app can have several named tabs. For example, you can make a shopping list for each store. If the name field shows a suggestion, submit it blank to accept or type a name. Pepper opens the new tab on the device you used. Other devices can open it when ready. Your unfinished searches stay on this device. Where supported, select an item to check or undo it, or hold it to edit. On desktop you can also right-click or focus the pencil.
+
+Select the group title to rename it, change its photo or see members. If the group includes a bot, you can choose its photo and keep it in sync. Choosing another photo or removing that bot ends the link. Removing the group photo restores a collage of up to four members. To message someone privately, select them under **Members** and choose **Request to connect**. They decide whether to accept.
 
 Edit your name, photo and bio in **Settings → My Profile**. Your [contacts and fellow group members](../apps/node/README.md#who-sees-your-profile) can see them. Changing your name leaves your account ID intact.
 

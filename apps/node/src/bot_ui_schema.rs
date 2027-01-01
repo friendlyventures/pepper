@@ -117,9 +117,72 @@ impl Budget {
     }
 }
 
+fn submitted_line(v: &str) -> bool {
+    !v.is_empty() && v.trim() == v && v.len() <= 4096 && !v.chars().any(char::is_control)
+}
+
+fn quick_add(b: &Value) -> bool {
+    let line = |v: &Value| v.as_str().is_some_and(submitted_line);
+    only(
+        b,
+        &[
+            "type",
+            "id",
+            "field",
+            "actionId",
+            "placeholder",
+            "allowCustom",
+            "options",
+            "recent",
+        ],
+    ) && id(&b["id"])
+        && id(&b["field"])
+        && id(&b["actionId"])
+        && b["allowCustom"] == true
+        && label(&b["placeholder"])
+        && b["options"].as_array().is_some_and(|list| {
+            list.iter().all(|o| {
+                only(o, &["label", "aliases", "value", "detail"])
+                    && label(&o["label"])
+                    && line(&o["label"])
+                    && o.get("value").is_none_or(line)
+                    && o.get("detail").is_none_or(label)
+                    && o.get("aliases")
+                        .is_none_or(|a| a.as_array().is_some_and(|v| v.iter().all(label)))
+            })
+        })
+        && b["recent"]
+            .as_array()
+            .is_some_and(|list| list.iter().all(line))
+}
+
+pub(crate) fn requires_instances(view: &Value) -> bool {
+    fn tile_edit(blocks: &Value) -> bool {
+        blocks.as_array().is_some_and(|list| {
+            list.iter()
+                .any(|b| b["tile"].get("edit").is_some() || tile_edit(&b["blocks"]))
+        })
+    }
+    view.get("instanceOf").is_some()
+        || view.get("feedbackOnly").is_some()
+        || tile_edit(&view["blocks"])
+        || view["blocks"][0]["type"] == "quickAdd"
+        || view["feedback"].get("selectViewId").is_some()
+        || view["blocks"]
+            .as_array()
+            .is_some_and(|blocks| blocks.iter().any(|b| b.get("submitActionId").is_some()))
+        || view["menu"]
+            .as_array()
+            .is_some_and(|menu| menu.iter().any(|m| m["prompt"].get("allowEmpty").is_some()))
+}
+
 #[derive(Default)]
 struct Form<'a> {
     budget: Budget,
+    quick: Option<&'a Value>,
+    tab_body: bool,
+    edits: BTreeMap<&'a str, (&'a str, bool)>,
+    return_key: Option<&'a Value>,
     cursor: i64,
     segments: HashSet<&'a str>,
     inside_segment: bool,
@@ -141,6 +204,26 @@ impl<'a> Form<'a> {
             && list.iter().all(|b| self.block(b, depth))
     }
 
+    // An edit is a separate form scoped to one tile. Reserve its action
+    // globally, including on disabled tiles, so a button cannot bypass it.
+    fn tile_edit(&mut self, edit: &'a Value, enabled: bool) -> bool {
+        let p = &edit["prompt"];
+        let (Some(key), Some(field)) = (edit["actionId"].as_str(), p["field"].as_str()) else {
+            return false;
+        };
+        self.tab_body
+            && only(edit, &["actionId", "prompt"])
+            && id(&edit["actionId"])
+            && only(p, &["title", "label", "field", "value", "submit"])
+            && label(&p["title"])
+            && label(&p["label"])
+            && label(&p["submit"])
+            && id(&p["field"])
+            && p["value"].as_str().is_some_and(submitted_line)
+            && self.declared.insert(key)
+            && self.edits.insert(key, (field, enabled)).is_none()
+    }
+
     fn block(&mut self, b: &'a Value, depth: usize) -> bool {
         let Some(kind) = b["type"].as_str() else {
             return false;
@@ -154,11 +237,24 @@ impl<'a> Form<'a> {
             let Some(key) = b["id"].as_str() else {
                 return false;
             };
-            if !id(&b["id"]) || !label(&b["label"]) || self.fields.insert(key, b).is_some() {
+            if self.quick.is_some_and(|q| q["field"] == key)
+                || !id(&b["id"])
+                || !label(&b["label"])
+                || self.fields.insert(key, b).is_some()
+            {
                 return false;
             }
         }
         match kind {
+            "quickAdd" => {
+                // Exact identity restricts the control to the first block of
+                // the tab. No menus, nested controls or second search fields.
+                self.quick.is_some_and(|first| std::ptr::eq(first, b))
+                    && (self.budget.stored || quick_add(b))
+                    && b["actionId"]
+                        .as_str()
+                        .is_some_and(|key| self.declared.insert(key))
+            }
             "segments" => {
                 let (Some(key), Some(options)) = (b["id"].as_str(), b["options"].as_array()) else {
                     return false;
@@ -273,6 +369,10 @@ impl<'a> Form<'a> {
                 let Some(key) = b["actionId"].as_str() else {
                     return false;
                 };
+                if self.quick.is_some_and(|q| q["actionId"] == key) || self.edits.contains_key(key)
+                {
+                    return false;
+                }
                 self.declared.insert(key);
                 if b["disabled"] != true {
                     self.actions.insert(key);
@@ -285,7 +385,12 @@ impl<'a> Form<'a> {
                 ) && label(&b["label"])
                     && id(&b["actionId"])
                     && b.get("tile").is_none_or(|tile| {
-                        only(tile, &["icon", "detail", "checked", "image", "mask"])
+                        only(
+                            tile,
+                            &["icon", "detail", "checked", "image", "mask", "edit"],
+                        ) && tile
+                            .get("edit")
+                            .is_none_or(|e| self.tile_edit(e, b["disabled"] != true))
                             && tile
                                 .get("mask")
                                 .is_none_or(|mask| tile.get("image").is_none() && valid_mask(mask))
@@ -306,8 +411,19 @@ impl<'a> Form<'a> {
             "input" => {
                 only(
                     b,
-                    &["type", "id", "label", "placeholder", "value", "required"],
-                ) && b.get("placeholder").is_none_or(label)
+                    &[
+                        "type",
+                        "id",
+                        "label",
+                        "placeholder",
+                        "value",
+                        "required",
+                        "submitActionId",
+                    ],
+                ) && b
+                    .get("submitActionId")
+                    .is_none_or(|_| self.return_key.is_some_and(|first| std::ptr::eq(first, b)))
+                    && b.get("placeholder").is_none_or(label)
                     && b.get("required").is_none_or(Value::is_boolean)
                     && b.get("value").is_none_or(|v| {
                         v.as_str()
@@ -373,10 +489,33 @@ pub(crate) fn valid_ui_view(v: &Value) -> bool {
     only(
         v,
         &[
-            "id", "surface", "title", "fallback", "blocks", "open", "archive", "appOnly", "menu",
-            "feedback", "cursor",
+            "id",
+            "surface",
+            "title",
+            "fallback",
+            "blocks",
+            "open",
+            "archive",
+            "appOnly",
+            "menu",
+            "feedback",
+            "cursor",
+            "instanceOf",
+            "feedbackOnly",
         ],
     ) && view_key(&v["id"])
+        && v.get("feedbackOnly").is_none_or(|flag| {
+            flag == true
+                && v["surface"] == "keyboard"
+                && v.get("feedback").is_some()
+                && v.get("open").is_none()
+                && v.get("menu").is_none()
+                && v["blocks"]
+                    .as_array()
+                    .is_some_and(|list| list.len() == 1 && list[0]["type"] == "text")
+        })
+        && v.get("instanceOf")
+            .is_none_or(|key| v["surface"] == "tab" && view_key(key) && v["id"] != *key)
         && v.get("cursor").is_none_or(|c| {
             v["surface"] == "tab"
                 && c.as_i64()
@@ -397,7 +536,8 @@ pub(crate) fn valid_ui_view(v: &Value) -> bool {
 }
 
 fn valid_feedback(f: &Value) -> bool {
-    only(f, &["kind", "requestId", "text"])
+    only(f, &["kind", "requestId", "text", "selectViewId"])
+        && f.get("selectViewId").is_none_or(view_key)
         && matches!(f["kind"].as_str(), Some("toast" | "error" | "alert"))
         && label(&f["text"])
         && f["requestId"]
@@ -451,13 +591,56 @@ pub(crate) fn requires_apps(v: &Value) -> bool {
 }
 
 fn scopes(v: &Value, invoke: Option<&super::Invoke>) -> bool {
-    let mut form = Form::default();
+    let mut form = Form {
+        tab_body: v["surface"] == "tab",
+        ..Default::default()
+    };
     form.budget.stored = invoke.is_some();
     form.cursor = v["cursor"].as_i64().unwrap_or_default();
+    if v["surface"] == "tab" && v["blocks"][0]["type"] == "quickAdd" {
+        form.quick = Some(&v["blocks"][0]);
+    }
+    if v["surface"] == "tab"
+        && let Some(list) = v["blocks"].as_array()
+        && let Some(input) = list.iter().find(|b| b.get("submitActionId").is_some())
+    {
+        let key = &input["submitActionId"];
+        // Return may only trigger an ordinary enabled button in this form.
+        if !id(key)
+            || !list.iter().any(|b| {
+                b["type"] == "button"
+                    && b["actionId"] == *key
+                    && b["disabled"] != true
+                    && b.get("confirm").is_none()
+                    && b["style"] != "destructive"
+            })
+        {
+            return false;
+        }
+        form.return_key = Some(input);
+    }
     if !form.blocks(&v["blocks"], 1) {
         return false;
     }
-    let mut matched = invoke.is_none_or(|a| accepts(&form, a));
+    let mut matched = invoke.is_none_or(|a| {
+        if let Some(&(field, enabled)) = form.edits.get(a.action_id.as_str()) {
+            return enabled
+                && a.fields.len() == 1
+                && a.fields.get(field).is_some_and(|s| submitted_line(s));
+        }
+        if let Some(q) = form.quick
+            && q["actionId"] == a.action_id
+        {
+            return a.fields.len() == 1
+                && q["field"]
+                    .as_str()
+                    .and_then(|key| a.fields.get(key))
+                    .is_some_and(|s| submitted_line(s));
+        }
+        accepts(&form, a)
+    });
+    form.quick = None;
+    form.tab_body = false;
     let Some(menu) = v.get("menu") else {
         return matched;
     };
@@ -503,7 +686,19 @@ fn scopes(v: &Value, invoke: Option<&super::Invoke>) -> bool {
         let action = invoke.filter(|a| a.action_id == key);
         if let Some(p) = item.get("prompt") {
             if item.get("confirm").is_some()
-                || !only(p, &["title", "label", "field", "submit", "placeholder"])
+                || !only(
+                    p,
+                    &[
+                        "title",
+                        "label",
+                        "field",
+                        "submit",
+                        "placeholder",
+                        "allowEmpty",
+                    ],
+                )
+                || p.get("allowEmpty")
+                    .is_some_and(|flag| flag != true || !label(&p["placeholder"]))
                 || !label(&p["title"])
                 || !label(&p["label"])
                 || !label(&p["submit"])
@@ -518,7 +713,10 @@ fn scopes(v: &Value, invoke: Option<&super::Invoke>) -> bool {
                         .as_str()
                         .and_then(|field| a.fields.get(field))
                         .is_some_and(|s| {
-                            !s.is_empty() && s.trim() == s && s.len() <= 4096 && !s.contains('\0')
+                            (p["allowEmpty"] == true || !s.is_empty())
+                                && s.trim() == s
+                                && s.len() <= 4096
+                                && !s.contains('\0')
                         })
             });
         } else {

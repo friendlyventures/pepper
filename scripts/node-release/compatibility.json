@@ -1,5 +1,5 @@
 {
-  "version": "1.1.19",
+  "version": "1.1.20",
   "minimum": "0.66.0",
-  "notes": "New groups appear just below pinned chats before the first message. On updated clients, choose bots and apps while creating a group."
+  "notes": "Approve a bot for just one group as you add it. Shared apps can open several tabs without posting to chat. You can also keep the group photo in sync with a bot."
 }

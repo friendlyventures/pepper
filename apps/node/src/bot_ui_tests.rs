@@ -924,3 +924,131 @@ fn notices_are_scoped_to_a_live_tab_and_never_replace_its_revision() -> Result<(
     assert_eq!(store.ui_views(&peer, me)?.len(), 1);
     Ok(())
 }
+
+#[test]
+fn group_app_quick_add_is_first_and_submits_a_single_private_field() {
+    let quick = json!({"type":"quickAdd","id":"find","actionId":"add","field":"items",
+        "placeholder":"Search or add","allowCustom":true,"options":[{"label":"Milk","aliases":["whole milk"],"value":"Milk","detail":"Dairy"}],
+        "recent":["Bread"]});
+    let button = json!({"type":"button","actionId":"cancel","label":"Cancel"});
+    let view = json!({"id":"shared","surface":"tab","title":"Shop","fallback":"Shop","blocks":[quick,button]});
+    assert!(valid_ui_view(&view) && requires_instances(&view));
+    let mut action = Invoke {
+        id: "test".into(),
+        revision: 1,
+        action_id: "add".into(),
+        request_id: Uuid::new_v4(),
+        fields: BTreeMap::new(),
+    };
+    assert!(!valid_ui_action(&view, &action));
+    for item in ["", " ", "x\ny", " 2 kg"] {
+        action.fields.insert("items".into(), item.into());
+        assert!(!valid_ui_action(&view, &action));
+    }
+    action.fields.insert("items".into(), "2 kg apples".into());
+    assert!(valid_ui_action(&view, &action));
+    action.fields.insert("find".into(), "draft".into());
+    assert!(!valid_ui_action(&view, &action));
+    action.fields.remove("find");
+    action.action_id = "cancel".into();
+    assert!(!valid_ui_action(&view, &action));
+    action.fields.clear();
+    assert!(valid_ui_action(&view, &action));
+    for invalid in [
+        json!([button, quick]),
+        json!([quick, quick]),
+        json!([{"type":"section","label":"List","blocks":[quick]}]),
+        json!([quick,{"type":"button","actionId":"add","label":"Other"}]),
+    ] {
+        let mut clone = view.clone();
+        clone["blocks"] = invalid;
+        assert!(!valid_ui_view(&clone));
+    }
+}
+
+#[test]
+fn group_app_naming_accepts_an_explicit_blank_without_a_prefilled_value() {
+    let mut view = json!({"surface":"tab","title":"Name","id":"shared","fallback":"Name",
+    "blocks":[{"type":"input","label":"List name","placeholder":"Groceries","id":"name","submitActionId":"create"},
+    {"type":"button","label":"Create","actionId":"create"}],
+    "menu":[{"label":"Add","actionId":"new","prompt":{"title":"New","field":"name","label":"Name","allowEmpty":true,"placeholder":"Groceries 2","submit":"Create"}}]});
+    assert!(valid_ui_view(&view) && requires_instances(&view));
+    let mut action = Invoke {
+        id: "id".into(),
+        revision: 1,
+        action_id: "create".into(),
+        request_id: Uuid::new_v4(),
+        fields: BTreeMap::new(),
+    };
+    assert!(valid_ui_action(&view, &action));
+    action.action_id = "new".into();
+    assert!(!valid_ui_action(&view, &action));
+    action.fields.insert("name".into(), "".into());
+    assert!(valid_ui_action(&view, &action));
+    view["menu"][0]["prompt"]
+        .as_object_mut()
+        .unwrap()
+        .remove("allowEmpty");
+    assert!(!valid_ui_action(&view, &action));
+    view["blocks"][1]["confirm"] = json!("Confirm?");
+    assert!(!valid_ui_view(&view));
+}
+
+#[test]
+fn tile_edit_uses_a_unique_prompt_scope_on_enabled_tab_buttons() {
+    let edit = json!({"actionId":"qty.1","prompt":{"title":"Edit basil","label":"Quantity","field":"qty","value":"3 bunches","submit":"Save"}});
+    let tile = json!({"type":"button","label":"Basil","actionId":"toggle.1","tile":{"edit":edit}});
+    let input = json!({"type":"input","id":"name","label":"List name","required":true});
+    let grid = json!({"type":"grid","browse":"items","blocks":[tile]});
+    let mut v = json!({"surface":"tab","id":"food","title":"Food","fallback":"Items","blocks":[grid,input]});
+    assert!(valid_ui_view(&v) && requires_instances(&v) && requires_tiles(&v));
+    let mut action = Invoke {
+        id: "test".into(),
+        revision: 1,
+        request_id: Uuid::new_v4(),
+        action_id: "qty.1".into(),
+        fields: BTreeMap::new(),
+    };
+    assert!(!valid_ui_action(&v, &action));
+    for wrong in ["", " ", "4\nkg", "3 kg ", &"🌿".repeat(1025)] {
+        action.fields.insert("qty".into(), wrong.into());
+        assert!(!valid_ui_action(&v, &action));
+    }
+    action.fields.insert("qty".into(), "¼ kg".into());
+    assert!(valid_ui_action(&v, &action));
+    action.fields.insert("name".into(), "Draft".into());
+    assert!(!valid_ui_action(&v, &action));
+    action.action_id = "toggle.1".into();
+    assert!(!valid_ui_action(&v, &action));
+    action.fields.remove("qty");
+    assert!(valid_ui_action(&v, &action));
+    let clash = json!({"type":"button","label":"Conflict","actionId":"qty.1"});
+    for blocks in [
+        json!([grid, clash]),
+        json!([clash, grid]),
+        json!([tile, tile]),
+    ] {
+        let mut with_duplicate = v.clone();
+        with_duplicate["blocks"] = blocks;
+        assert!(!valid_ui_view(&with_duplicate));
+    }
+    for key in ["field", "value", "label", "title", "submit"] {
+        let mut invalid = v.clone();
+        invalid["blocks"][0]["blocks"][0]["tile"]["edit"]["prompt"]
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        assert!(!valid_ui_view(&invalid));
+    }
+    v["blocks"][0]["blocks"][0]["disabled"] = json!(true);
+    assert!(valid_ui_view(&v) && !valid_ui_action(&v, &action));
+    action.action_id = "qty.1".into();
+    action.fields = BTreeMap::from([("qty".into(), "3".into())]);
+    assert!(!valid_ui_action(&v, &action));
+    v["surface"] = json!("message");
+    assert!(!valid_ui_view(&v));
+    v["surface"] = json!("tab");
+    v["blocks"] = json!([input]);
+    v["menu"] = json!([{"label":"Options","blocks":[tile]}]);
+    assert!(!valid_ui_view(&v));
+}

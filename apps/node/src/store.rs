@@ -467,6 +467,8 @@ pub struct Store {
     pub people: Option<crate::node::People>,
     pub bots: Option<crate::bots::Hub>,
     bot_wake_pending: std::cell::Cell<bool>,
+    group_bot_typing:
+        std::collections::HashMap<EndpointId, bot_messages::group_progress::GroupHint>,
     bot_typing: std::collections::HashMap<EndpointId, bot_messages::BotTyping>,
     inviter: Option<(EndpointId, Shared)>,
     challenges: accounts::Challenges,
@@ -757,6 +759,22 @@ pub enum Denied {
     PngPhotosUnavailable,
     #[error("Update every member’s node to use group bots.")]
     GroupBotsUnavailable,
+    #[error(
+        "Only the group creator can add an eligible bot or app. Only its host can approve access or updates."
+    )]
+    GroupBotAuthority,
+    #[error("Approve access for this group before adding the bot or app.")]
+    GroupBotApproval,
+    #[error("The group or bot access changed. Refresh and review again.")]
+    GroupBotStale,
+    #[error("Update the nodes of group members and invitees to support this action.")]
+    GroupBotIncompatible,
+    #[error(
+        "Couldn’t reach every member’s node. Check pending invites and try again when everyone’s node is online."
+    )]
+    GroupBotUnreachable,
+    #[error("This invitation changed or was already used. Refresh the group before trying again.")]
+    GroupBotConflict,
     #[error("This bot can’t receive this type of message.")]
     BotTextOnly,
     #[error("This conversation is app-only. Open the app in an updated version of Pepper.")]
@@ -979,6 +997,7 @@ impl Store {
         }
         reactions::initialize_ranking(&db)?;
         db.execute_batch(bot_ui_device::SCHEMA)?;
+        db.execute_batch(include_str!("group_apps.sql"))?;
         db.execute_batch(mutes::SCHEMA)?;
         db.execute_batch(forward::SCHEMA)?;
         db.execute_batch(images::FALLBACK_SCHEMA)?;
@@ -1044,6 +1063,7 @@ impl Store {
             people: None,
             bots: None,
             bot_wake_pending: Default::default(),
+            group_bot_typing: Default::default(),
             bot_typing: Default::default(),
             challenges: Default::default(),
             inviter: None,

@@ -5,10 +5,13 @@ use crate::bots::Session;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+#[path = "group_apps.rs"]
+pub(super) mod group_apps;
 #[path = "bot_ui_schema.rs"]
 mod schema;
 pub(crate) use schema::{
-    requires_activity, requires_apps, requires_tiles, valid_ui_notice, valid_ui_view,
+    requires_activity, requires_apps, requires_instances, requires_tiles, valid_ui_notice,
+    valid_ui_view,
 };
 
 const DAY: i64 = 86_400_000;
@@ -227,10 +230,19 @@ impl Store {
                 }),
             });
         }
-        let (peer,grant):(String,String)=self.db.query_row(
+        let tab_route = dest.starts_with("cga_");
+        let (peer,grant):(String,String)=if tab_route {
+            self.check_bot_revision(bot,&self.bot_access_revision(bot)?)?;
+            self.db.query_row(
+             "SELECT d.group_id,d.grant FROM group_app_routes d JOIN group_bots b USING(group_id,grant)
+             JOIN group_app_declarations a ON a.bot=d.bot
+             WHERE d.destination=? AND b.id=? AND b.active AND d.bot=b.id AND a.generation=? AND b.epoch=?",
+             params![dest,bot.to_string(),profile.generation,epoch],|r|Ok((r.get(0)?,r.get(1)?)))
+        } else {
+            self.db.query_row(
             "SELECT d.group_id,d.grant FROM group_bot_destinations d JOIN group_bots b USING(group_id,grant)
              WHERE d.destination=? AND b.id=? AND b.active",params![dest,bot.to_string()],|r|Ok((r.get(0)?,r.get(1)?)))
-            .optional()?.ok_or(Denied::BotUnavailable)?;
+        }.optional()?.ok_or(Denied::BotUnavailable)?;
         self.owner(&peer)?;
         self.require_bot_group_access(bot, &peer)?;
         let member = match actor {
@@ -277,7 +289,7 @@ impl Store {
         }
         // The owner alias and transient actor grants belong to the host only.
         self.require_hosted_bot(bot)?;
-        if target == "owner" || target.starts_with("cng_") {
+        if target == "owner" || target.starts_with("cng_") || target.starts_with("cga_") {
             ensure!(!open, Denied::Invalid);
             return Ok((
                 target.to_owned(),
@@ -419,6 +431,60 @@ impl Store {
         ensure!(!archive || target == "owner", Denied::Invalid);
         let open = view["open"] == true;
         let (dest, actor, live) = self.ui_target(bot, target, open)?;
+        let shared = dest.starts_with("cga_");
+        ensure!(
+            view.get("feedbackOnly").is_none() || (shared && actor.is_some()),
+            Denied::Invalid
+        );
+        let mut retire = false;
+        if shared {
+            ensure!(
+                !notify && view.get("noticeFor").is_none() && view.get("appOnly").is_none(),
+                Denied::Invalid
+            );
+            if actor.is_some() {
+                ensure!(view["surface"] == "keyboard", Denied::Invalid);
+            } else {
+                let (key, title, instances): (String, String, bool) = tx.query_row(
+                    "SELECT view_id,name,instances FROM group_app_declarations WHERE bot=?",
+                    [bot.to_string()],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?;
+                ensure!(view["surface"] == "tab", Denied::Invalid);
+                if instances {
+                    ensure!(
+                        withdraw
+                            || view["instanceOf"] == key
+                            || (view["id"] == key && view.get("instanceOf").is_none()),
+                        Denied::Invalid
+                    );
+                    // A posting destination may already host other independently
+                    // approved tabs. Their identities cannot be taken by a sibling.
+                    ensure!(withdraw || !tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM bot_ui_views WHERE peer=? AND bot=? AND actor=''
+                        AND surface='tab' AND view_id=? AND destination<>?)",
+                        params![live.peer,bot.to_string(),view["id"].as_str(),dest],|r|r.get::<_,bool>(0))?,
+                        Denied::Conflict);
+                } else {
+                    ensure!(
+                        view["id"] == key
+                            && view.get("instanceOf").is_none()
+                            && (withdraw || view["title"] == title),
+                        Denied::Invalid
+                    );
+                    retire = withdraw;
+                }
+            }
+        } else if dest.starts_with("cng_") && view["surface"] == "tab" && !withdraw {
+            ensure!(view.get("instanceOf").is_none(), Denied::Invalid);
+            let occupied=tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM group_app_routes r JOIN group_app_declarations a USING(bot)
+                    WHERE r.group_id=?1 AND r.bot=?2 AND r.destination IS NOT NULL AND
+                    (a.view_id=?3 OR EXISTS(SELECT 1 FROM bot_ui_views v WHERE
+                    v.destination=r.destination AND v.surface='tab' AND v.view_id=?3)))",
+                params![live.peer,bot.to_string(),view["id"].as_str()], |r|r.get::<_,bool>(0))?;
+            ensure!(!occupied, Denied::Conflict);
+        }
         let direct = target.starts_with("cnp_") && view["surface"] == "message";
         if direct {
             ensure!(
@@ -582,6 +648,9 @@ impl Store {
         if withdraw {
             ensure!(revision > 0, Denied::BotUnavailable);
             revision += 1;
+            if retire {
+                self.retire_shared_app(&dest)?;
+            }
             tx.execute("DELETE FROM bot_ui_views WHERE id=?", [&id])?;
             self.ui_published(&live.peer, actor, &id, revision, false)?;
         } else if body != old || open || notify || view.get("feedback").is_some() {
@@ -591,6 +660,9 @@ impl Store {
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                body=excluded.body,revision=excluded.revision,notify=excluded.notify,updated=excluded.updated",
                params![id,bot.to_string(),live.peer,who,surface,key,body,revision,stamp/1000,live.scope,live.member,dest,notify,stamp])?;
+            if shared && actor.is_none() {
+                self.approve_shared_tab(&live.peer, &id)?;
+            }
             if direct && revision == 1 {
                 tx.execute(
                     "INSERT INTO bot_direct_cards(id,created_ms) VALUES (?,?)",
@@ -601,6 +673,21 @@ impl Store {
                 // The opaque actor grant and the echoed request must identify the
                 // same action. A direct target is already bound to one actor.
                 ensure!(actor.is_some() || live.personal.is_some(), Denied::Invalid);
+                if let Some(key) = feedback.get("selectViewId") {
+                    let target_id = tx
+                        .query_row(
+                            "SELECT id FROM bot_ui_views WHERE peer=? AND bot=? AND actor=''
+                         AND destination=? AND scope=? AND surface='tab' AND view_id=?",
+                            params![live.peer, bot.to_string(), dest, live.scope, key.as_str()],
+                            |r| r.get::<_, String>(0),
+                        )
+                        .optional()?
+                        .ok_or(Denied::BotUnavailable)?;
+                    ensure!(
+                        self.ui_approved(&live.peer, &target_id)?,
+                        Denied::BotUnavailable
+                    );
+                }
                 let consumed = tx.execute(
                     "INSERT OR IGNORE INTO bot_ui_feedback
                  SELECT event,?,?,created+60000 FROM bot_ui_actions WHERE actor=? AND request=?
@@ -669,10 +756,24 @@ impl Store {
             let _grant = hub.worker_grant(session)?;
             tx.commit()?;
         }
+        if retire {
+            hub.notify_bots();
+        }
         Ok(revision)
     }
 
     fn clear_stale_controls(&self, peer: &str, actor: Option<EndpointId>) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM bot_ui_views WHERE peer=?1 AND actor=?2 AND surface='keyboard'
+            AND json_extract(body,'$.feedbackOnly')=1 AND NOT EXISTS(
+            SELECT 1 FROM bot_ui_live_feedback f JOIN bot_ui_feedback r USING(event)
+            WHERE f.id=bot_ui_views.id AND r.expires>?3)",
+            params![
+                peer,
+                actor.map(|a| a.to_string()).unwrap_or_default(),
+                now()
+            ],
+        )?;
         let mut stmt=self.db.prepare(
             "SELECT id,bot,destination,scope,member FROM bot_ui_views WHERE peer=? AND actor=? AND surface!='message'")?;
         let mut rows = stmt.query(params![
@@ -737,6 +838,9 @@ impl Store {
                 && body.len() + feedback.len() + r#","feedback":"#.len() <= 48 * 1024
             {
                 v["feedback"] = serde_json::from_str(&feedback)?;
+            }
+            if v["feedbackOnly"] == true && v.get("feedback").is_none() {
+                continue;
             }
             if v["appOnly"] == true {
                 v["supportsAppOnly"] = json!(true);
@@ -1008,6 +1112,9 @@ impl Store {
                 Ok(live) if live.scope == scope && live.member == member => {
                     let mut frame: Value = serde_json::from_str(&body)?;
                     frame["requestId"] = json!(request);
+                    if dest.starts_with("cga_") {
+                        frame["target"] = json!(dest);
+                    }
                     if frame["owner"] == true {
                         frame["createdMs"] = json!(created);
                     }

@@ -50,10 +50,13 @@ fn action_error(error: anyhow::Error) -> End {
 }
 
 struct Options {
+    group_typing: bool,
     ui: bool,
     apps: bool,
     activity: bool,
     personal: bool,
+    group: bool,
+    instances: bool,
     tiles: bool,
     owner_photos: bool,
     owner_voice: bool,
@@ -82,6 +85,16 @@ enum Request {
         capabilities: Vec<String>,
         #[serde(default)]
         owner_photos: bool,
+    },
+    #[serde(rename = "groupApp")]
+    GroupApp {
+        view_id: String,
+        name: String,
+        description: String,
+        #[serde(default)]
+        instances: bool,
+        #[serde(default, deserialize_with = "feedback")]
+        creation: Option<Value>,
     },
     Ui {
         request_id: String,
@@ -362,10 +375,13 @@ pub(crate) async fn serve(
             let apps = ui && capabilities.iter().any(|s| s == "ui.apps.v1");
             let activity = apps && capabilities.iter().any(|s| s == "ui.activity.v1");
             let options = Options {
+                group_typing: capabilities.iter().any(|s| s == "typing.group.v1"),
                 ui,
                 apps,
                 activity,
                 tiles: activity && capabilities.iter().any(|s| s == "ui.tiles.v1"),
+                instances: apps && capabilities.iter().any(|s| s == "ui.instances.v1"),
+                group: apps && capabilities.iter().any(|s| s == "ui.group.v1"),
                 personal: activity && capabilities.iter().any(|s| s == "ui.personal.v1"),
                 owner_photos,
                 owner_voice: capabilities.iter().any(|s| s == "ownerVoice"),
@@ -425,6 +441,7 @@ enum OwnerMedia {
 struct Pending {
     store: profiles::Target,
     media: Option<OwnerMedia>,
+    group_typing: bool,
     dm: bool,
     owner_dm: bool,
     direct_target: Option<String>,
@@ -590,6 +607,8 @@ async fn next(
             return Err(End::Forbidden);
         }
         let dm = frame["kind"] == "dm";
+        let group_typing =
+            options.group_typing && matches!(frame["kind"].as_str(), Some("mention" | "reply"));
         let owner_dm = frame["owner"] == true && dm;
         if !options.owner_times {
             frame
@@ -649,6 +668,7 @@ async fn next(
         write(out, frame).await?;
         return Ok(Some(Pending {
             direct_target,
+            group_typing,
             store,
             media,
             dm,
@@ -707,6 +727,14 @@ async fn change_post(
     Ok(receipt)
 }
 
+async fn group_apps(owner: &Shared, session: &Arc<Session>) -> Result<Value> {
+    let lease = Arc::clone(session);
+    owner
+        .with_store(move |s| s.shared_app_targets(&lease))
+        .await
+        .map_err(action_error)
+}
+
 async fn run(
     owner_db: &Shared,
     hub: &Hub,
@@ -735,6 +763,9 @@ async fn run(
         "delivery",
         "typing",
     ];
+    if options.group_typing {
+        capabilities.push("typing.group.v1");
+    }
     if options.owner_photos {
         capabilities.push("ownerPhotos");
     }
@@ -748,6 +779,12 @@ async fn run(
         capabilities.push("ui.v1");
         if options.apps {
             capabilities.push("ui.apps.v1");
+            if options.instances {
+                capabilities.push("ui.instances.v1");
+            }
+            if options.group {
+                capabilities.push("ui.group.v1");
+            }
             if options.activity {
                 capabilities.push("ui.activity.v1");
                 if options.tiles {
@@ -779,6 +816,38 @@ async fn run(
         addresses = accounts(hub, session).await?;
         write(out, json!({"type":"accounts","accounts":addresses})).await?;
     }
+    // A .19 node ignores the new capability. Only a negotiated worker
+    // sends a declaration and receives the authoritative target snapshot.
+    let (meta, creation) = if options.group {
+        let Request::GroupApp {
+            view_id,
+            name,
+            description,
+            instances,
+            creation,
+        } = timeout(AUTH, read(input))
+            .await
+            .map_err(|_| End::Unavailable)??
+        else {
+            return Err(End::Invalid);
+        };
+        if instances && !options.instances {
+            return Err(End::Invalid);
+        }
+        (Some((view_id, name, description, instances)), creation)
+    } else {
+        (None, None)
+    };
+    let lease = Arc::clone(session);
+    owner_db
+        .run(move |s| s.declare_group_app(&lease, meta, creation))
+        .await
+        .map_err(action_error)?;
+    let mut shared = Value::Null;
+    if options.group {
+        shared = group_apps(owner_db, session).await?;
+        write(out, shared.clone()).await?;
+    }
     let mut pending = next(hub, session, &mut cursor, &options, &addresses, out).await?;
     let mut upload = Upload::default();
     loop {
@@ -790,8 +859,15 @@ async fn run(
             let deadline = pending.as_ref().map_or(idle, |p| idle.min(p.deadline));
             tokio::select! {
                 _ = tokio::time::sleep_until(deadline) => return Err(End::Unavailable),
-                changed = updates.changed(), if pending.is_none() || options.personal => {
+                changed = updates.changed(), if pending.is_none() || options.personal || options.group => {
                     changed.map_err(|_| End::Unavailable)?;
+                    if options.group {
+                        let latest=group_apps(owner_db,session).await?;
+                        if shared != latest {
+                            shared=latest;
+                            write(out,shared.clone()).await?;
+                        }
+                    }
                     if options.personal {
                         let latest = accounts(hub, session).await?;
                         if latest != addresses {
@@ -810,8 +886,32 @@ async fn run(
             return Err(End::Unauthorized);
         }
         match request {
-            Request::Auth { .. } => return Err(End::Invalid),
+            Request::Auth { .. } | Request::GroupApp { .. } => return Err(End::Invalid),
             Request::Ping {} => write(out, json!({"type":"pong"})).await?,
+            Request::Typing { event_id, active }
+                if pending.as_ref().is_some_and(|p| p.group_typing) =>
+            {
+                let p = pending
+                    .as_ref()
+                    .filter(|p| p.event == event_id)
+                    .ok_or(End::Forbidden)?;
+                // An imported bot has no local group activity route. Never
+                // send a legacy federation peer an unsupported command.
+                if let profiles::Target::Local(db, lease) = &p.store {
+                    timeout_at(
+                        p.deadline,
+                        db.group_bot_progress(bot, event_id, generation, active, lease.clone()),
+                    )
+                    .await
+                    .map_err(|_| End::Unavailable)?
+                    .map_err(action_error)?;
+                }
+                write(
+                    out,
+                    json!({"type":"typing","eventId":event_id,"active":active}),
+                )
+                .await?;
+            }
             Request::Delivered { event_id } | Request::Typing { event_id, .. } => {
                 let p = pending
                     .as_ref()
@@ -939,6 +1039,7 @@ async fn run(
                         Request::Ui{request_id,target,view,notify}=>{
                             let result=if (!options.apps && crate::store::bot_ui::requires_apps(&view))
                                  || (!options.activity && crate::store::bot_ui::requires_activity(&view))
+                                 || (!options.instances && crate::store::bot_ui::requires_instances(&view))
                                  || (!options.tiles && crate::store::bot_ui::requires_tiles(&view)) {
                                 Err(Denied::Invalid.into())
                             } else {
@@ -947,7 +1048,7 @@ async fn run(
                             (request_id,result)
                         }
                         Request::AppNotice{request_id,target,view_id,text,notify,feedback}=>{
-                            let result=if options.activity {
+                            let result=if options.activity && feedback.as_ref().is_none_or(|f|f.get("selectViewId").is_none()) {
                                 let mut body=json!({"noticeFor":view_id,"text":text});
                                 if let Some(f)=feedback { body["feedback"]=f; }
                                 s.publish_app_notice(&lease,&request_id,&target,&body,notify)
@@ -966,7 +1067,11 @@ async fn run(
                         Ok(revision)=>Ok(json!({"type":"published","requestId":request_id,"revision":revision})),
                         Err(e)=>match e.downcast_ref::<Denied>(){
                             Some(denied)=>{
-                                let code=if matches!(denied,Denied::Invalid|Denied::Conflict){"invalid"}else{"forbidden"};
+                                let code=match denied {
+                                    Denied::Invalid|Denied::Conflict=>"invalid",
+                                    Denied::Capacity if options.instances=>"capacity",
+                                    _=>"forbidden",
+                                };
                                 Ok(json!({"type":"rejected","requestId":request_id,"code":code}))
                             }
                             None=>Err(e),
@@ -1091,6 +1196,11 @@ async fn run(
                         .reply(bot, event_id, request_id.clone(), text, generation)
                         .await
                         .map_err(action_error)?;
+                }
+                if p.group_typing
+                    && let profiles::Target::Local(_, lease) = &p.store
+                {
+                    lease.wake();
                 }
                 write(
                     out,

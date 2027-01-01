@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use uuid::Uuid;
 
+#[path = "group_bot_addition.rs"]
+pub(super) mod addition;
 #[path = "group_bot_edits.rs"]
 mod bot_edits;
 #[path = "group_bot_invitations.rs"]
