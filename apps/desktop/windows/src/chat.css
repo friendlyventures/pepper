@@ -1101,7 +1101,16 @@ button.chat-gif-status { position: sticky; bottom: 0; background: var(--panel); 
   background: var(--bubble);
   box-shadow: 0 1px 5px #0003;
 }
-.chat-slide[inert] { pointer-events: none; border-radius: 16px; }
+.chat-slide[inert] { pointer-events: none; }
+.chat-stack:not(:first-child) .chat-slide {
+  border-top-left-radius: var(--stack-round);
+  border-top-right-radius: var(--stack-round);
+}
+.chat-stack:not(:last-child) .chat-slide {
+  border-bottom-left-radius: var(--stack-round);
+  border-bottom-right-radius: var(--stack-round);
+}
+.chat-slide .chat-reactions { opacity: var(--stack-reactions); }
 .chat-stack[data-dragging], .chat-stack[data-dragging] .chat-photo button { cursor: grabbing; }
 .chat-slide .chat-photo { height: 100%; max-height: none; }
 .chat-transfer {

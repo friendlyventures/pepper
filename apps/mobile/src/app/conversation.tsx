@@ -54,7 +54,7 @@ import { GroupGeometry, GroupPortrait, PortraitLimit, portraitSize } from '../..
 import { DateCell, DateGeometry, DaySeparator, FloatingDate, useTranscriptDates } from '../../screens/TranscriptDates';
 import { galleryKey, inConversation, isReplyablePhoto } from '../../mediaGallery';
 import { albumCaption, albumKey, unreadRows, isAlbumPhoto, photoReplyLabel, type AlbumRow } from '../../albums';
-import { PhotoStack, stackSize, stackWidth, type Stack } from '../../screens/PhotoStack';
+import { PhotoStack, stackSize, stackWidth, useStackMotion, type Stack } from '../../screens/PhotoStack';
 import { useArrivalDivider } from '../../useArrivalDivider';
 import { useConversationHistory } from '../../useConversationHistory';
 import { maxColumn, pageInset, transcriptLayout } from '../../conversationLayout';
@@ -213,7 +213,8 @@ const AlbumBubble = memo(function AlbumBubble({ photos, timestamps, destination,
   if (selection.requested !== requested) setSelection({ requested, key: requested ?? selection.key });
   const index = Math.max(0, photos.findIndex(photo => galleryKey(photo) === selection.key));
   const select = (i: number) => { if (photos[i]) setSelection({ requested, key: galleryKey(photos[i]) }); };
-  return <Bubble {...props} stack={{ photos, index, select, timestamps }} />;
+  const motion = useStackMotion(index);
+  return <Bubble {...props} stack={{ photos, index, select, timestamps, motion }} />;
 });
 
 // Limit the tap target to plain text. Photos, links, quoted messages and
@@ -388,7 +389,13 @@ const Bubble = memo(function Bubble({ item: row, botCard, searchNeedle, browsing
                   </MediaReactions>}
                   {split ? <MessageActions {...actions} item={caption} region="caption" label={bodyLabel} selecting={!!selection}
                     onSelect={onSelect && (() => onSelect(item))}>
-                    {footer => <View collapsable={false} style={[outgoing ? message.mine : message.theirs, s.albumCaption]}>
+                    {footer => stack ? <View collapsable={false}>
+                      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 15, backgroundColor: color.background }} />
+                      <Animated.View style={[outgoing ? message.mine : message.theirs, stack.motion.caption]}>
+                        {body}
+                        {footer()}
+                      </Animated.View>
+                    </View> : <View collapsable={false} style={[outgoing ? message.mine : message.theirs, s.albumCaption]}>
                       {body}
                       {footer()}
                     </View>}

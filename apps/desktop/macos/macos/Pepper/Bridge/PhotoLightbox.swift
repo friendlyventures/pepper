@@ -346,14 +346,41 @@ final class PhotoSurface: NSView, LightboxSurface {
 // changing depth, so the handoff does not wait for a new image or JS frame.
 final class PhotoDeck: NSView, LightboxSurface, MacPhotoDeck {
     private struct Pose: Decodable {
-        let x, y, scale, rotation, opacity: CGFloat
-        let zIndex: CGFloat
+        let x, y, scale, rotation, opacity, reactionOpacity, zIndex: CGFloat
+
+        func toward(_ b: Pose, by t: CGFloat, depth: CGFloat) -> Pose {
+            func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * t }
+            return Pose(x: mix(x, b.x), y: mix(y, b.y), scale: mix(scale, b.scale),
+                        rotation: mix(rotation, b.rotation), opacity: mix(opacity, b.opacity),
+                        reactionOpacity: mix(reactionOpacity, b.reactionOpacity), zIndex: depth)
+        }
     }
     private struct Motion: Decodable {
         let frames: [[Pose]]
         let joinRadius: CGFloat
         let drag: [CGFloat]
         let duration: Double
+
+        // Use the same depth threshold as the sampled motion, even when
+        // the gesture begins partway through a turn.
+        var handoff: CGFloat {
+            let middle = frames.count / 2
+            let side = frames[middle].count / 2
+            let swap = frames[middle...].firstIndex { $0[side].zIndex < 4 } ?? middle
+            return CGFloat(swap - middle) / CGFloat(middle)
+        }
+
+        func pose(_ slot: Int, _ progress: CGFloat) -> Pose? {
+            let middle = frames.count / 2
+            let sample = (1 + max(-1, min(progress, 1))) * CGFloat(middle)
+            // Promote the chosen neighbor from the first fraction of a drag.
+            let depth = progress == 0 ? middle :
+                progress > 0 ? max(middle + 1, Int(sample)) : min(middle - 1, Int(ceil(sample)))
+            let i = frames[depth].count / 2 + slot
+            guard frames[depth].indices.contains(i) else { return nil }
+            return frames[Int(sample)][i].toward(frames[Int(ceil(sample))][i],
+                by: sample - floor(sample), depth: frames[depth][i].zIndex)
+        }
     }
     private static var cached: (source: String, table: Motion)?
     private var table: Motion?
@@ -380,6 +407,18 @@ final class PhotoDeck: NSView, LightboxSurface, MacPhotoDeck {
     private var from: CGFloat = 0
     private var to: CGFloat = 0
     private var dragging = false
+    private struct Tail {
+        let origin: Int, target: Int
+        let from: CGFloat
+        let start: CFTimeInterval
+        var duration: CFTimeInterval {
+            let distance = abs(CGFloat(target - origin) - from)
+            return max(0.08, min(0.16, 0.26 * distance))
+        }
+        var fraction: CGFloat = 0
+    }
+    private var tails: [Tail] = []
+
     private(set) var gallery: String?
     var photoKey: String? { keys.indices.contains(index) ? keys[index] : nil }
     func previewFrame(for key: String) -> CGImage? { cards[key]?.bitmap.previewFrame }
@@ -405,8 +444,13 @@ final class PhotoDeck: NSView, LightboxSurface, MacPhotoDeck {
             guard changed || step != 0 else { return }
             if !changed, abs(step) == 1, step == selection?["direction"] as? Int,
                !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                if origin != index - step || progress * CGFloat(step) < 0 { progress = 0 }
-                origin = index - step
+                // Reversing an arrow before handoff just undoes the peel.
+                // There is no reason to force two extra depth exchanges.
+                if origin == index, table?.pose(0, progress)?.zIndex == 4 {
+                    settle(at: 0)
+                    return
+                }
+                if origin != index - step || progress * CGFloat(step) < 0 { takeOver(at: index - step) }
                 settle(at: CGFloat(step))
             } else {
                 reset()
@@ -469,7 +513,7 @@ final class PhotoDeck: NSView, LightboxSurface, MacPhotoDeck {
         guard let table, bounds.width > 0, distance != 0 || dragging,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         if !dragging {
-            reset()
+            takeOver(at: index)
             dragging = true
         }
         let step = distance > 0 ? 1 : -1
@@ -487,7 +531,24 @@ final class PhotoDeck: NSView, LightboxSurface, MacPhotoDeck {
         if !commit && progress != 0 { settle(at: 0) }
     }
 
+    // Keep the previous turn on the display clock while a new drag or
+    // arrow press takes over, rather than snapping every card to rest.
+    private func takeOver(at index: Int) {
+        if progress != CGFloat(index - origin) {
+            // Consecutive forward key presses can queue another turn while
+            // the first is still crossing. Never run two swaps at once.
+            let ready = tails.last.map { $0.start + $0.duration } ?? 0
+            tails.append(Tail(origin: origin, target: index, from: progress,
+                              start: max(CACurrentMediaTime(), ready)))
+        }
+        progress = 0
+        origin = index
+        from = 0
+        to = 0
+    }
+
     private func reset() {
+        tails.removeAll()
         clock?.invalidate()
         clock = nil
         progress = 0
@@ -497,10 +558,16 @@ final class PhotoDeck: NSView, LightboxSurface, MacPhotoDeck {
     }
 
     private func settle(at target: CGFloat) {
-        guard table != nil, window != nil else { reset(); return }
+        guard let table, window != nil else { reset(); return }
         from = progress
         to = target
         start = CACurrentMediaTime()
+        if let prior = tails.last, target != 0 {
+            // A quick second flick may already be close to its own swap.
+            // Let the old turn clear before the new one changes depth.
+            let lead = max(0, table.handoff - abs(from)) * table.duration
+            start = max(start, prior.start + prior.duration - lead)
+        }
         if clock == nil {
             // Use the screen clock so scrolling the row offscreen cannot
             // suspend a cancelled gesture halfway through the return.
@@ -513,8 +580,21 @@ final class PhotoDeck: NSView, LightboxSurface, MacPhotoDeck {
 
     @objc private func tick(_ link: CADisplayLink) {
         guard let table else { reset(); return }
+        for i in tails.indices {
+            let old = tails[i]
+            tails[i].fraction = max(0, (link.targetTimestamp - old.start) / old.duration)
+        }
+        tails.removeAll { $0.fraction >= 1 }
+        if from == to {
+            if tails.isEmpty {
+                clock?.invalidate()
+                clock = nil
+            }
+            drawCards()
+            return
+        }
         let duration = to == 0 ? 0.2 : table.duration * (1 - abs(from))
-        let t = (link.targetTimestamp - start) / duration
+        let t = max(0, (link.targetTimestamp - start) / duration)
         guard t < 1 else { reset(); return }
         let fraction = to == 0 ? 1 - pow(1 - t, 3) : t
         progress = from + (to - from) * fraction
@@ -524,7 +604,7 @@ final class PhotoDeck: NSView, LightboxSurface, MacPhotoDeck {
     // The pills are live React controls beside the native deck. Scrub them
     // on the same display clock as their card, including cancelled drags.
     // Only the front card exposes its controls, even during a depth change.
-    private func positionReactions() {
+    private func positionReactions(_ opacity: CGFloat) {
         // A sync can remove the row mid-gesture. Clear the previous pose
         // before Fabric reuses the control for another message.
         movingTray?.sublayerTransform = CATransform3DIdentity
@@ -540,8 +620,8 @@ final class PhotoDeck: NSView, LightboxSurface, MacPhotoDeck {
             guard id.hasPrefix(prefix), let card = cards[String(id.dropFirst(prefix.count))]?.frame,
                   let layer = view.layer else { continue }
             let front = card.zPosition >= 4 && card.opacity > 0
-            layer.opacity = front ? 1 : 0
-            guard front && progress != 0 else { continue }
+            layer.opacity = front ? Float(opacity) : 0
+            guard front && (progress != 0 || !tails.isEmpty) else { continue }
             movingTray = layer
             // AppKit's card is y-up. React uses a flipped coordinate system
             // and a different layer anchor. Rotate around the card center.
@@ -561,15 +641,27 @@ final class PhotoDeck: NSView, LightboxSurface, MacPhotoDeck {
 
     private func drawCards() {
         guard let table, !bounds.isEmpty else { return }
-        let sample = (1 + max(-1, min(progress, 1))) * CGFloat(table.frames.count - 1) / 2
-        // At the first fraction of a drag use the direction-specific
-        // ordering immediately, then step depth only at whole samples.
-        let middle = table.frames.count / 2
-        let depth = progress == 0 ? middle :
-            progress > 0 ? max(middle + 1, Int(sample)) : min(middle - 1, Int(ceil(sample)))
-        let row = table.frames[Int(sample)]
-        let next = table.frames[min(Int(sample) + 1, table.frames.count - 1)]
-        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * (sample - floor(sample)) }
+        var trayOpacity: CGFloat = 0
+        // Several arrow presses or flicks can overlap. Resolve the newest
+        // first, so re-grabbing never discards a still-visible older turn.
+        func pose(_ i: Int) -> Pose? {
+            var result = table.pose(i - origin, progress)
+            for tail in tails.reversed() {
+                let t = tail.fraction
+                let step = tail.target - tail.origin
+                let phase = tail.from + (CGFloat(step) - tail.from) * t
+                guard let old = table.pose(i - tail.origin, phase) else { continue }
+                // Delay blending until the old swap has cleared. Reuse the
+                // cover's fade-in, which starts at zero at the depth change.
+                guard let current = result, let cover = table.pose(step, phase), cover.zIndex == 4 else {
+                    result = old
+                    continue
+                }
+                let blend = min(cover.reactionOpacity, t * t * (3 - 2 * t))
+                result = old.toward(current, by: blend, depth: current.zIndex)
+            }
+            return result
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -582,30 +674,42 @@ final class PhotoDeck: NSView, LightboxSurface, MacPhotoDeck {
                 card.bitmap.layer.frame = bounds
                 card.bitmap.updateResolution()
             }
-            let slot = row.count / 2 + i - origin
-            guard row.indices.contains(slot) else { layer.opacity = 0; continue }
-            let a = row[slot], b = next[slot]
-            let scale = mix(a.scale, b.scale)
-            layer.setAffineTransform(CGAffineTransform(translationX: mix(a.x, b.x) * bounds.width,
-                                                        y: -mix(a.y, b.y) * bounds.height)
-                .rotated(by: -mix(a.rotation, b.rotation) * .pi / 180)
-                .scaledBy(x: scale, y: scale))
-            layer.opacity = Float(mix(a.opacity, b.opacity))
-            layer.zPosition = table.frames[depth][slot].zIndex
+            guard let p = pose(i) else { layer.opacity = 0; continue }
+            layer.setAffineTransform(CGAffineTransform(translationX: p.x * bounds.width, y: -p.y * bounds.height)
+                .rotated(by: -p.rotation * .pi / 180)
+                .scaledBy(x: p.scale, y: p.scale))
+            layer.opacity = Float(p.opacity)
+            layer.zPosition = p.zIndex
+            if p.zIndex == 4 { trayOpacity = p.reactionOpacity }
             let top: CACornerMask = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
             let bottom: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
             var joins: CACornerMask = []
-            if layer.zPosition >= 4 {
+            let detached = min(1, max(0, (1 - p.scale) / 0.1))
+            if detached < 1 {
                 if selection?["header"] as? Bool == true { joins.formUnion(top) }
                 if selection?["caption"] as? Bool == true { joins.formUnion(bottom) }
             }
             layer.maskedCorners = top.union(bottom).subtracting(joins)
             card.bitmap.layer.maskedCorners = joins
-            card.bitmap.layer.cornerRadius = joins.isEmpty ? 0 : table.joinRadius
+            // Round the outer silhouette toward the free corners as the
+            // photo leaves its caption, keeping the inner bitmap clipped.
+            if !joins.isEmpty && detached > 0 {
+                let mask = layer.mask ?? CALayer()
+                mask.frame = layer.bounds
+                mask.backgroundColor = NSColor.black.cgColor
+                mask.cornerCurve = layer.cornerCurve
+                mask.maskedCorners = joins
+                mask.cornerRadius = layer.cornerRadius * detached
+                if layer.mask == nil { layer.mask = mask }
+            } else {
+                layer.mask = nil
+            }
+            card.bitmap.layer.cornerRadius = joins.isEmpty ? 0 :
+                table.joinRadius + detached * (layer.cornerRadius - table.joinRadius)
             // Transparent cards should show the chat surface, never the next photo.
             layer.backgroundColor = (joins.isEmpty ? cardColor : joinColor)?.cgColor
         }
-        positionReactions()
+        positionReactions(trayOpacity)
         // Keep capture and context-menu snapshots in the same depth order
         // as the onscreen compositor, including the instant of handoff.
         if let layers = layer?.sublayers, zip(layers, layers.dropFirst()).contains(where: { $0.zPosition > $1.zPosition }) {

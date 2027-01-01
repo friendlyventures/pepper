@@ -4,52 +4,82 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { stackHeightRatio } from '../../shared/transcript';
 import { galleryKey } from '../../../mobile/mediaGallery';
 import type { Message } from '../../../mobile/model';
-import { stackDrag, stackDuration, stackHandoff, stackPose } from '../../../mobile/stackMotion';
+import { interruptedPose, stackDrag, stackDuration, stackInterrupt, stackPose, stackWait, type StackTail } from '../../../mobile/stackMotion';
+import { useStackWindow } from '../../../mobile/useStackWindow';
 import { BubblePhoto, type PhotoSelection } from './chatPhotos';
 
-type Drag = { pointer: number; x: number; y: number; active: boolean; progress: number };
+type Drag = { pointer: number; x: number; y: number; active: boolean; progress: number; tails: StackTail[]; tick?: number };
 
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function cardStyle(offset: number, progress: number) {
-  const { x, y, scale, rotation, zIndex, opacity } = stackPose(offset, progress);
+function cardStyle({ x, y, scale, rotation, zIndex, opacity, reactionOpacity }: ReturnType<typeof stackPose>) {
   return {
     transform: `translate(${100 * x}%, ${100 * y}%) rotate(${rotation}deg) scale(${scale})`,
     opacity, zIndex,
+    '--stack-round': Math.max(0, Math.min(16, (1 - scale) * 160)) + 'px',
+    '--stack-reactions': reactionOpacity,
   };
 }
 
-// Cache the two directions for each slot. Chromium interpolates independently
-// of React, and we can scrub straight to the release point after a drag.
-const motion = new Map<number, Keyframe[]>();
-function keyframes(offset: number, direction: number) {
-  const key = offset * 10 + direction;
-  let frames = motion.get(key);
-  if (!frames) {
-    const samples = Math.ceil(stackDuration / (1000 / 120));
-    const times = Array.from({ length: samples + 1 }, (_, i) => i / samples);
-    // Keep the layer exchange discrete at peak tilt.
-    times.push(stackHandoff - .0001, stackHandoff);
-    frames = times.sort((a, b) => a - b).map(t => ({ offset: t, ...cardStyle(offset, t * direction) }));
-    motion.set(key, frames);
-  }
-  return frames;
+function place(card: HTMLElement, pose: ReturnType<typeof stackPose>) {
+  const { '--stack-round': radius, '--stack-reactions': fade, ...style } = cardStyle(pose);
+  Object.assign(card.style, style);
+  card.style.setProperty('--stack-round', radius);
+  card.style.setProperty('--stack-reactions', String(fade));
 }
 
-function turn(node: HTMLElement, from: number, direction: number, progress: number) {
+// Read the compositor's actual time on interruption, including turns that
+// haven't started yet. All cards in a fan play on the same timeline.
+const playing = new WeakMap<HTMLElement, { clock: Animation; target: number; interrupt: (time: number) => StackTail[] }>();
+function grab(node: HTMLElement) {
+  const turn = playing.get(node);
+  if (!turn) return [];
+  const tails = turn.interrupt(Number(turn.clock.currentTime));
+  playing.delete(node);
+  node.querySelectorAll('.chat-slide').forEach(card => card.getAnimations().forEach(a => a.cancel()));
+  return tails;
+}
+
+function scrub(node: HTMLElement, index: number, drag: Drag) {
+  const now = performance.now();
+  for (const card of node.querySelectorAll<HTMLElement>('.chat-slide')) {
+    place(card, interruptedPose(Number(card.dataset.index), index, drag.progress, drag.tails, now));
+  }
+  // A stationary finger should still let the preceding photo settle.
+  if (drag.tick) cancelAnimationFrame(drag.tick);
+  const last = drag.tails.at(-1);
+  if (last && last.start + last.duration > now) drag.tick = requestAnimationFrame(() => scrub(node, index, drag));
+}
+
+function turn(node: HTMLElement, origin: number, direction: number, drag?: Drag) {
+  const tails = drag?.tails ?? grab(node);
+  const start = performance.now();
+  const from = drag?.progress ?? 0;
+  const wait = stackWait(tails, start, from);
+  const duration = direction ? stackDuration * (1 - from * direction) : 220;
+  const total = wait + duration;
+  function progress(ms: number) {
+    const t = Math.max(0, Math.min(1, (ms - wait) / duration));
+    return direction ? from + (direction - from) * t : from * (1 - t) ** 3;
+  }
+  function interrupt(ms: number) {
+    const now = performance.now();
+    const active = stackInterrupt(tails, start + ms, origin, origin + direction, progress(ms));
+    return active.map(tail => ({ ...tail, start: now + (tail.start - start - ms) }));
+  }
+  // Match AppKit's five-millisecond resolution around the depth exchange.
+  const samples = Math.ceil(total / 5);
   const skip = reduced();
   for (const card of node.querySelectorAll<HTMLElement>('.chat-slide')) {
-    const offset = Number(card.dataset.index) - from;
-    card.getAnimations().forEach(animation => animation.cancel());
-    Object.assign(card.style, cardStyle(offset, 0));
+    const slot = Number(card.dataset.index);
+    place(card, stackPose(slot - origin - direction, 0));
     if (skip) continue;
-    if (!direction) {
-      card.animate([cardStyle(offset, progress), cardStyle(offset, 0)],
-        { duration: 220, easing: 'cubic-bezier(.2,.8,.25,1)' });
-    } else {
-      const animation = card.animate(keyframes(offset, direction), stackDuration);
-      animation.currentTime = Math.abs(progress) * stackDuration;
-    }
+    const frames = Array.from({ length: samples + 1 }, (_, i) => {
+      const ms = total * i / samples;
+      return cardStyle(interruptedPose(slot, origin, progress(ms), tails, start + ms));
+    });
+    const clock = card.animate(frames, total);
+    if (slot === origin) playing.set(node, { clock, target: origin + direction, interrupt });
   }
 }
 
@@ -66,21 +96,32 @@ export function PhotoStack({ items, index, select, open, children, progress }: {
   const drag = useRef<Drag | null>(null);
   const swiped = useRef(false);
   const aspectRatio = stackAspect(items);
-  function go(direction: number, progress = 0) {
+  function go(direction: number, gesture?: Drag) {
     const next = items[index + direction];
     if (!next || drag.current?.active) return;
-    turn(frame.current!, index, direction, progress);
+    turn(frame.current!, index, direction, gesture);
     select(next);
   }
   const step = useEffectEvent(go);
   // A jump, deletion or late arrival may change the selected slot mid-pan.
   const members = items.map(galleryKey).join('/');
+  const isWarm = useStackWindow(members, index);
   useLayoutEffect(() => {
     const node = frame.current!;
+    return () => {
+      if (drag.current?.tick) cancelAnimationFrame(drag.current.tick);
+      grab(node);
+    };
+  }, [members]);
+  useLayoutEffect(() => {
+    const node = frame.current!;
+    const turn = playing.get(node);
+    if (turn && turn.target !== index) grab(node);
     if (drag.current?.active) {
       for (const card of node.querySelectorAll<HTMLElement>('.chat-slide')) {
-        Object.assign(card.style, cardStyle(Number(card.dataset.index) - index, 0));
+        place(card, stackPose(Number(card.dataset.index) - index, 0));
       }
+      if (drag.current.tick) cancelAnimationFrame(drag.current.tick);
       delete node.dataset.dragging;
     }
     drag.current = null;
@@ -130,15 +171,13 @@ export function PhotoStack({ items, index, select, open, children, progress }: {
       start.active = true;
       node.setPointerCapture(start.pointer);
       node.dataset.dragging = '';
-      node.querySelectorAll('.chat-slide').forEach(card => card.getAnimations().forEach(a => a.cancel()));
+      start.tails = grab(node);
     }
     if (reduced()) return;
     const limit = node.clientWidth;
     const distance = items[index + (dx < 0 ? 1 : -1)] ? dx : Math.sign(dx) * Math.min(limit * .06, Math.abs(dx) * .14);
     start.progress = stackDrag(distance, limit);
-    for (const card of node.querySelectorAll<HTMLElement>('.chat-slide')) {
-      Object.assign(card.style, cardStyle(Number(card.dataset.index) - index, start.progress));
-    }
+    scrub(node, index, start);
   }
 
   function finish(event: PointerEvent<HTMLDivElement>) {
@@ -146,13 +185,14 @@ export function PhotoStack({ items, index, select, open, children, progress }: {
     if (!start || event.pointerId !== start.pointer) return;
     drag.current = null;
     if (!start.active) return;
+    if (start.tick) cancelAnimationFrame(start.tick);
     const node = event.currentTarget;
     delete node.dataset.dragging;
     const dx = event.clientX - start.x;
     const direction = dx < 0 ? 1 : -1;
     if (event.type === 'pointerup' && items[index + direction] && Math.abs(dx) >= Math.min(45, .18 * node.clientWidth)) {
-      go(direction, start.progress);
-    } else turn(node, index, 0, start.progress);
+      go(direction, start);
+    } else turn(node, index, 0, start);
   }
 
   return <div ref={frame} className="chat-stack" role="group" aria-roledescription="carousel" aria-label="Photos"
@@ -170,16 +210,16 @@ export function PhotoStack({ items, index, select, open, children, progress }: {
       if (!event.isPrimary || event.button !== 0) return;
       swiped.current = false;
       if ((event.target as Element).closest('.chat-page, .chat-reactions, .chat-transfer')) return;
-      drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, active: false, progress: 0 };
+      drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, active: false, progress: 0, tails: [] };
     }}
     onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
     onClickCapture={event => {
       if (swiped.current && event.detail) event.stopPropagation();
     }}>
     {/* The third neighbor enters the fan as the next photo comes forward. */}
-    {items.map((item, i) => Math.abs(i - index) <= 3 &&
+    {items.map((item, i) => isWarm(i) &&
       <div key={galleryKey(item)} className="chat-slide" inert={i !== index}
-        data-index={i} style={cardStyle(i - index, 0)}>
+        data-index={i} style={cardStyle(stackPose(i - index, 0))}>
         <BubblePhoto message={item} open={open} showDownload={i === index && !progress}>
           {children(item)}
         </BubblePhoto>
