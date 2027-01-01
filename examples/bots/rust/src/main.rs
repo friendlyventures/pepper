@@ -110,7 +110,7 @@ fn config() -> Result<Config, &'static str> {
                 Mode::GroupOnly(id)
             }
         }
-        _ => return Err("Usage: basket-chat [--post | --group-only | --reactions]"),
+        _ => return Err("Usage: cargo run -- [--post | --group-only | --reactions]"),
     };
     let id = env::var("PEPPER_NODE_ID").map_err(|_| "Missing node ID")?;
     let node: EndpointId = id.parse().map_err(|_| "Invalid node ID")?;
