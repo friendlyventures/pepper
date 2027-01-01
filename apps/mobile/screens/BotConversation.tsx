@@ -130,7 +130,7 @@ export function BotPage({ active, close, group, positions, ...content }: Content
 }) {
   const { color, s, base } = useStyles();
   const { bot, view, kit } = content;
-  const { bottom } = useScreen();
+  const { bottom, vertical, chatBar } = useScreen();
   const message = view.surface === 'message';
   const list = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const restored = useRef(false);
@@ -145,6 +145,8 @@ export function BotPage({ active, close, group, positions, ...content }: Content
       if (y) list.current?.scrollTo({ y, animated: false });
     }}
     onScroll={({ nativeEvent }) => { if (restored.current) positions.set(view.id, Math.max(0, nativeEvent.contentOffset.y)); }}
+    // Duo header actions can also trigger the status-bar shortcut, as in the transcript.
+    scrollsToTop={!vertical && !chatBar}
     scrollEventThrottle={50}
     contentContainerStyle={[s.page, { paddingBottom: Math.max(16, bottom) }]}
     testID="bot-page" keyboardDismissMode="on-drag">
