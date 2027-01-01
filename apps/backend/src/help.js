@@ -16,8 +16,10 @@ export const privacy = `
 <p>When you message a bot, its worker receives your message. If you enable voice for a bot on your node, the worker can receive recordings you send it directly. This is separate from sharing transcripts in chats.</p>
 <p>Check how the bot processes messages before sending sensitive information.</p>
 <h3 id="pepper-home">Pepper Home</h3>
-<p>With follow-ups enabled, Pepper Home remembers up to six verified results from the past 24 hours. Each owner’s private chat with each bot has its own context. Send <code>/reset</code> to clear the context without deleting the chat.</p>
-<p>Pepper Home can run locally. If you enable cloud transcription, the transcription provider receives your audio. If you use OpenAI or another model provider to interpret commands, it receives your current text or transcript. With follow-ups enabled, it can also receive brief action summaries covering the device type, number of devices and outcome. Pepper Home doesn’t resend earlier audio or transcripts.</p>
+<p>With conversation memory enabled, Pepper Home keeps up to six verified results from the past 24 hours. Each owner’s private chat with each bot has its own context. Results include status checks. If only part of a request succeeds, Pepper Home remembers just the changes it verified.</p>
+<p>Send <code>/reset</code> to clear this context. Buttons tied to those results stop working. Your chat history stays intact. This doesn’t change how long providers keep data they’ve already received.</p>
+<p>Pepper Home can run locally. If you enable cloud transcription, the transcription provider receives your current audio. If you use OpenAI or another model provider to interpret commands, it receives your current text or transcript. Pepper Home doesn’t resend earlier audio or transcripts.</p>
+<p>With memory enabled, the model may also receive brief summaries of recent actions, including the device type, number of devices and outcome. It can also learn whether the last set of devices was used for lighting.</p>
 <p>For targeted searches, tool results can include the number of matches, device type and supported actions. If you enable match sharing, the model may also receive up to three relevant device display names, their types and supported actions. Exact entity IDs, state readings and the full device inventory stay local.</p>
 
 <h2>Voice and video calls</h2>

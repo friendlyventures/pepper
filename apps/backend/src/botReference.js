@@ -337,8 +337,9 @@ ${frame({
 <li>Treat audio and transcripts as untrusted. Check permissions for every request, including follow-ups. Ask the owner to clarify ambiguous requests before taking action.</li>
 </ol>
 <aside>
-<p><a href="/bots#ha">Pepper Home</a> can understand follow-ups like “Turn it back on.” When enabled, this feature uses up to six verified results from the past 24 hours. Each owner’s private chat with each bot has its own context. Send <code>/reset</code> to clear that context.</p>
-<p>If you enable cloud transcription, the provider receives the current audio. If you use OpenAI or another model provider, it receives the current text or transcript and can receive brief action summaries covering device type, count and outcome. Pepper Home doesn’t resend earlier audio or transcripts.</p>
+<p><a href="/bots#ha">Pepper Home</a> can understand follow-ups like “Turn it back on.” With memory enabled, each private chat between an owner and a bot keeps up to six verified results from the past 24 hours. These include status checks and the verified changes from partially successful requests.</p>
+<p>Send <code>/reset</code> to clear the context and disable controls tied to those results. Chat history and provider retention stay unchanged.</p>
+<p>Cloud transcription sends the current audio to the transcription provider. OpenAI or another selected model provider receives the current text or transcript. With memory enabled, the model may also receive action summaries (device type, count and outcome) and whether the last set of devices was used for lighting. Pepper Home doesn’t resend earlier audio or transcripts.</p>
 <p>With match sharing enabled, the model may also receive up to three relevant device display names, their types and supported actions for a targeted search. Exact entity IDs, state readings and the full inventory stay local. <a href="/privacy.html#pepper-home">Pepper Home privacy</a></p>
 </aside>
 
