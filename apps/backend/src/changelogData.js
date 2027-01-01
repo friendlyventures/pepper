@@ -1,6 +1,28 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-01', id: 'bot-app-edge',
+    builds: { ios: 'App update · Internal TestFlight 1.1.18 (37)', android: 'App update · Google Play internal 1.1.18 (27)' },
+    changes: [
+      'Bot apps now scroll to the bottom of the screen. The last row stays clear of system controls.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'app-reading-progress',
+    builds: { ios: 'App update · Internal TestFlight 1.1.18 (37)', android: 'App update · Google Play internal 1.1.18 (27)', mac: '1.1.45', windows: '1.1.41', linux: '1.1.18' },
+    changes: [
+      'Switch between periods in a bot dashboard without changing anyone else’s view. App-only groups and bots now keep everything on the page, with no separate Updates inbox.',
+      'Supported apps can mark what’s new since your last visit. Those marks stay visible while you browse, and your progress follows you across paired devices.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'bot-app-notifications', builds: { node: '1.1.14' },
+    changes: [
+      'Bots can send app notifications without posting in chat. Each app keeps its own alert setting.',
+      'A direct bot can learn which version of its page you last saw. Opening a group app keeps that information private unless you send the bot an action.',
+    ],
+  },
+  {
     date: '2027-01-01', id: 'switcher-heart', builds: { linux: '1.1.17' },
     changes: [
       'Typing <3 and pressing Enter now sends a heart even while the chat switcher is closing.',
