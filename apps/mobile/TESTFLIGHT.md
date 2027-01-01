@@ -1,5 +1,5 @@
-Record a voice message, pause, resume and stop. Review it before sending. Try switching apps while recording and check that the microphone stops and the clip is ready for review when you return.
+Open a link in a chat while you have an unsent draft. Close the browser and check that your draft and reading position are still there.
 
-Play an older voice message. Pause, drag across the waveform, change speed and resume. On iOS 26 or later with a compatible speech model installed, tap the speech bubble and expand a longer transcript.
+In the RSS reader, tap a headline, confirm the destination and close the article. Try copying the headline with a long press. Check that the feed stays in place when you open and close the menu.
 
-On Pepper Node 1.1.13 or later, open a supported bot app. Try its three-dot menu and check that returning to the page keeps your place.
+Turn off In-app browser in Settings → Chats. Check that a chat link opens in your usual browser, then turn the setting back on.

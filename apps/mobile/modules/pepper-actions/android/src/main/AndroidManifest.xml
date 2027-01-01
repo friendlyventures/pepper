@@ -9,6 +9,10 @@
        Keep that from becoming a Play requirement for the entire app. -->
   <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
   <queries>
+    <!-- Resolve the user's browser before handing it a web address. -->
+    <intent>
+      <action android:name="android.support.customtabs.action.CustomTabsService" />
+    </intent>
     <!-- Check for a reader before showing Android's chooser with no options. -->
     <intent>
       <action android:name="android.intent.action.VIEW" />
@@ -17,6 +21,8 @@
   </queries>
   <application android:appComponentFactory="com.friendlyventures.pepper.actions.DocumentComponentFactory"
     tools:replace="android:appComponentFactory">
+    <activity android:name=".OpenInBrowserActivity" android:exported="false"
+      android:noHistory="true" android:theme="@android:style/Theme.NoDisplay" />
     <service android:name=".DocumentRenderer" android:exported="false"
       android:process=":pdf" android:isolatedProcess="true" />
     <provider

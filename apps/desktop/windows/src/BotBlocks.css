@@ -150,7 +150,8 @@
 }
 .bot-blocks .bb-story-link span { color: var(--muted); font-weight: 400; }
 .bot-blocks .bb-story-link:enabled:hover { text-decoration: underline; }
-.bot-blocks :is(.bb-photo, .bb-story-link):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.bot-blocks strong[role=link]:not([aria-disabled=true]) { cursor: pointer; }
+.bot-blocks :is(.bb-photo, .bb-story-link, strong[role=link]):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .bot-blocks .bb-story-row { display: flex; gap: 12px; align-items: flex-start; }
 .bot-blocks .bb-story-text { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; }
 .bot-blocks :is(.bb-image, .bb-thumb, .bb-lead) {

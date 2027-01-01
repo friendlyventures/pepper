@@ -5,6 +5,7 @@ import { usePepperNews } from '../../mobile/usePepperNews';
 import { useChat } from '../../mobile/chatContext';
 import { cameraQualitySettings, mediaQualitySettings } from '../../mobile/mediaQualitySettings';
 import { nodeConnectionLabel, relayDetail } from '../../mobile/useConnectionTitle';
+import { useBrowserPreference } from '../../mobile/browserPreference';
 import { useDebugMode } from '../../mobile/debugMode';
 import { setNodeIndicator, useNodeIndicator } from '../../mobile/nodeIndicator';
 import { notificationChoices, notificationLabels, notificationMode } from '../../mobile/settingsDetails';
@@ -23,6 +24,7 @@ export function useDesktopSettings(visible: boolean) {
   const chat = useChat();
   const channel = usePepperNews();
   const debug = useDebugMode();
+  const browser = useBrowserPreference();
   const showRoute = useNodeIndicator();
   const [confirm, setConfirm] = useState(false);
   const [adminExpanded, setAdminExpanded] = useState(false);
@@ -35,7 +37,7 @@ export function useDesktopSettings(visible: boolean) {
   }, [visible, refreshNodePath]);
   const demo = chat.connection === 'demo';
   return {
-    ...chat, channel, debug, demo, confirm, setConfirm,
+    ...chat, channel, debug, browser, demo, confirm, setConfirm,
     appearanceSummary: mode === 'system' ? 'System' : themeShortNames[active],
     notificationSummary: chat.notifications && (chat.notifications.busy ? 'Updating…'
       : notificationLabels[notificationOptions(chat.notifications).mode]),

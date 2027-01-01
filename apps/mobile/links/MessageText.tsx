@@ -1,9 +1,10 @@
 import React, { useContext, useMemo } from 'react';
-import { Clipboard, Image, Linking, Platform, Pressable as NativePressable, Text, View, type PressableProps, type StyleProp, type TextStyle } from 'react-native';
+import { Clipboard, Image, Platform, Pressable as NativePressable, Text, View, type PressableProps, type StyleProp, type TextStyle } from 'react-native';
 import { showAlert } from '../showAlert';
 
 import type { Message } from '../model';
 import { isLink, type MessagePart, type WebLink } from './messageLinks';
+import { openWebLink } from './openWebLink';
 import { CodeCopy, CopyCode } from './CodeCopy';
 import { messageContent, pendingLink } from './preview';
 import { linkCaption, linkCard, loadingLinkAspect, loadingLinkWidth } from './linkCard';
@@ -88,11 +89,11 @@ export function messageRuns(parts: MessagePart[], c: Colors, copy?: (text: strin
 }
 
 export function openLink(link: WebLink, onDismiss?: () => void) {
-  const open = () => { Linking.openURL(link.href).catch(() => showAlert('Couldn’t open this link')); };
+  const open = () => { openWebLink(link.href).catch(() => showAlert('Couldn’t open this link')); };
   if (!link.destination) return open();
   showAlert(`Open ${link.host}?`, link.href, [
     { text: 'Cancel', style: 'cancel', onPress: onDismiss },
-    { text: 'Open', onPress: () => { onDismiss?.(); open(); } },
+    { text: 'Open', onPress: () => { open(); onDismiss?.(); } },
   ], { onDismiss });
 }
 

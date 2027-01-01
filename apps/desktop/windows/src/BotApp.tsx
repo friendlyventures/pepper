@@ -11,7 +11,8 @@ import { tabUnread, type BotView } from '../../../mobile/botUi';
 import { viewTitle } from '../../shared/botSurfaces';
 import { useBotMenu, useMarkView, type BotApp, type BotKeyboard } from '../../shared/useBotApp';
 import { BotBlocks } from './BotBlocks';
-import { botMenu, openExternal } from './shell';
+import { botMenu } from './shell';
+import { openWebLink } from './openWebLink';
 import './botApp.css';
 
 type Props = { bot: BotApp };
@@ -23,7 +24,7 @@ export function Surface({ bot, view }: Props & { view: BotView }) {
     {view.private && <span className="bot-private"><LockKeyhole size={12}/>Only you</span>}
     {view.approved && <BotBlocks key={bot.key(view)} blocks={view.blocks}
       seenCursor={view.surface === 'tab' ? bot.kit.seenCursor : undefined}
-      onLink={url => { void openExternal({ confirm: url }).catch(() => setError('Couldn’t open link.')); }}
+      onLink={url => { void openWebLink({ confirm: url }).catch(() => setError('Couldn’t open link.')); }}
       pending={app.pending === view.id} disabled={!!app.pending || !!(app.appOnly && app.loading)}
       onAction={view.surface === 'tab' ? bot.kit.invoke : (id, fields) => app.invoke(view, id, fields)} />}
     {error && <span role="alert">{error}</span>}
@@ -106,7 +107,7 @@ export function AppMenu({ bot, toolbar }: Props & { toolbar?: boolean }) {
         <PanelHeader title={sheet.label} busy={pending} dismiss={kit.close}/>
         <div className="bot-sheet-body">
           <BotBlocks key={sheetKey} blocks={sheet.blocks} seenCursor={kit.seenCursor} onAction={kit.invoke}
-            onLink={url => { void openExternal({ confirm: url }).catch(() => setError('Couldn’t open link.')); }}
+            onLink={url => { void openWebLink({ confirm: url }).catch(() => setError('Couldn’t open link.')); }}
             pending={pending} disabled={kit.disabled}/>
         </div>
         {failure}{note}

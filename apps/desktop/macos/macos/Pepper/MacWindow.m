@@ -1,4 +1,5 @@
 #import "MacWindow.h"
+#import "Bridge/Browser.h"
 #import "Bridge/Iroh.h"
 #import <CoreImage/CoreImage.h>
 #import <Network/Network.h>
@@ -411,7 +412,8 @@ RCT_EXPORT_METHOD(observeNetwork:(BOOL)enabled) {
 }
 
 - (NSDictionary *)constantsToExport {
-  return @{ @"isKey": @(MacWindow.canReadTranscript), @"titleBarHeight": @(conversation.contentView.safeAreaInsets.top) };
+  return @{ @"isKey": @(MacWindow.canReadTranscript), @"titleBarHeight": @(conversation.contentView.safeAreaInsets.top),
+            @"doubleClickIntervalMs": @(1000 * NSEvent.doubleClickInterval) };
 }
 
 + (void)titleBarChanged:(NSNotification *)note {
@@ -668,6 +670,13 @@ RCT_EXPORT_METHOD(finishQuickSwitch:(BOOL)ready) {
 
 RCT_EXPORT_METHOD(setUpdateBlocked:(BOOL)blocked) {
   [(id<MacPhotoPicking>)conversation.delegate setUpdateBlocked:blocked];
+}
+
+RCT_EXPORT_METHOD(openInAppBrowser:(NSString *)url
+                  resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
+  if (![PepperBrowser open:url inWindow:conversation onClose:^{ resolve(@YES); }]) {
+    reject(@"browser", @"Couldn’t open this link.", nil);
+  }
 }
 
 RCT_EXPORT_METHOD(pickPhotos:(NSString *)composer) {

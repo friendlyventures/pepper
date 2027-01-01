@@ -49,12 +49,16 @@ target 'Pepper' do
       apply_fix.call("#{views}/Text/RCTParagraphComponentView.mm", '_sizingParagraph', 'selectable-text')
       # Use the live TextKit run for cursors on read-only message text.
       apply_fix.call("#{views}/Text/RCTParagraphComponentView.mm", 'pepperMessageParagraph', 'message-cursor')
+      # Include headline links when NSTextView overrides the paragraph cursor.
+      apply_fix.call("#{views}/Text/RCTParagraphComponentView.mm", 'pepper-bot-headline', 'bot-headline-cursor')
       # Fabric can recycle a button as a plain view and then as a same-size
       # button. Never reuse an NSTrackingArea that AppKit no longer owns.
       apply_fix.call("#{views}/View/RCTViewComponentView.mm", '_trackingArea = nil;', 'hover-tracking')
       # Fabric 0.83.2 offers accessibilityActivate but AppKit asks for AXPress.
       # Opt in only our bot period controls, including after native view reuse.
       apply_fix.call("#{views}/View/RCTViewComponentView.mm", 'pepperCanActivateBotSegment', 'bot-segment-press')
+      # Reuse AXPress on selectable article links without activating unrelated text.
+      apply_fix.call("#{views}/View/RCTViewComponentView.mm", 'pepper-bot-headline-', 'bot-headline-press')
       # A scroll can enable maintainVisibleContentPosition during a mount. Only
       # use an anchor measured in that mount and still attached to this list.
       apply_fix.call("#{views}/ScrollView/RCTScrollViewComponentView.mm", '_firstVisibleView.superview != _contentView', 'scroll-anchor')
