@@ -7,6 +7,41 @@ import { downloads } from '../src/publicConfig.js';
 const origin = 'https://peppermessenger.com';
 const page = path => worker.fetch(new Request(origin + path), {});
 
+test('Bot API links resolve across the guides without exposing private bot links', async () => {
+  const docs = new Map();
+  for (const path of ['/bots', '/bots/start', '/bots/apps', '/bots/reference']) {
+    const response = await page(path);
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    assert.doesNotMatch(html, /src="\/contact.js"/);
+    docs.set(path, html);
+    assert.equal((await page(path + '/')).headers.get('location'), origin + path);
+    assert.equal((await page(path + '?token=example')).status, 404);
+  }
+  for (const [path, html] of docs) {
+    for (const [, href] of html.matchAll(/<a [^>]*href="([^"]+)"/g)) {
+      const target = new URL(href, origin + path);
+      if (target.origin !== origin || !target.pathname.startsWith('/bots') || !target.hash) continue;
+      assert.ok(docs.get(target.pathname)?.includes(`id="${target.hash.slice(1)}"`), href);
+    }
+  }
+  const privateLink = await (await page('/bot')).text();
+  assert.match(privateLink, /noindex,nofollow/);
+  assert.doesNotMatch(privateLink, /\/site\/bots\.js/);
+});
+
+test('the downloadable Scout script matches the source readers can review before running', async () => {
+  const response = await page('/bots/scout.py');
+  assert.equal(response.headers.get('content-type'), 'text/plain; charset=utf-8');
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  const guide = await (await page('/bots/apps')).text();
+  const [, sample] = guide.match(/<code class="language-python">([\s\S]*?)<\/code>/);
+  const escaped = (await response.text()).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const unstyled = sample.replaceAll('<span class="lit">', '').replaceAll('<span class="str">', '')
+    .replaceAll('<span class="key">', '').replaceAll('</span>', '');
+  assert.equal(escaped, unstyled + '\n');
+});
+
 test('site pages advertise the Pepper mark and direct favicon probes return cacheable icons', async () => {
   const env = { SITE: { fetch(request) {
     const path = new URL(request.url).pathname;

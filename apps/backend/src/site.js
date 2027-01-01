@@ -11,6 +11,8 @@ import { guide } from './guide.js';
 import { why } from './why.js';
 import { privacy, support } from './help.js';
 import { symbols, details } from './siteArt.js';
+import { botDocs, botPaths } from './botDocs.js';
+import { scoutExample } from './scoutExample.js';
 import { home } from './home.js';
 import { byteRange } from './byteRange.js';
 import { style, themes } from './siteStyle.js';
@@ -94,10 +96,12 @@ function page(path, remote, downloads) {
 }
 
 function html(path, remote, downloads) {
-  const [title, content, privateLink] = page(path, remote, downloads);
+  const docs = botDocs(path);
+  const [title, content, privateLink] = docs ?? page(path, remote, downloads);
   if (!content) return;
   const landing = path === '/';
-  const description = privateLink ? 'Open this private Pepper link on your own device.'
+  const description = docs ? docs[3]
+    : privateLink ? 'Open this private Pepper link on your own device.'
     : landing ? 'Pepper is an open source messaging app you can host yourself. Keep your chats and photos on a computer you own and talk to friends on other servers.'
     : path === '/get/linux' ? 'Download Pepper for 64-bit Linux and choose how to install it on your desktop.'
     : path === '/why' ? 'Why we built a personal messenger you can host yourself, how independent servers connect and what you can do with your own chat history.'
@@ -113,7 +117,8 @@ function html(path, remote, downloads) {
   <title>Pepper · ${title}</title>
   <meta property="og:title" content="Pepper · ${title}">
   <meta property="og:description" content="${description}">
-  ${landing ? `<meta property="og:image" content="https://peppermessenger.com/site/jump-small.webp">
+  ${docs ? `<meta property="og:image" content="https://peppermessenger.com/site/scout.webp">
+  <meta property="og:image:alt" content="Scout, a little red robot, reads a map in the mountains.">` : landing ? `<meta property="og:image" content="https://peppermessenger.com/site/jump-small.webp">
   <meta property="og:image:type" content="image/webp">
   <meta property="og:image:width" content="1440">
   <meta property="og:image:height" content="960">
@@ -125,16 +130,17 @@ function html(path, remote, downloads) {
   <link rel="icon" href="/favicon.ico" type="image/x-icon" sizes="16x16 32x32 48x48">
   <link rel="icon" href="/mark.svg" type="image/svg+xml" sizes="any">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
-  ${landing ? '<link rel="stylesheet" href="/themes.css">' : ''}
-  <link rel="stylesheet" href="${landing ? '/site/home.css' : '/site.css'}">
-  ${!landing && !privateLink ? '<link rel="stylesheet" href="/site/pages.css">' : ''}
+  ${landing || docs ? '<link rel="stylesheet" href="/themes.css">' : ''}
+  <link rel="stylesheet" href="${docs ? '/site/bots.css' : landing ? '/site/home.css' : '/site.css'}">
+  ${!docs && !landing && !privateLink ? '<link rel="stylesheet" href="/site/pages.css">' : ''}
   <script defer${privateLink ? '' : ' blocking="render"'} src="/site.js"></script>
+  ${docs ? '<script defer src="/site/bots.js"></script>' : ''}
   ${landing ? '<script defer src="/site/home.js"></script>' : ''}
   ${privateLink ? '<script defer src="/contact.js"></script>' : ''}
 </head>
-<body id="${landing ? 'top' : 'pw-site'}" data-theme="cayenne"${privateLink || landing ? '' : ' class="public-page"'}>
+<body id="${landing ? 'top' : 'pw-site'}" data-theme="cayenne"${privateLink || landing || docs ? '' : ' class="public-page"'}>
   ${symbols}
-  ${landing ? content : `<nav class="pw-nav" aria-label="Pepper">
+  ${landing || docs ? content : `<nav class="pw-nav" aria-label="Pepper">
     <a class="pw-brand" href="/" aria-label="Pepper home"><svg><use href="#pepper-cayenne"/></svg><svg><use href="#pepper-sans"/></svg></a>
     ${nav.map(([href, label]) => `<a href="${href}" ${path.startsWith(href) ? 'aria-current="page"' : ''}>${label}</a>`).join('')}
     <button class="pw-theme" type="button" aria-label="Use dark theme"><svg class="ic"><use href="#pw-moon"/></svg></button>
@@ -143,7 +149,7 @@ function html(path, remote, downloads) {
   <footer>
     <span>© Friendly Ventures</span>
     <a href="https://github.com/friendlyventures/pepper-node" rel="noreferrer">GitHub ↗</a>
-    <a href="https://docs.peppermessenger.com/bots/" rel="noreferrer">Bots &amp; agents</a>
+    <a href="/bots" rel="noreferrer">Bots &amp; agents</a>
     <a href="/changelog">Changelog</a>
     <a href="/support.html">Support</a>
     <a href="/privacy.html">Privacy</a>
@@ -153,6 +159,7 @@ function html(path, remote, downloads) {
 }
 
 const assets = new Map([
+  ['/bots/scout.py', ['text/plain', scoutExample + '\n']],
   ['/site.js', ['text/javascript', script]],
   ['/themes.css', ['text/css', themes]],
   ['/site.css', ['text/css', style]],
@@ -260,6 +267,9 @@ export async function publicSite(request, env = {}) {
   }
   // Bare domains can start on HTTP. Leave private fragments in the browser.
   if (protocol === 'http:') return Response.redirect('https://peppermessenger.com' + pathname + search, 308);
+  if (pathname.endsWith('/') && botPaths.includes(pathname.slice(0, -1))) {
+    return Response.redirect('https://peppermessenger.com' + pathname.slice(0, -1), 308);
+  }
   if (icons.has(pathname) || pathname.startsWith('/site/')) return siteAsset(request, env.SITE, pathname);
   const links = association(pathname, env);
   const [mime, body] = links ? ['application/json', JSON.stringify(links)]

@@ -1,6 +1,12 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-01', id: 'mac-background-delete', builds: { mac: '1.1.48' },
+    changes: [
+      'When you right-click a message in a background window and choose Delete, Pepper now asks for confirmation.',
+    ],
+  },
+  {
     date: '2027-01-01', id: 'conversation-mutes',
     builds: { ios: '1.1.20 · Internal TestFlight build 39', android: '1.1.20 · Google Play internal build 29', mac: '1.1.47', windows: '1.1.43', linux: '1.1.20' },
     changes: [
