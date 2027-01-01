@@ -6,10 +6,10 @@ import { tileMaskUri } from '../tileMask.ts';
 import { isBotBlock, isBotBlocks, isBotFeedback, isBotMenu, linkHost } from '../botBlock.ts';
 
 test('theme changes recolor ink and preserve all four coverage levels and row order', () => {
-  const pixels = Buffer.alloc(576, 0x1b);
-  pixels[575] = 0xe4;
+  const runs = Buffer.alloc(225, 0xff);
+  runs.set([0x3f, 0x7f, 0xbf]);
   for (const color of ['ffc012', '22cafe']) {
-    const png = Buffer.from(tileMaskUri(pixels.toString('base64'), '#' + color).split(',')[1], 'base64');
+    const png = Buffer.from(tileMaskUri(runs.toString('base64'), '#' + color).split(',')[1], 'base64');
     const chunk = name => {
       const i = png.indexOf(name);
       return png.subarray(i + 4, i + 4 + png.readUInt32BE(i - 4));
@@ -17,11 +17,13 @@ test('theme changes recolor ink and preserve all four coverage levels and row or
     assert.equal(chunk('PLTE').toString('hex'), color.repeat(4));
     assert.deepEqual([...chunk('tRNS')], [0, 85, 170, 255]);
     const rows = inflateSync(chunk('IDAT'));
-    assert.equal(rows.length, 48 * 13);
-    for (let i = 0; i < 48; i++) {
-      assert.equal(rows[i * 13], 0);
-      assert.deepEqual(rows.subarray(i * 13 + 1, i * 13 + 13), pixels.subarray(i * 12, i * 12 + 12));
-    }
+    assert.equal(rows.length, 120 * 31);
+    const indices = Buffer.concat(Array.from({ length: 120 }, (_, i) => {
+      assert.equal(rows[i * 31], 0);
+      return rows.subarray(i * 31 + 1, i * 31 + 31);
+    }));
+    assert.deepEqual(indices, Buffer.concat([Buffer.alloc(16), Buffer.alloc(16, 0x55),
+      Buffer.alloc(16, 0xaa), Buffer.alloc(3552, 0xff)]));
   }
 });
 
@@ -65,9 +67,10 @@ test('article and sheet images share a bounded baseline JPEG budget and cannot t
   const tile = { type: 'button', label: 'Basil', actionId: 'buy', tile: { image: jpeg, detail: '1 bunch', checked: false } };
   const grid = { type: 'grid', browse: 'items', blocks: [tile] };
   assert.ok(isBotBlocks([grid, story]));
-  const mask = Buffer.alloc(576, 0x1b).toString('base64');
+  const mask = '/'.repeat(300);
   assert.ok(isBotBlock({ ...tile, tile: { mask } }));
-  for (const invalid of [{ mask, image: jpeg }, { mask: mask.slice(1) }, { mask: mask + 'A' }, { mask: '='.repeat(768) }]) {
+  for (const invalid of [{ mask, image: jpeg }, { mask: 'A'.repeat(300) }, { mask: mask + '////' },
+    { mask: Buffer.alloc(2400, 5).toString('base64') }, { mask: '='.repeat(768) }]) {
     assert.equal(isBotBlock({ ...tile, tile: invalid }), false);
   }
   assert.equal(isBotBlocks([grid, grid]), false);

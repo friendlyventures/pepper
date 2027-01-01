@@ -33,6 +33,15 @@ function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+function validMask(value: unknown) {
+  if (typeof value !== 'string' || value.length < 300 || value.length > 3072 ||
+      value.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return false;
+  const runs = toByteArray(value);
+  let pixels = 0;
+  for (const run of runs) pixels += (run & 63) + 1;
+  return pixels === 120 * 120 && fromByteArray(runs) === value;
+}
+
 function id(value: unknown): value is string {
   return typeof value === 'string' && !['__proto__', 'constructor', 'prototype'].includes(value) && /^[A-Za-z0-9_.:-]{1,80}$/.test(value);
 }
@@ -162,8 +171,7 @@ function checkTree(value: unknown, cursor?: number, menu?: unknown[]) {
         return !readOnly && only('label', 'actionId', 'style', 'confirm', 'disabled', 'tile') && label && action(item.actionId) &&
           (item.tile === undefined || (object(item.tile) &&
             Object.keys(item.tile).every(k => ['icon', 'image', 'mask', 'detail', 'checked'].includes(k)) &&
-            (item.tile.mask === undefined || (item.tile.image === undefined && typeof item.tile.mask === 'string' &&
-              item.tile.mask.length === 768 && /^[A-Za-z0-9+/]+$/.test(item.tile.mask))) &&
+            (item.tile.mask === undefined || (item.tile.image === undefined && validMask(item.tile.mask))) &&
             (item.tile.checked === undefined || typeof item.tile.checked === 'boolean') &&
             (item.tile.icon === undefined || text(item.tile.icon, 32)) &&
             (item.tile.detail === undefined || text(item.tile.detail, 128)) &&

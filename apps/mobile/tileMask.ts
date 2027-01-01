@@ -12,14 +12,24 @@ function chunk(tag: string, bytes: number[]) {
   return [...bigEndian(bytes.length), ...body, ...bigEndian(~crc)];
 }
 
-// The validated mask supplies only four coverage levels. Construct a fixed 48px
+// The validated mask supplies only four coverage levels. Construct a fixed 120px
 // indexed PNG locally so even native views without template tint use the theme.
 export function tileMaskUri(mask: string, tint: string) {
-  const alpha = toByteArray(mask);
+  const runs = toByteArray(mask);
   const rgb = /^#[0-9a-f]{6}$/i.test(tint) ? parseInt(tint.slice(1), 16) : 0;
   const color = bigEndian(rgb).slice(1);
-  const rows: number[] = [];
-  for (let i = 0; i < 576; i += 12) rows.push(0, ...alpha.subarray(i, i + 12));
+  // Each scanline starts with a zero filter byte, followed by 30 bytes
+  // of palette indices. A coverage run can cross one scanline boundary.
+  const rows = new Uint8Array(120 * 31);
+  let pixel = 0;
+  for (const run of runs) {
+    const end = pixel + (run & 63) + 1;
+    const level = run >> 6;
+    for (; pixel < end; pixel++) {
+      const offset = 1 + Math.floor(pixel / 120) + (pixel >> 2);
+      rows[offset] |= level << (6 - (pixel % 4) * 2);
+    }
+  }
 
   // A single uncompressed zlib block and its Adler-32 trailer.
   let a = 1, b = 0;
@@ -31,7 +41,7 @@ export function tileMaskUri(mask: string, tint: string) {
   const data = [0x78, 1, 1, n & 255, n >> 8, ~n & 255, ~n >> 8 & 255, ...rows, ...bigEndian(b << 16 | a)];
   return 'data:image/png;base64,' + fromByteArray(Uint8Array.from([
     137, 80, 78, 71, 13, 10, 26, 10,
-    ...chunk('IHDR', [...bigEndian(48), ...bigEndian(48), 2, 3, 0, 0, 0]),
+    ...chunk('IHDR', [...bigEndian(120), ...bigEndian(120), 2, 3, 0, 0, 0]),
     ...chunk('PLTE', [...color, ...color, ...color, ...color]),
     ...chunk('tRNS', [0, 85, 170, 255]),
     ...chunk('IDAT', data),
