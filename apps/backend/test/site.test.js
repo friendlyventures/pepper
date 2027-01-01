@@ -36,8 +36,10 @@ test('the downloadable Scout script matches the source readers can review before
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   const guide = await (await page('/bots/apps')).text();
   const [, sample] = guide.match(/<code class="language-python">([\s\S]*?)<\/code>/);
-  const plain = sample.replace(/<[^>]+>/g, '').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
-  assert.equal(await response.text(), plain + '\n');
+  const escaped = (await response.text()).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const unstyled = sample.replaceAll('<span class="lit">', '').replaceAll('<span class="str">', '')
+    .replaceAll('<span class="key">', '').replaceAll('</span>', '');
+  assert.equal(escaped, unstyled + '\n');
 });
 
 test('site pages advertise the Pepper mark and direct favicon probes return cacheable icons', async () => {
