@@ -533,6 +533,7 @@ impl Hub {
             generation,
             live: rx,
             reactions,
+            direct_cards: false,
         })
     }
 }
@@ -543,6 +544,7 @@ pub(crate) struct Session {
     pub generation: i64,
     live: watch::Receiver<bool>,
     reactions: bool,
+    pub(crate) direct_cards: bool,
 }
 impl Session {
     pub(crate) fn valid(&self) -> bool {

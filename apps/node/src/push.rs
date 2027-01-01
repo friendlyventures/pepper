@@ -1571,6 +1571,69 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn direct_cards_preview_only_on_opted_in_devices_and_respect_chat_mute() -> Result<()> {
+        let (_root, mut store, _hub, mut session) = crate::store::bot_messages::tests::fixture()?;
+        session.direct_cards = true;
+        let bot = session.id;
+        let peer = bot.to_string();
+        let phone = store.test_device()?;
+        let laptop = store.test_device()?;
+        let (_, target) = store.personal_ui_account(bot)?.unwrap();
+        store.submit(bot, Uuid::new_v4(), "Track demo".into(), None)?;
+        let mut dm = store.next_worker_event(bot)?.unwrap();
+        store.route_direct_card(bot, &mut dm)?;
+        for (device, route, trigger, preview_key) in [
+            (&phone, "a", "b", Some("3c".repeat(32))),
+            (&laptop, "c", "d", None),
+        ] {
+            store.push(
+                device,
+                Action::Subscribe {
+                    route: route.repeat(64),
+                    trigger: trigger.repeat(64),
+                    preview_key,
+                    badge: false,
+                    inbox: true,
+                },
+            )?;
+        }
+        let card = json!({"id":"box","surface":"message","title":"Box","fallback":"Arriving today",
+            "blocks":[{"type":"text","text":"Private address"}]});
+        store.publish_ui(&session, &"a".repeat(64), &target, &card, true)?;
+        let time = now() + 100;
+        let mut count = 0;
+        while let Some(job) = store.next_app_push(time, &[])? {
+            if !job.badge_only {
+                count += 1;
+                let body = job.body();
+                assert!(!body.to_string().contains("Arriving"));
+                if job.route == "a".repeat(64) {
+                    assert_eq!(open_preview(&body)?["body"], "Arriving today");
+                } else {
+                    assert!(body.get("preview").is_none());
+                }
+            }
+            finish(&store.db, job, 204, time)?;
+        }
+        assert_eq!(count, 2);
+        store.update_mutes(
+            &phone,
+            serde_json::from_value(json!({
+                "changes":[{"peer":peer,"seq":1,"until":now()+30000}]
+            }))?,
+        )?;
+        store.publish_ui(&session, &"b".repeat(64), &target, &card, true)?;
+        let view = store.ui_device_views(&peer)?.remove(0);
+        assert_eq!(view["notify"], false);
+        assert_eq!(view["unread"], true);
+        while let Some(job) = store.next_app_push(time, &[])? {
+            assert!(job.badge_only);
+            finish(&store.db, job, 204, time)?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn muted_app_notices_stay_unread_and_quiet_until_a_new_event_after_expiry() -> Result<()> {
         let (_root, mut store, _hub, session) = crate::store::bot_messages::tests::fixture()?;
         let phone = store.test_device()?;

@@ -480,11 +480,12 @@ impl Store {
             Denied::BotUnavailable
         );
         ensure!(!self.queue_full(bot)?, Denied::Full);
+        let event = Uuid::new_v4().to_string();
         self.db.execute(
             "INSERT INTO bot_events(event,bot,sender,message,kind,expires,epoch,assignment)
             VALUES(?,?,?,?,'dm',?,?,?)",
             params![
-                Uuid::new_v4().to_string(),
+                event,
                 bot.to_string(),
                 self.account.id.to_string(),
                 message.to_string(),
@@ -493,6 +494,14 @@ impl Store {
                 assignment
             ],
         )?;
+        // Bind eligibility at send time. Enabling personal apps later cannot
+        // turn an older queued message into permission for live updates.
+        if let Some(target) = hub.personal_target(self.account.id, bot, revision)? {
+            self.db.execute(
+                "INSERT INTO bot_direct_inputs(event,target) VALUES(?,?)",
+                params![event, target],
+            )?;
+        }
         self.bot_wake_pending.set(true);
         Ok(())
     }

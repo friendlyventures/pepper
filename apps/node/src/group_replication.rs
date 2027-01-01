@@ -87,6 +87,8 @@ pub(crate) enum Summary {
         // Activity views and action cursors must not reach legacy strict parsers.
         #[serde(default)]
         ui_activity: bool,
+        #[serde(default)]
+        ui_tiles: bool,
         // Signed edit records reject unknown fields. Only include the
         // optional alert when the recipient explicitly understands it.
         #[serde(default)]
@@ -415,6 +417,7 @@ impl Store {
             bot_edit_alerts: true,
             ui_apps: true,
             ui_activity: true,
+            ui_tiles: true,
             ui_app_only: if state == "joined" && !profiles.is_empty() && key_creator(g)? == peer {
                 Some(self.ui_version(g)?)
             } else {
@@ -465,6 +468,7 @@ impl Store {
             ui_app_only,
             ui_apps,
             ui_activity,
+            ui_tiles,
             bot_edit_alerts,
             avatar,
             revision,
@@ -704,8 +708,15 @@ impl Store {
         // Optional, addressed pages remain separate from signed history,
         // including transfers to peers from before bot UI support.
         if let Some(base) = ui_stamp
-            && let Some(page) =
-                self.ui_page(g, peer, base, ui_app_only, ui_apps, ui_activity && ui_apps)?
+            && let Some(page) = self.ui_page(
+                g,
+                peer,
+                base,
+                ui_app_only,
+                ui_apps,
+                ui_activity && ui_apps,
+                ui_tiles,
+            )?
         {
             if batch.posts.is_empty() && batch.avatar.is_none() && batch.bot_edits.is_empty() {
                 batch.ui = Some(page);

@@ -99,6 +99,8 @@ Check `ready.capabilities` on every connection. It lists operations the node sup
 | `ui.apps.v1` | With `ui.v1`, add [menus, prompts and feedback](#menus-prompts-and-feedback) and [illustrated articles](#building-a-view). |
 | `ui.activity.v1` | With both UI capabilities, add [read positions, local segments and tab notices](#tab-activity). |
 | `ui.personal.v1` | With all three UI capabilities, receive [account routes](#accounts) for private tabs and notices. |
+| `ui.direct.v1` | With `ui.personal.v1` and its prerequisites, update [live cards in a direct chat](#direct-cards) after someone messages the bot. |
+| `ui.tiles.v1` | With `ui.activity.v1`, `ui.apps.v1` and `ui.v1`, publish [illustrated buttons and searchable grids](#tile-buttons). |
 | `photo` | [Send a JPEG](#owner-photos) to the owner. |
 | `photoPng` | With `photo`, send a [transparent PNG](#owner-photos) to the owner. |
 | `ownerPhotos` | Set `ownerPhotos` to `true` in `auth` to [receive owner photos](#receiving-owner-photos). |
@@ -138,7 +140,7 @@ The node sends `accounts` immediately after `ready` and again whenever eligibili
 ```
 
 - **Identity.** Within a trusted node, key the worker’s data by `(botId, senderId)`. The opaque sender ID matches the account’s direct messages. Devices paired to one account share it. Never choose an account by list position, display name or form input.
-- **Permission.** Use the current `target` from that row to publish or withdraw a tab and to send a notice for it. The node checks access again on each request. Treat the route as sensitive. Keep it out of UI, logs and links. It cannot send arbitrary messages, keyboards, photos or group posts.
+- **Permission.** Use the current `target` from that row to publish or withdraw a tab and to send a notice for it. The node checks access again on each request. Treat the route as sensitive. Keep it out of UI, logs and links. The route also accepts [live direct cards](#direct-cards) after an eligible DM and separate negotiation. It cannot send arbitrary messages, keyboards, photos or group posts.
 - **Revocation.** If a row disappears or its target changes, cancel work for the retired target, including unsent alerts and retries. Discard its live revisions. If the same sender later returns, use a new publication with the current route. Never replay a pending alert or move a request to another route. Receipts cover the original target and grant. Even switching from `owner` to the same owner’s `cnp_` route requires a fresh request ID. A stale target can produce `rejected` with `forbidden`.
 
 ### Follow a tap
@@ -166,6 +168,36 @@ When the trail reopens, update the page silently and send a [tab notice](#alert-
 ```json
 {"type":"event","kind":"seen","eventId":"fc8fba08-9f03-46c6-a584-38455fa8221b","owner":false,"senderId":"hiker2","target":"cnp_fedcba9876543210fedcba9876543210","viewId":"trails","revision":2,"seenCursor":2}
 ```
+
+### Direct cards
+
+A person can message a delivery bot once, then watch a single card change as their delivery progresses. Request all five capabilities and check `ready` on every connection.
+
+```json
+{"type":"auth","token":"pepper_demo_only_1","capabilities":["ui.v1","ui.apps.v1","ui.activity.v1","ui.personal.v1","ui.direct.v1"]}
+```
+
+For example, this delivery bot has one assigned reader.
+
+```json
+{"type":"accounts","accounts":[{"senderId":"user2","target":"cnp_91df7ac1025b438fa54a9eec51ba20ad","owner":false}]}
+```
+
+Wait for a `dm` that carries a `target`. Match its `senderId`, `target` and `owner` against the latest [accounts](#accounts) snapshot. A roster entry alone cannot start a conversation. The sender must have had this same grant when they sent the DM. If the event lacks a target, use the ordinary reply flow or skip it. Never guess a route.
+
+```json
+{"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d952","kind":"dm","owner":false,"senderId":"user2","chatId":"chat2","messageId":"msg2","target":"cnp_91df7ac1025b438fa54a9eec51ba20ad","text":"DEMO123456"}
+```
+
+Publish a `message` view to that exact route, even for the host. Give each delivery an opaque view ID. Acknowledge the DM by event ID after receiving `published` or after persisting the exact pending publication for reliable retry. Keep updates scoped to the sender and route. Use the same view ID to update in place, a new request ID for each change and the original request ID for an identical retry.
+
+```json
+{"type":"ui","target":"cnp_91df7ac1025b438fa54a9eec51ba20ad","requestId":"1a879d276b062cd6d9a943f7201ebf942eca69be993a2211cca4dcb860a17f95","notify":false,"view":{"id":"delivery.1","surface":"message","title":"On the way","fallback":"In transit","blocks":[{"type":"text","text":"In transit"},{"type":"button","label":"Stop tracking","actionId":"stop"}]}}
+```
+
+Use `notify:true` for milestones. Mute and preview preferences apply. A preview may show the card’s `fallback`, so choose a short, non-sensitive summary of up to 256 UTF-8 bytes. Handle button [actions](#follow-a-tap) on the same personal route. Offer a way to stop further updates. To remove a live card, use `withdraw` with its `target`, `surface:"message"` and `viewId`.
+
+Cards are [bounded views](#keep-a-message-in-history). This capability grants no archived messages, keyboards, group posts or raw notifications. Moving the conversation to App only retires its direct cards. After reverting to Chat or regaining access, wait for another eligible DM. Discard work for any retired route and acknowledge in-flight events without applying them.
 
 ## Publishing an interface
 
@@ -235,7 +267,7 @@ Check the destination, sender, action, revision and submitted values against you
 Choose exactly one target for each view.
 
 - `owner` publishes to the hosting owner's private chat. It requires assignment to the owner, direct messages and owner alerts. This shortcut always refers to the host owner.
-- A [personal target](#accounts) addresses one authorized local account’s tab. Use the latest route even when the participant is the owner.
+- A [personal target](#accounts) addresses one authorized local account’s tab or a [direct card](#direct-cards) in an eligible conversation. Use the latest route even when the participant is the owner.
 - An authorized [group destination](#group-updates) publishes for the group. This is the usual choice for a group bot.
 - Copy the event's `actorGrant` into `target` to address just the participant in the same conversation. For example, privately confirm the request, then publish a personal alert when the trail opens. An actor grant is sensitive. It expires after 24 hours and can stop working sooner if access changes. Do not publish it, log it or treat a sender ID as a grant. Use this target for a message or keyboard only.
 
@@ -437,13 +469,23 @@ For either block, encode a baseline JPEG (SOF0, grayscale or RGB) in standard pa
 
 Keep the view within 48 KiB and the whole frame within 65,536 bytes. Use at most 128 blocks across the page and its sheets, four levels of nesting and 64 options or chart points per control. Page long lists with action buttons. IDs use 1–80 ASCII letters, digits, periods, underscores, colons or hyphens. Avoid `constructor`, `prototype` and `__proto__`. Count UTF-8 bytes. Labels and titles allow 256 bytes, URLs 2,048, and text, fallback and input values 4,096 each. Omit unused fields.
 
+### Tile buttons
+
+Negotiate `ui.tiles.v1` to illustrate ordinary buttons and let people filter a grid on their device. This capability works independently of personal apps. Each tap submits a normal button action. The worker updates the view to reflect the result. Search terms and tile state never become form fields.
+
+```json
+{"type":"grid","browse":"trip","blocks":[{"type":"button","label":"Basil","actionId":"get.1","tile":{"checked":false,"detail":"3 bunches","icon":"🌿"}}]}
+```
+
+Use a unique control ID for `browse` and include only tile buttons in that grid. The optional `tile` fields are `checked` (boolean), `detail` (128 UTF-8 bytes), `icon` (32 UTF-8 bytes) and either an [inline JPEG](#building-a-view) in `image` or a theme-tinted `mask`. A mask covers exactly 120 × 120 pixels in row order. Each byte describes a run of identical pixels. The high two bits set opacity to 0, ⅓, ⅔ or 1. Add one to the low six bits to get the run length (1–64). Runs may cross row boundaries and must cover exactly 14,400 pixels. Encode at most 2,304 bytes using standard padded base64 (300–3,072 characters). The existing view limits apply. Keep the label useful without artwork and supply a meaningful text fallback for older clients.
+
 ## Events
 
 Read `kind` first. Only message events carry `text`. Workers have no access to chat history, quoted content, member lists or human typing or chat read receipts. App activity covers only the bot’s own views.
 
 | `kind` | When the bot receives it | Action |
 | --- | --- | --- |
-| `dm` | Someone messages the bot directly. | Reply or skip. |
+| `dm` | Someone messages the bot directly. | Reply, publish an eligible [direct card](#direct-cards) or skip. |
 | `mention` | A group member selects the bot in a mention. Typing its name alone doesn't count. | Reply or skip. |
 | `reply` | A group member replies to a bot message. | Reply or skip. |
 | `reaction` | Someone adds, changes or removes a reaction on a bot message. | Acknowledge only. |

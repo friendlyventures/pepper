@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 
 #[path = "bot_ui_schema.rs"]
 mod schema;
-pub(crate) use schema::{requires_activity, requires_apps, valid_ui_notice, valid_ui_view};
+pub(crate) use schema::{
+    requires_activity, requires_apps, requires_tiles, valid_ui_notice, valid_ui_view,
+};
 
 const DAY: i64 = 86_400_000;
 const OPEN_WINDOW: i64 = 300_000;
@@ -20,6 +22,16 @@ CREATE TABLE IF NOT EXISTS bot_ui_views(
  notify INTEGER NOT NULL,updated INTEGER NOT NULL,
  UNIQUE(peer,actor,bot,surface,view_id,scope,member)
 );
+-- A DM queued under an earlier policy can never open a new direct-card grant.
+CREATE TABLE IF NOT EXISTS bot_direct_inputs(
+ event TEXT PRIMARY KEY REFERENCES bot_events(event) ON DELETE CASCADE,target TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS bot_direct_grants(
+ bot TEXT PRIMARY KEY REFERENCES bot_access(id) ON DELETE CASCADE,target TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS bot_direct_cards(
+ id TEXT PRIMARY KEY REFERENCES bot_ui_views(id) ON DELETE CASCADE,created_ms INTEGER NOT NULL
+) STRICT;
 -- Coalesce advances separately from action grants. No group reads enter this queue.
 CREATE TABLE IF NOT EXISTS bot_ui_seen_events(
  id TEXT PRIMARY KEY REFERENCES bot_ui_views(id) ON DELETE CASCADE,
@@ -124,6 +136,51 @@ impl Store {
             Err(err) if err.is::<Denied>() => Ok(None),
             Err(err) => Err(err),
         }
+    }
+
+    // Only a recipient-initiated DM delivered on a negotiated channel opens
+    // the grant. The same opaque target must be live when the worker replies.
+    pub(crate) fn route_direct_card(&self, bot: EndpointId, frame: &mut Value) -> Result<()> {
+        let Some((sender, target)) = self.personal_ui_account(bot)? else {
+            return Ok(());
+        };
+        if frame["kind"] != "dm" || frame["senderId"] != sender || self.app_only_tab(bot)?.is_some()
+        {
+            return Ok(());
+        }
+        let changed = self.db.execute(
+            "INSERT INTO bot_direct_grants(bot,target)
+             SELECT bot,target FROM bot_direct_inputs JOIN bot_events USING(event)
+             WHERE bot=? AND event=? AND target=? AND kind='dm'
+             ON CONFLICT(bot) DO UPDATE SET target=excluded.target",
+            params![
+                bot.to_string(),
+                frame["eventId"].as_str().ok_or(Denied::Invalid)?,
+                target
+            ],
+        )?;
+        if changed != 0 {
+            frame["target"] = json!(target);
+            frame["owner"] =
+                json!(self.bots.as_ref().ok_or(Denied::BotUnavailable)?.owner() == self.account.id);
+        }
+        Ok(())
+    }
+
+    fn retire_direct_cards(&self, peer: &str) -> Result<()> {
+        self.db.execute("DELETE FROM bot_direct_inputs WHERE event IN (SELECT event FROM bot_events WHERE bot=?)",[peer])?;
+        self.db
+            .execute("DELETE FROM bot_direct_grants WHERE bot=?", [peer])?;
+        self.db.execute(
+            "DELETE FROM bot_ui_actions WHERE peer=?1 AND destination='owner'
+             AND json_extract(frame,'$.target') IS NOT NULL",
+            [peer],
+        )?;
+        self.db.execute(
+            "DELETE FROM bot_ui_views WHERE peer=? AND id IN (SELECT id FROM bot_direct_cards)",
+            [peer],
+        )?;
+        Ok(())
     }
 
     // The bot registry and group seats have independent revocation epochs.
@@ -362,7 +419,19 @@ impl Store {
         ensure!(!archive || target == "owner", Denied::Invalid);
         let open = view["open"] == true;
         let (dest, actor, live) = self.ui_target(bot, target, open)?;
-        if target.starts_with("cnp_") {
+        let direct = target.starts_with("cnp_") && view["surface"] == "message";
+        if direct {
+            ensure!(
+                session.direct_cards
+                    && self.declared_app_tab(bot, &live)?.is_none()
+                    && tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM bot_direct_grants WHERE bot=? AND target=?)",
+                        params![live.peer, target],
+                        |row| row.get::<_, bool>(0)
+                    )?,
+                Denied::BotUnavailable
+            );
+        } else if target.starts_with("cnp_") {
             ensure!(
                 view["surface"] == "tab" || view.get("noticeFor").is_some(),
                 Denied::Invalid
@@ -439,6 +508,19 @@ impl Store {
             |r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).optional()?;
         let (mut id, mut revision, old) =
             existing.unwrap_or_else(|| (Uuid::new_v4().to_string(), 0, String::new()));
+        // The host alias and a personal target can resolve to the same
+        // conversation, but cannot replace or withdraw each other's cards.
+        if revision > 0 && dest == "owner" && surface == "message" {
+            ensure!(
+                direct
+                    == tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM bot_direct_cards WHERE id=?)",
+                        [&id],
+                        |row| row.get::<_, bool>(0)
+                    )?,
+                Denied::Invalid
+            );
+        }
         if revision > 0 && view.get("noticeFor").is_some() {
             ensure!(
                 serde_json::from_str::<Value>(&old)?["noticeFor"] == view["noticeFor"],
@@ -456,6 +538,9 @@ impl Store {
             }
             let current = self.declared_app_tab(bot, &live)?;
             if view["appOnly"] == true {
+                if dest == "owner" && current.is_none() {
+                    self.retire_direct_cards(&live.peer)?;
+                }
                 ensure!(current.is_none_or(|tab| tab == id), Denied::Conflict);
             } else {
                 // Replacing a page must not silently drop an active mode.
@@ -463,7 +548,7 @@ impl Store {
                 ensure!(current.as_ref() != Some(&id), Denied::Conflict);
             }
         }
-        if !withdraw && target == "owner" && surface == "message" {
+        if !withdraw && (target == "owner" || direct) && surface == "message" {
             if revision > 0 {
                 let old_view: Value = serde_json::from_str(&old)?;
                 ensure!((old_view["archive"] == true) == archive, Denied::Invalid);
@@ -506,6 +591,12 @@ impl Store {
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                body=excluded.body,revision=excluded.revision,notify=excluded.notify,updated=excluded.updated",
                params![id,bot.to_string(),live.peer,who,surface,key,body,revision,stamp/1000,live.scope,live.member,dest,notify,stamp])?;
+            if direct && revision == 1 {
+                tx.execute(
+                    "INSERT INTO bot_direct_cards(id,created_ms) VALUES (?,?)",
+                    params![id, stamp],
+                )?;
+            }
             if let Some(feedback) = view.get("feedback") {
                 // The opaque actor grant and the echoed request must identify the
                 // same action. A direct target is already bound to one actor.
@@ -613,7 +704,8 @@ impl Store {
         let mut query = self.db.prepare(
             "SELECT id,bot,actor,body,revision,created,scope,member,destination,notify,updated,
              (SELECT f.body FROM bot_ui_live_feedback f JOIN bot_ui_feedback r USING(event)
-              WHERE f.id=bot_ui_views.id AND r.expires>?3)
+              WHERE f.id=bot_ui_views.id AND r.expires>?3),
+             (SELECT d.created_ms FROM bot_direct_cards d WHERE d.id=bot_ui_views.id)
              FROM bot_ui_views WHERE peer=?1 AND (actor='' OR actor=?2)
              ORDER BY surface='message',json_extract(body,'$.noticeFor') IS NULL,rowid DESC",
         )?;
@@ -658,6 +750,10 @@ impl Store {
             v["botId"] = json!(bot);
             v["botName"] = json!(live.name);
             v["revision"] = json!(row.get::<_, i64>(4)?);
+            if let Some(ms) = row.get::<_, Option<i64>>(12)? {
+                v["direct"] = json!(true);
+                v["createdMs"] = json!(ms);
+            }
             v["created"] = json!(row.get::<_, i64>(5)?);
             v["private"] = json!(private);
             let keyboard = if private && v["surface"] == "keyboard" && v["open"] == true {
@@ -732,9 +828,18 @@ impl Store {
         let event = Uuid::new_v4().to_string();
         let token = self.ui_grant(&event);
         let (chat, sender) = self.bot_references(bot, actor, (dest != "owner").then_some(peer));
-        let mut frame = json!({"type":"event","kind":"action","eventId":event,"owner":live.personal.is_some_and(|p| p.owner),
+        let mut frame = json!({"type":"event","kind":"action","eventId":event,"owner":live.personal.as_ref().is_some_and(|p| p.owner),
             "chatId":chat,"senderId":sender,"viewId":view["id"],"surface":view["surface"],
             "revision":action.revision,"actionId":action.action_id,"fields":action.fields});
+        // Keep these actions off legacy channels, even on the host account.
+        // Never downgrade a pending direct action to a temporary actor grant.
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bot_direct_cards WHERE id=?)",
+            [&action.id],
+            |row| row.get::<_, bool>(0),
+        )? {
+            frame["target"] = json!(live.personal.as_ref().ok_or(Denied::BotUnavailable)?.target);
+        }
         if let Some(seen) = seen {
             ensure!(
                 view["cursor"]
@@ -845,14 +950,23 @@ impl Store {
     }
 
     pub(crate) fn next_ui_action(&self, bot: EndpointId) -> Result<Option<Value>> {
-        self.ui_action_frame(bot, false)
+        self.ui_action_frame(bot, false, false)
     }
 
-    pub(crate) fn next_personal_action(&self, bot: EndpointId) -> Result<Option<Value>> {
-        self.ui_action_frame(bot, true)
+    pub(crate) fn next_personal_action(
+        &self,
+        bot: EndpointId,
+        direct: bool,
+    ) -> Result<Option<Value>> {
+        self.ui_action_frame(bot, true, direct)
     }
 
-    fn ui_action_frame(&self, bot: EndpointId, personal: bool) -> Result<Option<Value>> {
+    fn ui_action_frame(
+        &self,
+        bot: EndpointId,
+        personal: bool,
+        direct: bool,
+    ) -> Result<Option<Value>> {
         if !personal
             && self
                 .bots
@@ -870,8 +984,9 @@ impl Store {
                 .db
                 .query_row(
                     "SELECT event,frame,destination,actor,scope,member,request FROM bot_ui_actions
-                WHERE bot=? AND frame IS NOT NULL ORDER BY created,rowid LIMIT 1",
-                    [bot.to_string()],
+                WHERE bot=? AND frame IS NOT NULL AND (? OR json_extract(frame,'$.target') IS NULL)
+                ORDER BY created,rowid LIMIT 1",
+                    params![bot.to_string(), direct],
                     |r| {
                         Ok((
                             r.get::<_, String>(0)?,

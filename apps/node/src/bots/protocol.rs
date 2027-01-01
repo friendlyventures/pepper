@@ -54,6 +54,7 @@ struct Options {
     apps: bool,
     activity: bool,
     personal: bool,
+    tiles: bool,
     owner_photos: bool,
     edit: bool,
     delete: bool,
@@ -343,7 +344,7 @@ pub(crate) async fn serve(
             .ok_or(End::Unauthorized)?;
         let route = crate::federation::selected_path(&connection);
         tokio::task::spawn_blocking(move || {
-            let session = hub
+            let mut session = hub
                 .authenticate_worker(&token, route, capabilities.iter().any(|s| s == "reactions"))
                 .map_err(|code| match code {
                     "already_connected" => End::Busy,
@@ -357,11 +358,14 @@ pub(crate) async fn serve(
                 ui,
                 apps,
                 activity,
+                tiles: activity && capabilities.iter().any(|s| s == "ui.tiles.v1"),
                 personal: activity && capabilities.iter().any(|s| s == "ui.personal.v1"),
                 owner_photos,
                 edit: capabilities.iter().any(|s| s == "edit"),
                 delete: capabilities.iter().any(|s| s == "delete"),
             };
+            session.direct_cards =
+                options.personal && capabilities.iter().any(|s| s == "ui.direct.v1");
             Ok((hub, Arc::new(session), options))
         })
         .await
@@ -409,6 +413,7 @@ struct Pending {
     photo: Option<Vec<u8>>,
     dm: bool,
     owner_dm: bool,
+    direct_target: Option<String>,
     feedback: bool,
     action: bool,
     event: Uuid,
@@ -496,6 +501,7 @@ async fn next(
     let bot = session.id;
     let reactions = session.reactions;
     let personal = options.personal;
+    let direct = session.direct_cards;
     // Treat the remote queue as one more entry in the rotation.
     for _ in 0..=queues.len() {
         let index = *cursor % (queues.len() + 1);
@@ -505,13 +511,16 @@ async fn next(
             let Some(frame) = store
                 .run(move |s| {
                     match queue {
-                        Queue::Actions if personal => return s.next_personal_action(bot),
+                        Queue::Actions if personal => return s.next_personal_action(bot, direct),
                         Queue::Seen if personal => return s.next_personal_seen(bot),
                         Queue::Actions => return s.next_ui_action(bot),
                         Queue::Seen => return s.next_ui_seen(bot),
                         Queue::Messages => (),
                     }
-                    if let Some(frame) = s.next_worker_event(bot)? {
+                    if let Some(mut frame) = s.next_worker_event(bot)? {
+                        if direct && frame["kind"] == "dm" {
+                            s.route_direct_card(bot, &mut frame)?;
+                        }
                         return Ok(Some(frame));
                     }
                     if reactions {
@@ -538,7 +547,7 @@ async fn next(
             .ok_or(End::Unavailable)?;
         let action = frame["kind"] == "action" || frame["kind"] == "seen";
         if personal
-            && action
+            && (action || frame.get("target").is_some())
             && frame.get("destinationId").is_none()
             && !addresses.iter().any(|a| {
                 frame["target"] == a.target
@@ -593,8 +602,13 @@ async fn next(
         if !session.valid() {
             return Err(End::Unauthorized);
         }
+        let direct_target = frame["target"]
+            .as_str()
+            .filter(|_| dm && direct)
+            .map(str::to_owned);
         write(out, frame).await?;
         return Ok(Some(Pending {
+            direct_target,
             store,
             photo,
             dm,
@@ -690,8 +704,14 @@ async fn run(
             capabilities.push("ui.apps.v1");
             if options.activity {
                 capabilities.push("ui.activity.v1");
+                if options.tiles {
+                    capabilities.push("ui.tiles.v1");
+                }
                 if options.personal {
                     capabilities.push("ui.personal.v1");
+                    if session.direct_cards {
+                        capabilities.push("ui.direct.v1");
+                    }
                 }
             }
         }
@@ -859,7 +879,8 @@ async fn run(
                     let (request_id,result)=match command {
                         Request::Ui{request_id,target,view,notify}=>{
                             let result=if (!options.apps && crate::store::bot_ui::requires_apps(&view))
-                                 || (!options.activity && crate::store::bot_ui::requires_activity(&view)) {
+                                 || (!options.activity && crate::store::bot_ui::requires_activity(&view))
+                                 || (!options.tiles && crate::store::bot_ui::requires_tiles(&view)) {
                                 Err(Denied::Invalid.into())
                             } else {
                                 s.publish_ui(&lease,&request_id,&target,&view,notify)
@@ -1031,6 +1052,23 @@ async fn run(
                     db.run(move |s| s.ack_ui_action(&lease, event_id))
                         .await
                         .map_err(action_error)?;
+                } else if let Some(target) = p.direct_target {
+                    let profiles::Target::Local(db, _) = &p.store else {
+                        return Err(End::Forbidden);
+                    };
+                    // A block or reassignment may have removed this exact
+                    // pending event while the worker was processing it.
+                    // Drain its ACK without touching the new recipient queue.
+                    db.run(move |s| {
+                        if s.personal_ui_account(bot)?
+                            .is_none_or(|(_, live)| live != target)
+                        {
+                            return Ok(());
+                        }
+                        s.ack_bot_event(bot, event_id, generation)
+                    })
+                    .await
+                    .map_err(action_error)?;
                 } else {
                     p.store
                         .ack(bot, event_id, generation)
@@ -1359,7 +1397,7 @@ mod tests {
                 owner,
                 &token,
                 true,
-                &["ui.v1", "ui.apps.v1", "ui.personal.v1"],
+                &["ui.v1", "ui.apps.v1", "ui.personal.v1", "ui.direct.v1"],
             )
             .await?;
             let mut photo_ready = ready.clone();

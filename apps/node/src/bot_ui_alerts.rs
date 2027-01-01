@@ -111,7 +111,7 @@ impl Store {
         // subscriptions are eligible, never any of the other group members.
         let title = view["botName"].as_str().unwrap_or("Pepper");
         let text;
-        let body = if view.get("noticeFor").is_some() {
+        let body = if view.get("noticeFor").is_some() || view["direct"] == true {
             text = notice_text(view);
             text.as_str()
         } else if view["private"] == true {
