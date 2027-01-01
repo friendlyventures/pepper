@@ -24,6 +24,146 @@ fn vote(v: &Value) -> Invoke {
 }
 
 #[test]
+fn personal_tabs_bind_grants_actions_seen_and_feedback_to_one_archive() -> Result<()> {
+    let (root, mut host, hub, first) = fixture()?;
+    let bot = first.id;
+    let peer = bot.to_string();
+    let mut guest = Store::open(&root.path().join("guest"), Some("Guest"))?;
+    guest.bots = Some(hub.clone());
+    let me = guest.account.id;
+    let people = [hub.owner(), me];
+    let assign = |assigned: bool| {
+        hub.admin(
+            "assign",
+            json!({"id":bot,"people":[me],"assigned":assigned}),
+            &people,
+        )
+    };
+    assign(true)?;
+    guest.sync_bots()?;
+    assert!(guest.personal_ui_account(bot)?.is_none());
+    let mut policy = hub.access(bot)?;
+    policy.personal_apps = true;
+    hub.set_access(bot, policy)?;
+    let details = hub.admin("detail", json!({"id":bot}), &people)?;
+    let session = hub
+        .authenticate(details["token"].as_str().unwrap(), "direct")
+        .unwrap();
+    host.sync_bots()?;
+    guest.sync_bots()?;
+    let (owner_sender, owner) = host.personal_ui_account(bot)?.unwrap();
+    let (sender, target) = guest.personal_ui_account(bot)?.unwrap();
+    assert_ne!(sender, owner_sender);
+    assert_ne!(target, owner);
+    let mut tab = sample();
+    tab["surface"] = json!("tab");
+    tab["cursor"] = json!(2);
+    tab["appOnly"] = json!(true);
+    let key = "a".repeat(64);
+    for invalid in ["owner", &owner] {
+        assert!(
+            guest
+                .publish_ui(&session, &key, invalid, &tab, false)
+                .is_err()
+        );
+    }
+    assert!(
+        host.publish_ui(&session, &key, &target, &tab, false)
+            .is_err()
+    );
+    assert!(
+        guest
+            .publish_ui(&session, &key, &target, &sample(), false)
+            .is_err()
+    );
+    // The new owner address preserves the original tab and read identity.
+    host.publish_ui(&session, &key, "owner", &tab, false)?;
+    let original = host.app_only_tab(bot)?.unwrap();
+    assert_eq!(
+        host.publish_ui(&session, &"b".repeat(64), &owner, &tab, false)?,
+        1
+    );
+    assert_eq!(host.app_only_tab(bot)?.unwrap(), original);
+    tab["title"] = json!("Guest only");
+    assert_eq!(guest.publish_ui(&session, &key, &target, &tab, false)?, 1);
+    let id = guest.app_only_tab(bot)?.unwrap();
+    assert_ne!(original, id);
+    assert!(guest.ui_views(&peer, hub.owner())?.is_empty());
+    assert_eq!(host.ui_views(&peer, hub.owner())?[0]["title"], "Choice");
+    assert!(
+        guest
+            .submit(bot, Uuid::new_v4(), "Hidden".into(), None)
+            .is_err()
+    );
+
+    let view = guest.ui_views(&peer, me)?.remove(0);
+    guest.ui_queue_seen(&peer, &id, 1, 2)?;
+    guest.ui_invoke_seen(&peer, me, vote(&view), Some(2))?;
+    assert!(guest.next_ui_action(bot)?.is_none());
+    assert!(guest.next_ui_seen(bot)?.is_none());
+    assert!(host.next_personal_action(bot)?.is_none());
+    assert!(host.next_personal_seen(bot)?.is_none());
+    let action = guest.next_personal_action(bot)?.unwrap();
+    for frame in [&action, &guest.next_personal_seen(bot)?.unwrap()] {
+        assert_eq!(frame["target"], target);
+        assert_eq!(frame["senderId"], sender);
+        assert_eq!(frame["owner"], false);
+        assert_eq!(frame["seenCursor"], 2);
+        assert!(frame.get("actorGrant").is_none());
+    }
+    let notice = json!({"noticeFor":"poll","text":"Vote received",
+        "feedback":{"kind":"toast","text":"Recorded","requestId":action["requestId"]}});
+    let notice_key = "c".repeat(64);
+    assert!(
+        host.publish_app_notice(&session, &notice_key, &owner, &notice, true)
+            .is_err()
+    );
+    assert_eq!(
+        guest.publish_app_notice(&session, &notice_key, &target, &notice, true)?,
+        1
+    );
+    assert!(
+        guest
+            .ui_views(&peer, me)?
+            .iter()
+            .any(|v| v["feedback"] == notice["feedback"])
+    );
+    assert_eq!(host.ui_views(&peer, hub.owner())?.len(), 1);
+
+    guest.block_bot(bot, true)?;
+    assert!(guest.personal_ui_account(bot)?.is_none());
+    assert!(
+        guest
+            .publish_app_notice(&session, &notice_key, &target, &notice, true)
+            .is_err()
+    );
+    guest.block_bot(bot, false)?;
+    let (same, fresh) = guest.personal_ui_account(bot)?.unwrap();
+    assert_eq!(same, sender);
+    assert_ne!(fresh, target);
+    assert!(
+        guest
+            .publish_ui(&session, &key, &target, &tab, false)
+            .is_err()
+    );
+    assert!(guest.next_personal_action(bot)?.is_none());
+    assert!(guest.next_personal_seen(bot)?.is_none());
+    assert!(guest.ui_views(&peer, me)?.is_empty());
+    guest.publish_ui(&session, &"d".repeat(64), &fresh, &tab, false)?;
+    assign(false)?;
+    // A client that has not synced yet cannot retain a revoked assignment.
+    assert!(guest.personal_ui_account(bot)?.is_none());
+    assert!(guest.ui_views(&peer, me)?.is_empty());
+    assert!(
+        guest
+            .withdraw_ui(&session, &"e".repeat(64), &fresh, "tab", "poll")
+            .is_err()
+    );
+    assert_eq!(host.app_only_tab(bot)?.unwrap(), original);
+    Ok(())
+}
+
+#[test]
 fn view_and_action_validation_rejects_unsafe_or_ambiguous_inputs() {
     let view = sample();
     assert!(valid_ui_view(&view));
