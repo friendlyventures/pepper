@@ -5,6 +5,8 @@ use crate::bots::Session;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+#[path = "group_app_changes.rs"]
+mod group_app_changes;
 #[path = "group_apps.rs"]
 pub(super) mod group_apps;
 #[path = "bot_ui_schema.rs"]
@@ -13,6 +15,12 @@ pub(crate) use schema::{
     requires_activity, requires_apps, requires_instances, requires_tiles, valid_ui_notice,
     valid_ui_view,
 };
+
+enum Publication {
+    Publish(bool),
+    Withdraw,
+    GroupChange(Uuid),
+}
 
 const DAY: i64 = 86_400_000;
 const OPEN_WINDOW: i64 = 300_000;
@@ -355,7 +363,7 @@ impl Store {
         notify: bool,
     ) -> Result<i64> {
         ensure!(valid_ui_view(view), Denied::Invalid);
-        self.write_ui(session, request, target, view, notify, false)
+        self.write_ui(session, request, target, view, Publication::Publish(notify))
     }
 
     // Only the negotiated appNotice operation can synthesize the reserved
@@ -372,7 +380,7 @@ impl Store {
             schema::view_key(&body["noticeFor"]) && (notify || body.get("feedback").is_some()),
             Denied::Invalid
         );
-        self.write_ui(session, request, target, body, notify, false)
+        self.write_ui(session, request, target, body, Publication::Publish(notify))
     }
 
     pub(crate) fn ui_clear_notices(&self, peer: &str, tab_id: &str) -> Result<()> {
@@ -402,8 +410,7 @@ impl Store {
             request,
             target,
             &json!({"surface":surface,"id":key}),
-            false,
-            true,
+            Publication::Withdraw,
         )
     }
 
@@ -413,9 +420,10 @@ impl Store {
         request: &str,
         target: &str,
         view: &Value,
-        notify: bool,
-        withdraw: bool,
+        publication: Publication,
     ) -> Result<i64> {
+        let notify = matches!(publication, Publication::Publish(true));
+        let withdraw = matches!(publication, Publication::Withdraw);
         ensure!(
             request.len() == 64
                 && request
@@ -512,6 +520,11 @@ impl Store {
             &live.scope,
             &live.member,
         ))?);
+        // Keep the digest for all pre-existing request types stable across upgrades.
+        let payload = match publication {
+            Publication::GroupChange(event) => digest(&serde_json::to_vec(&(payload, event))?),
+            _ => payload,
+        };
         let prior = tx
             .query_row(
                 "SELECT payload,revision FROM bot_ui_requests WHERE bot=? AND request=?",
@@ -743,6 +756,9 @@ impl Store {
             }
             self.ui_published(&live.peer, actor, &id, revision, notify)?;
         }
+        if let Publication::GroupChange(event) = publication {
+            self.record_group_change(&id, event, body != old)?;
+        }
         tx.execute(
             "INSERT INTO bot_ui_requests VALUES(?,?,?,?)",
             params![bot.to_string(), request, payload, revision],
@@ -970,6 +986,12 @@ impl Store {
         tx.execute("INSERT INTO bot_ui_actions(event,bot,peer,actor,request,payload,scope,member,destination,created,grant_digest,frame)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",params![event,bot.to_string(),peer,actor.to_string(),request,payload,scope,live.member,dest,stamp,
                 digest(token.as_bytes()),serde_json::to_string(&frame)?])?;
+        if dest.starts_with("cga_") && view["surface"] == "tab" {
+            tx.execute(
+                "INSERT INTO group_app_change_proofs(event,id) VALUES(?,?)",
+                params![event, action.id],
+            )?;
+        }
         tx.commit()?;
         self.bot_wake_pending.set(true);
         self.wake_bots();

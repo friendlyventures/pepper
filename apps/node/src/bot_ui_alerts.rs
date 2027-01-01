@@ -69,8 +69,7 @@ fn resolve<'a>(views: &'a [Value], id: &str, revision: i64) -> Option<&'a str> {
 
 // iOS treats a leading location marker as a pin instead of a bot
 // notification. Never send it to the extension as a location payload.
-fn notice_text(view: &Value) -> String {
-    let raw = view["fallback"].as_str().unwrap_or("");
+fn preview_text(raw: &str) -> String {
     let line = raw.replace(
         |c: char| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'),
         " ",
@@ -112,10 +111,16 @@ impl Store {
         let title = view["botName"].as_str().unwrap_or("Pepper");
         let text;
         let body = if view.get("noticeFor").is_some() || view["direct"] == true {
-            text = notice_text(view);
+            text = preview_text(view["fallback"].as_str().unwrap_or(""));
             text.as_str()
         } else if view["private"] == true {
             "Private update"
+        } else if view["surface"] == "tab" && peer.starts_with("group:") {
+            text = preview_text(&format!(
+                "{} updated",
+                view["title"].as_str().unwrap_or("Tab")
+            ));
+            text.as_str()
         } else if view["surface"] == "tab" {
             "Updated a tab"
         } else {

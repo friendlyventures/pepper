@@ -102,6 +102,7 @@ Check `ready.capabilities` on every connection. It lists operations the node sup
 | `ui.personal.v1` | With all three UI capabilities, receive [account routes](#accounts) for private tabs and notices. |
 | `ui.direct.v1` | With `ui.personal.v1` and its prerequisites, update [live cards in a direct chat](#direct-cards) after someone messages the bot. |
 | `ui.group.v1` | With `ui.v1` and `ui.apps.v1`, declare a [shared group app](#shared-group-apps) and receive approved tab addresses. |
+| `ui.groupChanges.v1` | With `ui.group.v1`, `ui.activity.v1` and their prerequisites, request [shared tab alerts](#shared-tab-alerts) when a member edits a tab. |
 | `ui.instances.v1` | With `ui.v1` and `ui.apps.v1`, publish related tabs, [local search and entry](#local-search-and-entry), and private selection feedback. |
 | `ui.tiles.v1` | With `ui.activity.v1`, `ui.apps.v1` and `ui.v1`, publish [illustrated buttons and searchable grids](#tile-buttons). |
 | `photo` | [Send a JPEG](#owner-photos) to the owner. |
@@ -208,7 +209,7 @@ Cards are [bounded views](#keep-a-message-in-history). This capability grants no
 
 ## Shared group apps
 
-A group creator can approve a shared workspace when adding an app, or from the member profile later. Only the creator who hosts the worker can do this. The worker gets a route for shared tabs. It can’t use that permission to post chat messages, send notifications or hide Chat. Joining a group does not grant personal app access.
+A group creator can approve a shared workspace when adding an app, or from the member profile later. Only the creator who hosts the worker can do this. The worker gets a route for shared tabs. It can’t use that permission to post chat messages, send arbitrary notifications or hide Chat. Members can opt into [shared tab alerts](#shared-tab-alerts). Joining a group does not grant personal app access.
 
 ### Declare an app
 
@@ -268,6 +269,20 @@ Use the action’s temporary `actorGrant` only for a quiet private keyboard. Wit
 ```
 
 After creating a tab, publish it first. Then include its exact `selectViewId` in private `feedback` for the same bot and address. Only the device awaiting that request should switch. For a personal app, attach feedback to the personal tab instead. Acknowledge the original action as usual.
+
+### Shared tab alerts
+
+To let members hear about changes by others, request `ui.groupChanges.v1` with `ui.v1`, `ui.apps.v1`, `ui.group.v1` and `ui.activity.v1`. If the node omits it from `ready`, leave out `changeEventId` and keep publishing silent tabs.
+
+When a tab action changes shared data, echo its `eventId` as `changeEventId` on the changed tab’s `ui` frame before acknowledging the action. Keep `notify:false`. Increase `view.cursor` with each edit so a member who already saw the change on a paired device can avoid a later alert. For example, after the action above, publish the updated list.
+
+```json
+{"type":"ui","target":"cga_0123456789abcdef0123456789abcdef","requestId":"5555555555555555555555555555555555555555555555555555555555555555","changeEventId":"97779347-d660-4145-97b6-b5291f56a693","notify":false,"view":{"surface":"tab","id":"shopping","title":"Groceries","cursor":2,"fallback":"2 pears","blocks":[{"type":"text","text":"2 pears"}]}}
+```
+
+- Only a pending action from that same tab qualifies. Send the update within 60 seconds. Reuse the entire frame, including the request ID, on retry. A missing, expired or already consumed event leaves the repaint silent. An unchanged tab also consumes the event. Leave the field out of refreshes, no-ops and changes initiated in chat.
+- The node waits 45 seconds after the latest qualifying change to that tab. It sends at most one alert for the whole burst and excludes everyone who edited. New members and people who left and rejoined do not inherit a pending alert. Withdrawing the tab, replacing that revision silently or losing access cancels delivery.
+- Members can turn alerts on for the tab. Muting the conversation silences them. Tapping a preview opens the tab. A generic notification can open Pepper without a destination. Updated previews use the tab title, such as “Groceries updated”, without the item names. Keep titles suitable for previews. The worker cannot choose the recipients, send an `appNotice` to this address or write to group chat with this permission.
 
 ### Local search and entry
 
@@ -520,7 +535,7 @@ Send `appNotice` for an approved, accessible tab. Use its worker `viewId`, a fre
 }
 ```
 
-Use the current `cnp_` route for a personal tab, `owner` for the owner’s direct tab, a group destination for the group or the exact `actorGrant` for just the participant. The notice follows the tab’s alert setting. A notification with a preview can open the tab. Muting can silence it, and a generic notification may omit the text and open Pepper without a destination. No chat message is created. A notice can replace a prior notice for that tab and audience. Its `published` revision is independent of the page revision. Retry with the identical request after a lost receipt.
+Use the current `cnp_` route for a personal tab, `owner` for the owner’s direct tab, a `cng_` posting destination for the group or the exact `actorGrant` for just the participant. The notice follows the tab’s alert setting. A notification with a preview can open the tab. Muting can silence it, and a generic notification may omit the text and open Pepper without a destination. No chat message is created. A notice can replace a prior notice for that tab and audience. Its `published` revision is independent of the page revision. Retry with the identical request after a lost receipt.
 
 Always supply `notify`. Set it to `false` only with a [correlated feedback object](#menus-prompts-and-feedback), for example to confirm a personal preference on a shared dashboard. Put `feedback` alongside `text` on the request. Public group notices cannot contain feedback. Revoked, withdrawn and hidden tabs cannot receive new notices. Keep view IDs of the form `notice:` followed by a lowercase UUID reserved for Pepper.
 
@@ -554,7 +569,7 @@ Keep the view within 48 KiB and the whole frame within 65,536 bytes. Use at most
 Negotiate `ui.tiles.v1` to illustrate ordinary buttons and let people filter a grid on their device. This capability works independently of personal apps. Each tap submits a normal button action. The worker updates the view to reflect the result. Search terms and tile state never become form fields.
 
 ```json
-{"type":"grid","browse":"trip","blocks":[{"type":"button","label":"Basil","actionId":"get.1","tile":{"checked":false,"detail":"3 bunches","icon":"🌿"}}]}
+{"type":"ui","target":"owner","requestId":"6666666666666666666666666666666666666666666666666666666666666666","notify":false,"view":{"id":"trip","surface":"tab","title":"Market","fallback":"Basil · 3 bunches","blocks":[{"type":"grid","browse":"trip","blocks":[{"type":"button","label":"Basil","actionId":"get.1","tile":{"checked":false,"detail":"3 bunches","icon":"🌿"}}]}]}}
 ```
 
 Use a unique control ID for `browse` and include only tile buttons in that grid. The optional `tile` fields are `checked` (boolean), `detail` (128 UTF-8 bytes), `icon` (32 UTF-8 bytes) and either an [inline JPEG](#building-a-view) in `image` or a theme-tinted `mask`. A mask covers exactly 120 × 120 pixels in row order. Each byte describes a run of identical pixels. The high two bits set opacity to 0, ⅓, ⅔ or 1. Add one to the low six bits to get the run length (1–64). Runs may cross row boundaries and must cover exactly 14,400 pixels. Encode at most 2,304 bytes using standard padded base64 (300–3,072 characters). The existing view limits apply. Keep the label useful without artwork and supply a meaningful text fallback for older clients.

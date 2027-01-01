@@ -56,6 +56,7 @@ struct Options {
     activity: bool,
     personal: bool,
     group: bool,
+    group_changes: bool,
     instances: bool,
     tiles: bool,
     owner_photos: bool,
@@ -102,6 +103,8 @@ enum Request {
         view: Value,
         #[serde(default)]
         notify: bool,
+        #[serde(default)]
+        change_event_id: Option<Uuid>,
     },
     #[serde(rename = "appNotice")]
     AppNotice {
@@ -374,6 +377,7 @@ pub(crate) async fn serve(
             let ui = capabilities.iter().any(|s| s == "ui.v1");
             let apps = ui && capabilities.iter().any(|s| s == "ui.apps.v1");
             let activity = apps && capabilities.iter().any(|s| s == "ui.activity.v1");
+            let group = apps && capabilities.iter().any(|s| s == "ui.group.v1");
             let options = Options {
                 group_typing: capabilities.iter().any(|s| s == "typing.group.v1"),
                 ui,
@@ -381,7 +385,10 @@ pub(crate) async fn serve(
                 activity,
                 tiles: activity && capabilities.iter().any(|s| s == "ui.tiles.v1"),
                 instances: apps && capabilities.iter().any(|s| s == "ui.instances.v1"),
-                group: apps && capabilities.iter().any(|s| s == "ui.group.v1"),
+                group,
+                group_changes: group
+                    && activity
+                    && capabilities.iter().any(|s| s == "ui.groupChanges.v1"),
                 personal: activity && capabilities.iter().any(|s| s == "ui.personal.v1"),
                 owner_photos,
                 owner_voice: capabilities.iter().any(|s| s == "ownerVoice"),
@@ -784,6 +791,9 @@ async fn run(
             }
             if options.group {
                 capabilities.push("ui.group.v1");
+                if options.group_changes {
+                    capabilities.push("ui.groupChanges.v1");
+                }
             }
             if options.activity {
                 capabilities.push("ui.activity.v1");
@@ -1036,12 +1046,18 @@ async fn run(
                 let lease = Arc::clone(session);
                 let response=db.run(move |s|{
                     let (request_id,result)=match command {
-                        Request::Ui{request_id,target,view,notify}=>{
+                        Request::Ui{request_id,target,view,notify,change_event_id}=>{
                             let result=if (!options.apps && crate::store::bot_ui::requires_apps(&view))
                                  || (!options.activity && crate::store::bot_ui::requires_activity(&view))
                                  || (!options.instances && crate::store::bot_ui::requires_instances(&view))
                                  || (!options.tiles && crate::store::bot_ui::requires_tiles(&view)) {
                                 Err(Denied::Invalid.into())
+                            } else if let Some(event) = change_event_id {
+                                if options.group_changes && !notify {
+                                    s.publish_group_change(&lease,&request_id,&target,&view,event)
+                                } else {
+                                    Err(Denied::Invalid.into())
+                                }
                             } else {
                                 s.publish_ui(&lease,&request_id,&target,&view,notify)
                             };

@@ -781,3 +781,255 @@ fn group_app_instances_keep_separate_identity_and_private_feedback() -> Result<(
     assert!(host.ui_device_views(g)?.is_empty());
     Ok(())
 }
+
+#[test]
+fn shared_changes_debounce_by_grant_without_posting() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut host = Store::open(&root.path().join("creator"), Some("Creator"))?;
+    host.db.execute("INSERT INTO passkey VALUES(1,x'01')", [])?;
+    let mut member = Store::open(&root.path().join("member"), Some("Member"))?;
+    let (_hub, session) = test_group_bot(&mut host, root.path())?;
+    let bot = session.id;
+    pair(&host, &member)?;
+    let actor = member.account.id;
+    let g = &host.create_group(Some("Club"), &[actor])?;
+    join(&mut host, &mut member, g)?;
+    host.confirm_group_bot(g, bot, Uuid::new_v4())?;
+    let (grant, _) = host.posting_seat(g, bot)?.unwrap();
+    transfer(&host, &member, g)?;
+    let history = count(&member, g)?;
+    host.declare_group_app(
+        &session,
+        Some(("tasks".into(), "Tasks".into(), "Shared tasks".into(), false)),
+        None,
+    )?;
+    let setup = |host: &Store, enabled| {
+        let app = host.group_app_details(bot, Some(grant))?.unwrap();
+        host.setup_group_app(from_value(json!({"requestId":Uuid::new_v4(),"group":g,"id":bot,"grant":grant,
+          "groupApp":app["revision"],"botAdditionRevision":host.bot_addition_revision(g)?,"enabled":enabled}))?)
+    };
+    setup(&host, true)?;
+    let current = host.shared_app_targets(&session)?;
+    let dest = current["destinations"][0].as_str().unwrap();
+    let tab = |cursor: i64| {
+        json!({"surface":"tab","id":"tasks","title":"Tasks","cursor":cursor,
+        "fallback":"Private task content","blocks":[{"type":"button","actionId":"edit","label":"Edit"}]})
+    };
+    host.publish_ui(&session, &"a".repeat(64), dest, &tab(1), false)?;
+    transfer(&host, &member, g)?;
+    let id = member.ui_device_views(g)?[0]["id"].clone();
+    let phone = member.test_device()?;
+    let laptop = member.test_device()?;
+    let admin = host.test_device()?;
+    let alerts = |enabled, seq| {
+        from_value(json!({"action":"alerts","peer":g,"id":id,"enabled":enabled,"seq":seq}))
+    };
+    for store in [&host, &member] {
+        store.db.execute(
+            "INSERT INTO push_routes(device,route,credential,preview_key,inbox_key)
+         SELECT id,'dummy',id,randomblob(32),randomblob(32) FROM devices",
+            [],
+        )?;
+    }
+    let queued = |store: &Store| {
+        store.db.query_row(
+            "SELECT count(*) FROM push_jobs WHERE bot_entry IS NOT NULL AND preview IS NOT NULL",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+    };
+    let read = |store: &Store, device: &str, rev| -> Result<()> {
+        store.bot_ui_request(
+            device,
+            from_value(json!({"action":"seen","peer":g,"id":id,"revision":rev}))?,
+        )?;
+        Ok(())
+    };
+    let due = || {
+        host.db
+            .query_row("SELECT max(due) FROM group_app_changes", [], |r| {
+                r.get::<_, Option<i64>>(0)
+            })
+    };
+    let publish = |cursor, event| {
+        host.publish_group_change(
+            &session,
+            &format!("{cursor:064x}"),
+            dest,
+            &tab(cursor),
+            event,
+        )
+    };
+    let tap = |by_owner: bool| -> Result<Uuid> {
+        let req = Uuid::new_v4();
+        let rev = host.ui_device_views(g)?[0]["revision"].clone();
+        let action = from_value(
+            json!({"id":id,"revision":rev,"actionId":"edit","fields":{},"requestId":req}),
+        )?;
+        if by_owner {
+            host.ui_invoke(g, host.account.id, action)?;
+        } else {
+            transfer(&host, &member, g)?;
+            member.ui_remote_invoke(g, action)?;
+            host.apply_group_batch(g, actor, exchange(&member, &host, g)?)?;
+            member.ui_delivered(g, req)?;
+        }
+        let frame = host.next_ui_action(bot)?.unwrap();
+        Ok(from_value(frame["eventId"].clone())?)
+    };
+    let edit = |cursor, by_owner| -> Result<()> {
+        let event = tap(by_owner)?;
+        assert_eq!(publish(cursor, event)?, cursor);
+        host.ack_ui_action(&session, event)?;
+        Ok(())
+    };
+    let flush = || -> Result<()> {
+        host.dispatch_group_changes(due()?.unwrap())?;
+        transfer(&host, &member, g)?;
+        assert_eq!(due()?, None);
+        Ok(())
+    };
+
+    assert_eq!(due()?, None);
+    assert_eq!(member.ui_device_views(g)?[0]["alerts"], false);
+    member.bot_ui_request(&phone, alerts(true, 1)?)?;
+    host.bot_ui_request(&admin, alerts(true, 1)?)?;
+    let snapshot =
+        || member.bot_ui_request(&laptop, from_value(json!({"action":"sync","peer":g}))?);
+    assert_eq!(snapshot()?["views"][0]["alerts"], true);
+    edit(2, true)?;
+    let first = due()?.unwrap();
+    assert!((44_000..=45_000).contains(&(first - now())));
+    // Simulate 20 seconds between changes without sleeping.
+    host.db
+        .execute("UPDATE group_app_changes SET due=due-20000", [])?;
+    let event = tap(true)?;
+    assert_eq!(publish(3, event)?, 3);
+    let end = due()?.unwrap();
+    assert!(end >= first);
+    host.ack_ui_action(&session, event)?;
+    assert_eq!(publish(3, event)?, 3);
+    assert!(publish(3, Uuid::new_v4()).is_err());
+    assert_eq!(due()?, Some(end));
+    host.dispatch_group_changes(end - 1)?;
+    transfer(&host, &member, g)?;
+    assert_eq!(snapshot()?["views"][0]["notify"], false);
+    assert_eq!(queued(&member)?, 0);
+    flush()?;
+    transfer(&host, &member, g)?;
+    assert_eq!(snapshot()?["views"][0]["notify"], true);
+    assert_eq!(snapshot()?["views"][0]["unread"], true);
+    assert_eq!(queued(&member)?, 2);
+    assert_eq!(queued(&host)?, 0);
+    assert_eq!(host.ui_device_views(g)?[0]["unread"], false);
+    read(&member, &phone, 3)?;
+    assert_eq!(queued(&member)?, 0);
+    assert_eq!(snapshot()?["views"][0]["unread"], false);
+
+    // Reverse the actor and then check a mixed burst excludes both editors.
+    edit(4, false)?;
+    flush()?;
+    assert_eq!(queued(&host)?, 1);
+    assert_eq!(queued(&member)?, 0);
+    read(&host, &admin, 4)?;
+    edit(5, true)?;
+    edit(6, false)?;
+    flush()?;
+    assert_eq!(queued(&host)?, 0);
+    assert_eq!(queued(&member)?, 0);
+
+    // Looking at the live tab before delivery suppresses it on both devices.
+    edit(7, true)?;
+    transfer(&host, &member, g)?;
+    read(&member, &phone, 7)?;
+    flush()?;
+    assert_eq!(snapshot()?["views"][0]["unread"], false);
+    assert_eq!(queued(&member)?, 0);
+    member.bot_ui_request(&phone, alerts(false, 2)?)?;
+    edit(8, true)?;
+    flush()?;
+    assert_eq!(queued(&member)?, 0);
+    member.bot_ui_request(&phone, alerts(true, 3)?)?;
+    member
+        .db
+        .execute("INSERT INTO chat_mutes VALUES(?,-1)", [g])?;
+    edit(9, true)?;
+    flush()?;
+    assert_eq!(queued(&member)?, 0);
+    assert_eq!(snapshot()?["views"][0]["notify"], false);
+
+    // No-op consumes its proof. Invalid, stale or acknowledged proofs let the
+    // app repaint but cannot turn it into an alert.
+    let event = tap(true)?;
+    assert_eq!(
+        host.publish_group_change(&session, &"b".repeat(64), dest, &tab(9), event)?,
+        9
+    );
+    assert_eq!(publish(10, event)?, 10);
+    host.ack_ui_action(&session, event)?;
+    assert_eq!(publish(11, Uuid::new_v4())?, 11);
+    let expired = tap(true)?;
+    host.db.execute(
+        "UPDATE bot_ui_actions SET created=created-61000 WHERE event=?",
+        [expired.to_string()],
+    )?;
+    assert_eq!(publish(12, expired)?, 12);
+    host.ack_ui_action(&session, expired)?;
+    let acked = tap(true)?;
+    host.ack_ui_action(&session, acked)?;
+    assert_eq!(publish(13, acked)?, 13);
+    assert_eq!(due()?, None);
+    transfer(&host, &member, g)?;
+    assert_eq!(snapshot()?["views"][0]["cursor"], 13);
+    assert_eq!(count(&member, g)?, history);
+    assert!(host.posting_seat(g, bot)?.unwrap().1.is_none());
+    // A later silent repaint cancels rather than attaching the alert to
+    // unrelated content. A restart after the delivery grace also stays quiet.
+    edit(14, false)?;
+    host.publish_ui(&session, &"c".repeat(64), dest, &tab(15), false)?;
+    flush()?;
+    assert_eq!(queued(&host)?, 0);
+    edit(16, false)?;
+    host.dispatch_group_changes(due()?.unwrap() + 300_001)?;
+    assert_eq!(queued(&host)?, 0);
+    assert_eq!(due()?, None);
+
+    // A member removed and re-added during a pending window has a new
+    // grant and must not receive the alert for the previous membership.
+    edit(17, true)?;
+    let deadline = due()?.unwrap();
+    host.remove_group(g, actor)?;
+    transfer_signal(&mut host, &member, g)?;
+    host.add_group(g, &[actor])?;
+    join(&mut host, &mut member, g)?;
+    host.dispatch_group_changes(deadline)?;
+    transfer(&host, &member, g)?;
+    assert_eq!(member.ui_device_views(g)?[0]["unread"], false);
+    host.ui_invoke(
+        g,
+        host.account.id,
+        from_value(
+            json!({"id":id,"revision":17,"actionId":"edit","fields":{},"requestId":Uuid::new_v4()}),
+        )?,
+    )?;
+    let frame = host.next_ui_action(bot)?.unwrap();
+    host.publish_group_change(
+        &session,
+        &"d".repeat(64),
+        dest,
+        &tab(18),
+        from_value(frame["eventId"].clone())?,
+    )?;
+    let pending = || {
+        host.db
+            .query_row("SELECT count(*) FROM group_app_changes", [], |r| {
+                r.get::<_, i64>(0)
+            })
+    };
+    assert_eq!(pending()?, 1);
+    setup(&host, false)?;
+    assert_eq!(pending()?, 0);
+    transfer(&host, &member, g)?;
+    assert!(member.ui_device_views(g)?.is_empty());
+    Ok(())
+}
