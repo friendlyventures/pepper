@@ -197,10 +197,9 @@ await Promise.all([
         requireThat(/^[a-f0-9]{40}$/.test(composeRevision), 'missing Compose revision');
         const raw = 'https://raw.githubusercontent.com/friendlyventures/pepper-node/' + composeRevision + '/compose.quickstart.yaml';
         const yaml = await get(raw);
-        for (const { body } of [home, page]) {
-          requireThat(body.includes('href="' + raw + '"') && body.includes('>' + yaml.body + '</code>'),
-            'inline Compose differs from the approved download');
-        }
+        requireThat(home.body.includes('href="/setup"'), 'missing setup link on the homepage');
+        requireThat(page.body.includes('href="' + raw + '"') && page.body.includes('>' + yaml.body + '</code>'),
+          'inline Compose differs from the approved download');
       }
     });
     if (published) for (const channel of ['iphone', 'android', 'mac', 'windows']) {

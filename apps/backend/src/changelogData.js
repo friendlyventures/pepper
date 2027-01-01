@@ -1,6 +1,20 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-01', id: 'shared-tab-alerts', builds: { node: '1.1.21' },
+    changes: [
+      "Turn on alerts for a shared tab to hear when someone else makes a change. Apps can group nearby edits into one notification that opens the tab.",
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'tile-gestures',
+    builds: { ios: 'App update · Internal TestFlight 1.1.21 (40)', android: 'App update · Google Play internal 1.1.21 (30)', mac: '1.1.57', windows: '1.1.50', linux: '1.1.27' },
+    changes: [
+      "Shopping tiles stay the same size when you check off an item or bring it back. Quick updates finish without a spinner.",
+      "On Pepper Node 1.1.21 or later, open a shared tab in a compatible app and use the bell to turn on notifications. You get one alert 45 seconds after the last edit by others.",
+    ],
+  },
+  {
     date: '2027-01-01', id: 'mac-back-arrow',
     builds: { mac: '1.1.56' },
     changes: [
