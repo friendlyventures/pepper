@@ -303,3 +303,170 @@ fn archived_card_owns_one_fallback_and_cannot_resurrect_after_deletion() -> Resu
     assert!(store.sync(0)?.messages.is_empty());
     Ok(())
 }
+
+#[test]
+fn first_archived_feedback_uses_the_dm_id_and_rolls_back_invalid_results() -> Result<()> {
+    let (_root, store, _hub, session) = fixture()?;
+    let peer = session.id.to_string();
+    let me = store.account.id;
+    store.publish_ui(&session, &"a".repeat(64), "owner", &sample(), false)?;
+    let action = vote(&store.ui_views(&peer, me)?[0]);
+    store.ui_invoke(&peer, me, action.clone())?;
+    let mut card = sample();
+    card["id"] = json!("receipt");
+    card["archive"] = json!(true);
+    card["feedback"] = json!({"kind":"toast","text":"Recorded","requestId":Uuid::new_v4()});
+    let key = "b".repeat(64);
+    assert!(
+        store
+            .publish_ui(&session, &key, "owner", &card, true)
+            .is_err()
+    );
+    assert!(store.sync(0)?.messages.is_empty());
+    assert_eq!(store.ui_views(&peer, me)?.len(), 1);
+    card["feedback"]["requestId"] = json!(action.request_id);
+    for _ in 0..2 {
+        assert_eq!(store.publish_ui(&session, &key, "owner", &card, true)?, 1);
+    }
+    let messages = store.sync(0)?.messages;
+    assert_eq!(messages.len(), 1);
+    let views = store.ui_views(&peer, me)?;
+    let receipt = views
+        .iter()
+        .find(|v| v["id"] == messages[0].id.to_string())
+        .unwrap();
+    assert_eq!(receipt["feedback"], card["feedback"]);
+    Ok(())
+}
+
+#[test]
+fn feedback_survives_a_silent_refresh_but_cannot_be_replayed_or_renewed() -> Result<()> {
+    let (_root, store, _hub, session) = fixture()?;
+    let peer = session.id.to_string();
+    let me = store.account.id;
+    let mut tab = sample();
+    tab["surface"] = json!("tab");
+    let publish = |k: &str, v: &Value| store.publish_ui(&session, &k.repeat(64), "owner", v, false);
+    publish("a", &tab)?;
+    let action = vote(&store.ui_views(&peer, me)?[0]);
+    store.ui_invoke(&peer, me, action.clone())?;
+    let frame = store.next_ui_action(session.id)?.unwrap();
+    assert_eq!(frame["requestId"], json!(action.request_id));
+    store.ack_ui_action(&session, serde_json::from_value(frame["eventId"].clone())?)?;
+    let mut confirmed = tab.clone();
+    confirmed["feedback"] = json!({"kind":"toast","text":"Recorded","requestId":Uuid::new_v4()});
+    assert!(publish("b", &confirmed).is_err());
+    confirmed["feedback"]["requestId"] = frame["requestId"].clone();
+    assert_eq!(publish("b", &confirmed)?, 2);
+    assert!(publish("c", &confirmed).is_err());
+    tab["title"] = json!("Refreshed");
+    assert_eq!(publish("c", &tab)?, 3);
+    let latest = store.ui_views(&peer, me)?.remove(0);
+    assert_eq!(latest["title"], "Refreshed");
+    assert_eq!(latest["feedback"], confirmed["feedback"]);
+    let expired = vote(&latest);
+    store.ui_invoke(&peer, me, expired.clone())?;
+    store
+        .db
+        .execute("UPDATE bot_ui_feedback SET expires=0", [])?;
+    store
+        .db
+        .execute("UPDATE bot_ui_actions SET created=created-61000", [])?;
+    assert_eq!(publish("b", &confirmed)?, 2);
+    assert!(store.ui_views(&peer, me)?[0].get("feedback").is_none());
+    confirmed["feedback"]["requestId"] = json!(expired.request_id);
+    assert!(publish("d", &confirmed).is_err());
+    Ok(())
+}
+
+#[test]
+fn menu_actions_are_local_to_their_form() {
+    let mut view = sample();
+    view["surface"] = json!("tab");
+    view["revision"] = json!(1);
+    let mut action = vote(&view);
+    view.as_object_mut().unwrap().remove("revision");
+    view["menu"] = json!([
+        {"label":"Edit","blocks":[{"type":"row","blocks":[
+            {"type":"toggle","id":"stop","label":"Stop here"},
+            {"type":"button","label":"Apply","actionId":"apply"}]}]},
+        {"label":"Add","actionId":"add","prompt":{"title":"New stop","field":"stop","label":"Name","submit":"Add"}},
+        {"label":"Cancel","actionId":"cancel","confirm":"Cancel?","destructive":true}
+    ]);
+    assert!(valid_ui_view(&view));
+    assert!(valid_ui_action(&view, &action));
+    action.action_id = "apply".into();
+    assert!(!valid_ui_action(&view, &action));
+    action.fields.remove("route");
+    assert!(!valid_ui_action(&view, &action));
+    action.fields.insert("stop".into(), "true".into());
+    assert!(valid_ui_action(&view, &action));
+    action.action_id = "cancel".into();
+    assert!(!valid_ui_action(&view, &action));
+    action.fields.clear();
+    assert!(valid_ui_action(&view, &action));
+    action.action_id = "add".into();
+    assert!(!valid_ui_action(&view, &action));
+    for bad in [" hi".to_owned(), "".to_owned(), "é".repeat(2049)] {
+        action.fields.insert("stop".into(), bad);
+        assert!(!valid_ui_action(&view, &action));
+    }
+    action.fields.insert("stop".into(), "Library".into());
+    assert!(valid_ui_action(&view, &action));
+    for replacement in [
+        json!({"label":"Danger","actionId":"reset"}),
+        json!({"label":"Danger","actionId":"apply"}),
+        json!({"label":" Add ","actionId":"remove"}),
+        json!({"label":"Bad","actionId":"yes","blocks":[{"type":"divider"}]}),
+        json!({"label":"Huge","blocks":vec![json!({"type":"divider"});124]}),
+    ] {
+        view["menu"][2] = replacement;
+        assert!(!valid_ui_view(&view));
+    }
+}
+
+#[test]
+fn app_images_require_a_bounded_baseline_jpeg_across_the_entire_view() -> Result<()> {
+    use base64::engine::general_purpose::STANDARD;
+    let encode = |width: u16, height: u16| {
+        let mut bytes = vec![];
+        jpeg_encoder::Encoder::new(&mut bytes, 70)
+            .encode(
+                &vec![128; usize::from(width) * usize::from(height)],
+                width,
+                height,
+                jpeg_encoder::ColorType::Luma,
+            )
+            .unwrap();
+        bytes
+    };
+    let mut view = sample();
+    view["surface"] = json!("tab");
+    let jpeg = encode(64, 32);
+    view["blocks"] = json!([{"type":"article","title":"Today","source":"Journal","url":"https://example.org/news","image":STANDARD.encode(&jpeg)}]);
+    assert!(valid_ui_view(&view));
+    let mut wrong_process = jpeg.clone();
+    let frame = jpeg.windows(2).position(|b| b == [0xff, 0xc0]).unwrap();
+    wrong_process[frame + 1] = 0xc1;
+    for invalid in [
+        STANDARD.encode(encode(1025, 1)),
+        STANDARD.encode(&jpeg[..jpeg.len() - 2]),
+        STANDARD.encode(wrong_process),
+        STANDARD.encode([&jpeg[..], &jpeg[..]].concat()),
+        "https://example.org/file.jpg".into(),
+    ] {
+        view["blocks"][0]["image"] = json!(invalid);
+        assert!(!valid_ui_view(&view));
+    }
+    let image =
+        json!({"type":"image","alt":"Test image","image":STANDARD.encode(encode(1024,1024))});
+    view["blocks"] = json!([image.clone()]);
+    view["menu"] = json!([{"label":"More","blocks":[image.clone()]}]);
+    assert!(valid_ui_view(&view));
+    view["menu"][0]["blocks"]
+        .as_array_mut()
+        .unwrap()
+        .push(image);
+    assert!(!valid_ui_view(&view));
+    Ok(())
+}

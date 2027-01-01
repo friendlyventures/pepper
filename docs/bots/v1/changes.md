@@ -2,6 +2,10 @@
 
 This page tracks changes to the bot protocol. For any connection, use [`ready.capabilities`](https://docs.peppermessenger.com/bots/v1/protocol.md#capabilities) to decide which operations your worker can call.
 
+## January 1, 2027
+
+Workers can request [`ui.apps.v1` alongside `ui.v1`](https://docs.peppermessenger.com/bots/v1/protocol.md#menus-prompts-and-feedback) for tab menus, forms in sheets, single-field prompts, illustrated articles and inline JPEGs. Actions include a request ID so a worker can confirm a change or report a problem on the device that asked.
+
 ## December 31, 2026
 
 Workers can negotiate [ui.v1](https://docs.peppermessenger.com/bots/v1/protocol.md#publishing-an-interface) to publish persistent tabs, interactive messages and keyboards, receive form submissions and send private results inside a group. Bots can also open directly into an app. In a group the creator decides whether to hide Chat.

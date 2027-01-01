@@ -1,5 +1,6 @@
 //! The same validator runs on publication and on untrusted replicated views.
 //! No HTML, executable code, client-selected callbacks, or arbitrary destinations.
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 
@@ -35,8 +36,76 @@ fn https(v: &Value) -> bool {
 }
 
 #[derive(Default)]
-struct Form<'a> {
+struct Budget {
     count: usize,
+    images: usize,
+    pixels: usize,
+    stored: bool,
+}
+
+impl Budget {
+    fn image(&mut self, v: &Value) -> bool {
+        // Actions only revisit immutable data already checked at ingress.
+        if self.stored {
+            return true;
+        }
+        self.images += 1;
+        let Some(encoded) = v.as_str() else {
+            return false;
+        };
+        if self.images > 12 || encoded.len() > 32 * 1024 {
+            return false;
+        }
+        let Ok(bytes) = STANDARD.decode(encoded) else {
+            return false;
+        };
+        if !bytes.starts_with(&[0xff, 0xd8]) || !bytes.ends_with(&[0xff, 0xd9]) {
+            return false;
+        }
+        let mut unread = bytes.as_slice();
+        let mut decoder = jpeg_decoder::Decoder::new(&mut unread);
+        if decoder.read_info().is_err() {
+            return false;
+        }
+        let Some(info) = decoder.info() else {
+            return false;
+        };
+        let components = match info.pixel_format {
+            jpeg_decoder::PixelFormat::RGB24 => 3,
+            jpeg_decoder::PixelFormat::L8 => 1,
+            _ => return false,
+        };
+        // read_info stops after the frame header (SOF). Check the actual
+        // marker, not potentially misleading bytes in APP/EXIF segments.
+        let header = 10 + 3 * components;
+        drop(decoder);
+        let consumed = bytes.len() - unread.len();
+        if consumed < header
+            || bytes[consumed - header..][..2] != [0xff, 0xc0]
+            || !(1..=1024).contains(&info.width)
+            || !(1..=1024).contains(&info.height)
+        {
+            return false;
+        }
+        let pixels = usize::from(info.width) * usize::from(info.height);
+        self.pixels += pixels;
+        if self.pixels > 2_097_152 {
+            return false;
+        }
+        let mut unread = bytes.as_slice();
+        let mut decoder = jpeg_decoder::Decoder::new(&mut unread);
+        decoder.set_max_decoding_buffer_size(pixels * 4);
+        decoder
+            .decode()
+            .is_ok_and(|buf| buf.len() == pixels * components)
+            && unread.is_empty()
+    }
+}
+
+#[derive(Default)]
+struct Form<'a> {
+    budget: Budget,
+    declared: HashSet<&'a str>,
     fields: BTreeMap<&'a str, &'a Value>,
     actions: HashSet<&'a str>,
 }
@@ -46,10 +115,10 @@ impl<'a> Form<'a> {
         let Some(list) = blocks.as_array() else {
             return false;
         };
-        self.count += list.len();
+        self.budget.count += list.len();
         depth <= 4
             && !list.is_empty()
-            && self.count <= 128
+            && self.budget.count <= 128
             && list.iter().all(|b| self.block(b, depth))
     }
 
@@ -66,6 +135,30 @@ impl<'a> Form<'a> {
             }
         }
         match kind {
+            "article" => {
+                only(
+                    b,
+                    &[
+                        "type",
+                        "title",
+                        "source",
+                        "url",
+                        "description",
+                        "image",
+                        "featured",
+                    ],
+                ) && text(&b["title"], 4096)
+                    && label(&b["source"])
+                    && b.get("url").is_none_or(https)
+                    && b.get("description").is_none_or(|s| text(s, 4096))
+                    && b.get("featured").is_none_or(Value::is_boolean)
+                    && b.get("image").is_none_or(|i| self.budget.image(i))
+            }
+            "image" => {
+                only(b, &["type", "image", "alt"])
+                    && label(&b["alt"])
+                    && self.budget.image(&b["image"])
+            }
             "text" => {
                 only(b, &["type", "text", "style"])
                     && text(&b["text"], 4096)
@@ -118,6 +211,7 @@ impl<'a> Form<'a> {
                 let Some(key) = b["actionId"].as_str() else {
                     return false;
                 };
+                self.declared.insert(key);
                 if b["disabled"] != true {
                     self.actions.insert(key);
                 }
@@ -172,7 +266,8 @@ pub(crate) fn valid_ui_view(v: &Value) -> bool {
     only(
         v,
         &[
-            "id", "surface", "title", "fallback", "blocks", "open", "archive", "appOnly",
+            "id", "surface", "title", "fallback", "blocks", "open", "archive", "appOnly", "menu",
+            "feedback",
         ],
     ) && id(&v["id"])
         && matches!(v["surface"].as_str(), Some("tab" | "message" | "keyboard"))
@@ -185,13 +280,111 @@ pub(crate) fn valid_ui_view(v: &Value) -> bool {
         && v.get("open")
             .is_none_or(|o| o.is_boolean() && v["surface"] == "keyboard")
         && serde_json::to_vec(v).is_ok_and(|b| b.len() <= 48 * 1024)
-        && Form::default().blocks(&v["blocks"], 1)
+        && v.get("feedback").is_none_or(|f| {
+            only(f, &["kind", "requestId", "text"])
+                && matches!(f["kind"].as_str(), Some("toast" | "error" | "alert"))
+                && label(&f["text"])
+                && f["requestId"]
+                    .as_str()
+                    .is_some_and(|s| uuid::Uuid::parse_str(s).is_ok_and(|id| id.to_string() == s))
+        })
+        && scopes(v, None)
 }
 
 pub(super) fn allowed(v: &Value, a: &super::Invoke) -> bool {
+    scopes(v, Some(a))
+}
+
+pub(crate) fn requires_apps(v: &Value) -> bool {
+    fn media(blocks: &Value) -> bool {
+        blocks.as_array().is_some_and(|items| {
+            items.iter().any(|b| {
+                matches!(b["type"].as_str(), Some("image" | "article")) || media(&b["blocks"])
+            })
+        })
+    }
+    v.get("menu").is_some() || v.get("feedback").is_some() || media(&v["blocks"])
+}
+
+fn scopes(v: &Value, invoke: Option<&super::Invoke>) -> bool {
     let mut form = Form::default();
-    form.blocks(&v["blocks"], 1)
-        && form.actions.contains(a.action_id.as_str())
+    form.budget.stored = invoke.is_some();
+    if !form.blocks(&v["blocks"], 1) {
+        return false;
+    }
+    let mut matched = invoke.is_none_or(|a| accepts(&form, a));
+    let Some(menu) = v.get("menu") else {
+        return matched;
+    };
+    let Some(items) = menu.as_array() else {
+        return false;
+    };
+    if v["surface"] != "tab" || !(1..=8).contains(&items.len()) {
+        return false;
+    }
+    let mut taken = std::mem::take(&mut form.declared);
+    let mut labels = HashSet::new();
+    for item in items {
+        if !label(&item["label"])
+            || !labels.insert(item["label"].as_str().unwrap_or_default().trim())
+        {
+            return false;
+        }
+        if let Some(blocks) = item.get("blocks") {
+            form.fields.clear();
+            form.actions.clear();
+            if !only(item, &["label", "blocks"])
+                || !form.blocks(blocks, 1)
+                || !form.declared.drain().all(|key| taken.insert(key))
+            {
+                return false;
+            }
+            matched |= invoke.is_some_and(|a| accepts(&form, a));
+            continue;
+        }
+        let Some(key) = item["actionId"].as_str() else {
+            return false;
+        };
+        if !only(
+            item,
+            &["label", "actionId", "prompt", "confirm", "destructive"],
+        ) || !id(&item["actionId"])
+            || !taken.insert(key)
+            || item.get("destructive").is_some_and(|d| !d.is_boolean())
+            || item.get("confirm").is_some_and(|s| !label(s))
+        {
+            return false;
+        }
+        let action = invoke.filter(|a| a.action_id == key);
+        if let Some(p) = item.get("prompt") {
+            if item.get("confirm").is_some()
+                || !only(p, &["title", "label", "field", "submit", "placeholder"])
+                || !label(&p["title"])
+                || !label(&p["label"])
+                || !label(&p["submit"])
+                || !id(&p["field"])
+                || p.get("placeholder").is_some_and(|s| !label(s))
+            {
+                return false;
+            }
+            matched |= action.is_some_and(|a| {
+                a.fields.len() == 1
+                    && p["field"]
+                        .as_str()
+                        .and_then(|field| a.fields.get(field))
+                        .is_some_and(|s| {
+                            !s.is_empty() && s.trim() == s && s.len() <= 4096 && !s.contains('\0')
+                        })
+            });
+        } else {
+            matched |= action.is_some_and(|a| a.fields.is_empty());
+        }
+    }
+    matched
+}
+
+fn accepts(form: &Form<'_>, a: &super::Invoke) -> bool {
+    form.actions.contains(a.action_id.as_str())
         && a.fields
             .keys()
             .all(|k| form.fields.contains_key(k.as_str()))

@@ -45,7 +45,8 @@ fn group_ui_authorized_callbacks_private_replies_and_rejoin() -> Result<()> {
     transfer(&host, &member, g)?;
     let history = count(&member, g)?;
     let tab = json!({"surface":"tab","appOnly":true,"title":"Status","fallback":"View status","id":"dashboard",
-        "blocks":[{"type":"button","actionId":"vote","label":"Vote"}]});
+        "blocks":[{"type":"article","source":"Club","title":"Routes"}],
+        "menu":[{"label":"Details","blocks":[{"type":"button","actionId":"vote","label":"Vote"}]}]});
     host.publish_ui(&session, &"a".repeat(64), &dest, &tab, false)?;
     transfer(&host, &member, g)?;
     let id = host.ui_device_views(g)?[0]["id"].clone();
@@ -62,6 +63,17 @@ fn group_ui_authorized_callbacks_private_replies_and_rejoin() -> Result<()> {
     transfer(&host, &other, g)?;
     assert_eq!(member.ui_replicas(g)?[0]["id"], id);
     assert!(member.ui_app_only(g)?);
+    assert_eq!(member.ui_replicas(g)?[0]["menu"], tab["menu"]);
+    let mut legacy = to_value(member.group_summary(creator, &hello(g))?)?;
+    legacy["Progress"]
+        .as_object_mut()
+        .unwrap()
+        .remove("ui_apps");
+    let (compat, _) = host.group_batch(g, actor, from_value(legacy)?)?;
+    let compat = to_value(compat)?;
+    let plain = &compat["ui"]["Snapshot"]["views"][0]["view"];
+    assert_eq!(plain["blocks"][0]["text"], "View status");
+    assert!(plain.get("menu").is_none());
     let req = Uuid::new_v4();
     let tap = from_value::<crate::store::bot_ui::Invoke>(
         json!({"id":id,"actionId":"vote","requestId":req,
@@ -96,6 +108,11 @@ fn group_ui_authorized_callbacks_private_replies_and_rejoin() -> Result<()> {
             .is_err()
     );
     let mut silent = reply.clone();
+    silent["feedback"] = json!({"kind":"toast","text":"Confirmed","requestId":req});
+    assert!(
+        host.publish_ui(&session, &"c".repeat(64), &dest, &silent, false)
+            .is_err()
+    );
     silent["title"] = json!("Vote saved");
     host.publish_ui(&session, &"c".repeat(64), target, &silent, false)?;
     transfer(&host, &member, g)?;
@@ -103,6 +120,7 @@ fn group_ui_authorized_callbacks_private_replies_and_rejoin() -> Result<()> {
     let views = member.ui_device_views(g)?;
     let receipt = views.iter().find(|v| v["private"] == true).unwrap();
     assert_eq!(receipt["revision"], 2);
+    assert_eq!(receipt["feedback"]["requestId"], json!(req));
     assert_eq!(receipt["unread"], true);
     assert_eq!(receipt["notify"], false);
     assert_eq!(host.ui_device_views(g)?.len(), 1);

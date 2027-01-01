@@ -1,5 +1,5 @@
 {
-  "version": "1.1.12",
+  "version": "1.1.13",
   "minimum": "0.66.0",
-  "notes": "Group creators can choose App only directly in group info. Restore chat brings back the previous tabs and conversation."
+  "notes": "Bot apps can offer menus, illustrated articles and prompts. Pepper shows confirmations on the device that sent the action."
 }
