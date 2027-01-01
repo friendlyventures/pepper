@@ -5,7 +5,7 @@ import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 
 import { privateUpdates } from '../botPlacement';
-import type { BotConversation, BotView } from '../botUi';
+import { appOnlyOptions, type BotConversation, type BotView } from '../botUi';
 import { useChat } from '../chatContext';
 import type { Person } from '../model';
 import { showAlert } from '../showAlert';
@@ -21,28 +21,33 @@ import { IconButton, noScrollIndicators } from './ui';
 export function AppOnlySetting({ bot }: { bot: BotConversation }) {
   const { base, color, s } = useStyles();
   const current = bot.appOnly;
-  const options = (current ? [current] : bot.tabs).filter(view => view.canApprove && view.approved && view.supportsAppOnly);
+  const options = appOnlyOptions(bot);
+  if (!options.length) return null;
   const label = current ? 'Restore chat' : 'App only';
+  const disabled = !!bot.pending || bot.loading;
   function review(view: BotView) {
-    const intro = current ? 'Everyone can use the chat again.' :
-      'Everyone will open “' + view.title + '” instead of the chat. Older nodes may still allow messages.';
-    showAlert(current ? 'Restore chat?' : 'Switch to app only?', intro + ' Chat history stays intact.', [
+    const change = view.approved ? 'Everyone will open “' + view.title + '” instead of the chat.' :
+      'This approves “' + view.title + '” from ' + view.botName + ' for everyone in the group and opens it instead of the chat.';
+    const message = current ? 'Everyone can use the chat again. Chat history stays intact.' :
+      change + ' Chat history stays intact. Older nodes may still allow messages.';
+    showAlert(current ? 'Restore chat?' : 'Switch to app only?', message, [
       { text: 'Cancel', style: 'cancel' },
       { text: label, onPress: () => {
-        void bot.setAppOnly(view, !current).catch(() => showAlert('Couldn’t update this group. Please try again.'));
+        void bot.setAppOnly(view, !current).catch(error => showAlert('Couldn’t update this group',
+          error instanceof Error ? error.message : 'Please try again.'));
       } },
     ]);
   }
-  return <>{options.map(view => (
-    <Pressable key={view.id} accessibilityRole="button" disabled={!!bot.pending || bot.loading}
-      onPress={() => review(view)} style={({ pressed }) => [s.setting, (pressed || !!bot.pending || bot.loading) && base.pressed]}>
+  return <View style={s.settings}>{options.map(view => (
+    <Pressable key={view.id} accessibilityRole="button" disabled={disabled} accessibilityState={{ disabled }}
+      onPress={() => review(view)} style={({ pressed }) => [s.setting, (pressed || disabled) && base.pressed]}>
       <View style={s.label}>
-        <Text style={base.title}>{view.title}</Text>
-        <Text style={base.note}>{view.botName}</Text>
+        <Text style={base.title} numberOfLines={2}>{view.title}</Text>
+        <Text style={base.note} numberOfLines={2}>{view.botName}</Text>
       </View>
-      <Text style={[base.title, { color: color.primary }]}>{label}</Text>
+      <Text style={[base.title, { color: color.primary, flexShrink: 1 }]}>{label}</Text>
     </Pressable>
-  ))}</>;
+  ))}</View>;
 }
 
 function Updates({ bot, scope, views, active }: {
@@ -140,8 +145,9 @@ export function BotApplication({ contact, split, vertical, bot }: {
 }
 
 const useStyles = themedStyles(({ color }) => StyleSheet.create({
-  setting: { flexDirection: 'row', alignItems: 'center', padding: 16, gap: 10, backgroundColor: color.surface, borderRadius: 16 },
-  label: { flex: 1 },
+  settings: { gap: 12, marginBottom: 12 },
+  setting: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', padding: 16, gap: 10, backgroundColor: color.surface, borderRadius: 16 },
+  label: { flexGrow: 1, flexBasis: '50%' },
   inbox: { padding: 10, width: '100%', alignSelf: 'center', maxWidth: 508 },
   dot: { position: 'absolute', top: 2, right: 1, width: 11, height: 11, borderRadius: 6, backgroundColor: color.primary,
     borderColor: color.background, borderWidth: 2 },
