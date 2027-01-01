@@ -1,5 +1,5 @@
 {
-  "version": "1.1.11",
+  "version": "1.1.12",
   "minimum": "0.66.0",
-  "notes": "Bots can offer standalone apps, tabs, message cards and keyboards. Group creators can turn Chat off for a supported dashboard and bring it back later."
+  "notes": "Group creators can choose App only directly in group info. Restore chat brings back the previous tabs and conversation."
 }
