@@ -3,9 +3,10 @@ import { groupChoices } from '../../shared/botContacts';
 import { joinAudience } from '../../../mobile/profileBio';
 import { BotBadge, BotReview } from './Bots';
 import { groupBotAccess } from '../../../mobile/bots';
+import { useGroupBots } from '../../../mobile/useGroupBots';
 import { Dialog } from './Dialog';
 import { PanelHeader, Sheet } from './Sheet';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Camera, Check, ChevronRight, Circle, X } from 'lucide-react';
 import { useChat } from '../../../mobile/chatContext';
 import { maxMembers, useGroupDetails } from '../../shared/useGroupDetails';
@@ -64,8 +65,18 @@ export function GroupPicker({ actions, cancel, done, existing, nested }: {
   const [title, setTitle] = useState('');
   const [photo, setPhoto] = useState<string>();
   const [picked, setPicked] = useState<string[]>([]);
-  const { choices: eligible, members, count } = groupChoices(chat, existing, picked);
-  const avatar = !existing && <Avatar person={draftGroupAvatar(chat.account, eligible, members, photo, title)} size={48}/>;
+  const picks = useGroupBots(chat, !existing);
+  const { review } = picks;
+  const updatesHint = useId();
+  const form = useRef<HTMLFormElement>(null);
+  // Create stays in the header while the error and recovery action scroll with the form.
+  const issue = !existing && !review && !!(feedback || picks.error);
+  useEffect(() => {
+    if (issue) form.current?.querySelector('[role="alert"]')?.scrollIntoView({ block: 'nearest' });
+  }, [issue]);
+  const { choices: eligible, members, count: peopleCount } = groupChoices(chat, existing, picked);
+  const count = peopleCount + picks.ids.length;
+  const avatar = !existing && <Avatar person={draftGroupAvatar(chat.account, eligible, [...members, ...picks.ids], photo, title)} size={48}/>;
   // A native Escape can close a dialog even when its cancel event is not
   // cancelable. Give each step its own modal and keep the search above it.
   if (botId && existing) return <Dialog key="review" className="win-add-members" aria-label="Add bot to group"
@@ -75,32 +86,57 @@ export function GroupPicker({ actions, cancel, done, existing, nested }: {
   </Dialog>;
   const name = title.trim();
   const invalid = !!name && !validDisplayName(name);
-  const valid = !working && count <= maxMembers && !invalid && (members.length > 0 || (!existing && !!name));
-  const visible = eligible.filter(p => p.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const valid = !working && !review && !picks.error && count <= maxMembers && !invalid &&
+    (members.length > 0 || (!existing && !!name));
+  const withBots = !existing && eligible.some(p => p.bot);
+  const search = withBots ? 'Search contacts, bots and apps' : 'Search contacts';
+  const section = picks.section(eligible, query);
+  const { people, bots } = section;
+  function isSelected(person: Person) {
+    return person.bot ? !!picks.selected(person.id) : members.includes(person.id);
+  }
   function locked(person: Person) {
-    return working || (!!person.bot && members.length > 0) || (!members.includes(person.id) && count >= maxMembers);
+    return working || (!!existing && !!person.bot && members.length > 0) || (!isSelected(person) && count >= maxMembers);
   }
   function toggle(person: Person) {
     if (locked(person)) return;
     const { id } = person;
-    if (person.bot) return setBotId(id);
+    if (person.bot) return existing ? setBotId(id) : picks.toggle(person);
     if (members.includes(id)) setPicked(members.filter(member => member !== id));
     else if (count < maxMembers) setPicked([...members, id]);
   }
+  function row(p: Person) {
+    const selected = isSelected(p);
+    const addBot = existing && p.bot;
+    const label = withBots && p.bot && (picks.label(p.id) ?? p.bot.operator);
+    return <button className="win-member" type="button" key={p.id} role={addBot ? undefined : 'checkbox'}
+      aria-checked={addBot ? undefined : selected} aria-haspopup={p.bot && !selected ? 'dialog' : undefined}
+      disabled={locked(p)} title={p.id} onClick={() => toggle(p)}>
+      <Avatar person={p} size={32}/>
+      <span className="win-member-name">
+        <bdi className="win-truncate">{p.name}</bdi>
+        {label && <small className="win-truncate"><bdi>{label}</bdi></small>}
+      </span>
+      {eligible.some(other => other.id !== p.id && other.name.toLowerCase() === p.name.toLowerCase()) &&
+        <small>{p.id.slice(0, 6)}</small>}
+      {addBot ? <BotBadge/> : selected ? <span className="win-group-check"><Check size={13} strokeWidth={3}/></span> :
+        <Circle size={18} className="win-group-circle"/>}
+    </button>;
+  }
   const heading = existing ? 'Add members' : 'New group';
-  return <Sheet title={heading} busy={working} dismiss={cancel}>
+  return <Sheet title={heading} busy={working} dismiss={review?.cancel ?? cancel}>
     <PanelHeader title={heading} back={nested} dismiss={cancel} busy={working} action={
       <button form="win-group-editor" className="win-action primary" disabled={!valid}>{existing ? 'Invite' : 'Create'}</button>
     } />
     <div className="win-center win-settings">
-      <form id="win-group-editor" className="win-form win-group-picker" onSubmit={e => {
+      <form ref={form} id="win-group-editor" className="win-form win-group-picker" onSubmit={e => {
         e.preventDefault();
         if (valid) void perform(async () => {
           if (existing) {
             await actions.add(existing.id, members);
             done(existing.id);
           } else {
-            const created = await actions.create(members, name || undefined, photo);
+            const created = await picks.create(actions, members, name || undefined, photo);
             done(created.id);
           }
           return '';
@@ -121,33 +157,61 @@ export function GroupPicker({ actions, cancel, done, existing, nested }: {
             onChange={e => setTitle(e.target.value)}/>
         </div>}
         {invalid && <p role="alert">Choose a shorter name without special formatting.</p>}
-        {!existing && !members.length && <p>Choose contacts or name a group just for you.</p>}
+        {!existing && !members.length && (picks.ids.length
+          ? !name && <p>Name your group or add a contact.</p>
+          : <p>Choose contacts or name a group just for you.</p>)}
         {existing && chat.messages.some(m => m.recipient === existing.id) &&
           <p>People can see chat history. {groupBotAccess}</p>}
         {feedback}
+        {picks.error && <>
+          <p role="alert">{picks.error}</p>
+          <button type="button" className="win-action" disabled={working} onClick={picks.removeStale}>Remove unavailable bots and apps</button>
+        </>}
         <div className="win-members-heading"><h2>Members</h2><span>{count} of {maxMembers}</span></div>
-        {eligible.length > 0 && <input className="win-field" type="search" disabled={working} placeholder="Search contacts" autoFocus={!!existing} data-initial-focus={!!existing}
-          aria-label="Search contacts" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => {
+        {eligible.length > 0 && <input className="win-field" type="search" disabled={working} placeholder={search} autoFocus={!!existing} data-initial-focus={!!existing}
+          aria-label={search} value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => {
             if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
             e.preventDefault();
-            if (visible.length === 1) toggle(visible[0]);
+            if (!e.repeat && people.length + bots.length === 1) {
+              if (people.length) toggle(people[0]);
+              else if (section.expanded) toggle(bots[0]);
+            }
           }} />}
         <div className="win-members">
-          {visible.map(p => {
-            const selected = members.includes(p.id);
-            return <button className="win-member" type="button" key={p.id} role={p.bot ? undefined : 'checkbox'} aria-checked={p.bot ? undefined : selected}
-              disabled={locked(p)} title={p.id} onClick={() => toggle(p)}>
-              <Avatar person={p} size={32}/><bdi className="win-truncate">{p.name}</bdi>
-              {eligible.some(other => other.id !== p.id && other.name.toLowerCase() === p.name.toLowerCase()) &&
-                <small>{p.id.slice(0, 6)}</small>}
-              {p.bot ? <BotBadge/> : selected ? <span className="win-group-check"><Check size={13} strokeWidth={3}/></span> :
-                <Circle size={18} className="win-group-circle"/>}
-            </button>;
-          })}
-          {!visible.length && <p>{eligible.length ? 'No matches' : 'No more contacts to invite.'}</p>}
+          {section.visible && <>
+            <button type="button" className="win-group-bots" aria-expanded={section.expanded}
+              disabled={working} onClick={section.toggle}>
+              {section.label}
+              {section.count ? <small>{section.count} selected</small> :
+                <span aria-hidden>{bots.slice(0, 3).map(person => <Avatar key={person.id} person={person} size={22}/>)}</span>}
+              <ChevronRight size={16}/>
+            </button>
+            {section.expanded && bots.map(row)}
+          </>}
+          {withBots && people.length > 0 && <h3>Contacts</h3>}
+          {people.map(row)}
+          {!people.length && !bots.length && <p>{eligible.length ? 'No matches' : 'No more contacts to invite.'}</p>}
         </div>
       </form>
     </div>
+    {review && <Dialog data-glass="panel" aria-label={review.title} dismiss={review.cancel}>
+      <div className="win-form win-bot-review win-group-bot-review">
+        <div className="win-group-row">
+          <Avatar person={review.person} size={36}/>
+          <h2 tabIndex={-1} data-initial-focus>{review.title}</h2>
+        </div>
+        <p role={review.stale ? 'alert' : undefined}>{review.explanation}</p>
+        {review.canAllowUpdates && !review.stale && <label className="win-setting-row">
+          <span className="win-setting-detail">Allow updates<small id={updatesHint}>{review.updatesHint}</small></span>
+          <input type="checkbox" role="switch" aria-label="Allow updates" aria-describedby={updatesHint}
+            checked={review.allowUpdates} onChange={e => review.setUpdates(e.target.checked)}/>
+        </label>}
+        <div className="win-buttons">
+          <button type="button" className="win-action" onClick={review.cancel}>Cancel</button>
+          <button type="button" className="win-action primary" disabled={review.stale} onClick={review.confirm}>{review.confirmLabel}</button>
+        </div>
+      </div>
+    </Dialog>}
   </Sheet>;
 }
 

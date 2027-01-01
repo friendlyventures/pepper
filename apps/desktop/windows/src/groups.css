@@ -4,7 +4,29 @@
 .win-group-picker .win-new-group { gap: 8px; }
 .win-group-picker .win-members { display: grid; overflow: visible; max-height: none; gap: 2px; }
 .win-group-picker .win-member { padding-inline: 6px; gap: 8px; }
-.win-group-picker .win-member > bdi { flex: 1; text-align: start; }
+.win-group-picker .win-members h3 {
+  margin: 6px 6px 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.win-group-bots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding-inline: 6px;
+  border-radius: 10px;
+  font-weight: 600;
+}
+.win-group-bots:enabled:hover { background: var(--surface); }
+.win-group-bots > span { margin-inline-start: auto; display: flex; }
+.win-group-bots .win-avatar + .win-avatar { margin-inline-start: -4px; box-shadow: 0 0 0 2px var(--background); }
+.win-group-bots small { margin-inline-start: auto; color: var(--primary); font-size: 12px; }
+.win-group-bots svg { color: var(--muted); }
+.win-group-bots[aria-expanded=true] svg { transform: rotate(90deg); }
+.win-group-bot-review .win-setting-detail { overflow-wrap: anywhere; }
+.win-group-bot-review h2 { outline: none; font-size: 16px; }
 .win-group-circle { color: var(--muted); flex: none; }
 .win-group-check {
   width: 16px;
