@@ -1671,6 +1671,68 @@ mod account_tests {
     }
 
     #[tokio::test]
+    async fn mute_wakes_paired_devices_and_a_retry_cannot_undo_unmute() -> Result<()> {
+        const EDIT: &str = "/v1/mutes";
+        const SYNC: &str = "/v1/sync?after=0";
+        let (_dir, owner, _hub, session) = crate::store::bot_messages::tests::fixture()?;
+        let bot = session.id.to_string();
+        let phone = owner.test_device()?;
+        let desktop = owner.test_device()?;
+        let mut wake = owner.subscribe(&desktop)?;
+        let db = Shared::new(owner);
+        let before = request(&db, &desktop, SYNC, Value::Null).await?;
+        let edit = |seq, until| json!({"changes":[{"peer":bot,"seq":seq,"until":until}]});
+        let mute = edit(3, -1);
+        assert_eq!(
+            request(&db, "invalid", EDIT, mute.clone()).await?["status"],
+            401
+        );
+        for invalid in [
+            edit(0, -1),
+            edit(1, -2),
+            json!({"changes":[
+                {"peer":bot,"seq":2,"until":-1},{"peer":bot,"seq":1,"until":0}
+            ]}),
+        ] {
+            assert_eq!(request(&db, &phone, EDIT, invalid).await?["status"], 400);
+        }
+        assert!(!wake.has_changed()?);
+        assert_eq!(
+            request(&db, &phone, EDIT, mute.clone()).await?["body"],
+            json!({"ok":true})
+        );
+        assert!(wake.has_changed()?);
+        let after = request(&db, &desktop, SYNC, Value::Null).await?;
+        assert_eq!(
+            after["body"]["mutes"],
+            json!({"peers":{(bot.clone()):-1},"ack":0})
+        );
+        assert_eq!(after["body"]["cursor"], before["body"]["cursor"]);
+        assert_eq!(after["body"]["messages"], json!([]));
+
+        // Blocking a bot and restoring access cannot turn its alerts back on.
+        for blocked in [true, false] {
+            let change = json!({"id":bot,"blocked":blocked});
+            assert_eq!(
+                request(&db, &phone, "/v1/bots/block", change).await?["status"],
+                200
+            );
+        }
+        let restored = request(&db, &desktop, SYNC, Value::Null).await?;
+        assert_eq!(restored["body"]["mutes"], after["body"]["mutes"]);
+        assert_eq!(
+            request(&db, &desktop, EDIT, edit(1, 0)).await?["status"],
+            200
+        );
+        wake.borrow_and_update();
+        assert_eq!(request(&db, &phone, EDIT, mute).await?["status"], 200);
+        assert!(!wake.has_changed()?);
+        let page = request(&db, &phone, SYNC, Value::Null).await?;
+        assert_eq!(page["body"]["mutes"], json!({"peers":{},"ack":3}));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn pin_layout_syncs_without_mutating_pins_or_replaying_edits() -> Result<()> {
         const EDIT: &str = "/v1/pin-layout";
         const SYNC: &str = "/v1/sync?after=0";

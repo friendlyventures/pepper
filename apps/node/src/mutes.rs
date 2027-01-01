@@ -112,7 +112,6 @@ impl Store {
             return Ok(());
         }
         let time = now();
-        tx.execute("DELETE FROM chat_mutes WHERE until>0 AND until<=?", [time])?;
         for Change { peer, until, seq } in request.changes {
             // An offline timer already spent is neither a fresh interval nor
             // an unmute that could erase a newer choice on another device.
