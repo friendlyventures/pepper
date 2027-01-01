@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, before, beforeEach, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import ts from 'typescript';
+import { typingHeads } from '../typingHeads.ts';
 import { clip } from './motionPhotoFixture.mjs';
 import { videoReplayKey, registerVideoEviction, videoVictims } from '../videoReplay.ts';
 import { contactOnline, contactTyping, deletionMode, editBody, GroupAttachmentError, GroupCreationError } from '../model.ts';
@@ -3809,6 +3810,43 @@ test('a bot typing lease updates a pin without changing presence or publishing o
   assert.equal(contactTyping(scout, { ...live, connection: 'offline' }), false);
   t.mock.timers.tick(1800);
   assert.deepEqual(shown, [[scout.id], []]);
+});
+
+test('a bot typing alongside a group member has a separate name and lease from its direct chat', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  t.mock.method(performance, 'now', () => Date.now());
+  const seat = { ...scout, name: 'Trip guide' };
+  const group = { ...room, group: { ...room.group, members: [account, seat, peer] } };
+  const direct = { ...botPage, canGroups: true, wakeRevision: 1,
+    typing: [scout.id], typingRemainingMs: { [scout.id]: 900 } };
+  const groups = { ...groupPage, groups: [group], typing: [room.id], typingRemainingMs: { [room.id]: 1800 },
+    groupTypingRemainingMs: { [room.id]: { [peer.id]: 600, [seat.id]: 1800 } } };
+  mail.applyPage(device, direct);
+  mail.ackReceipts(mail.nextReceipts());
+  let typing = [], members = {};
+  observeSync = (value, previous) => {
+    if (Array.isArray(value) && [value, previous].some(ids => ids.includes(room.id) || ids.includes(scout.id))) typing = value;
+    if (Array.isArray(value?.[room.id]) || Array.isArray(previous?.[room.id])) members = value;
+  };
+  respond = ({ path }) => ({ status: 200, body: path === '/v1/groups' ? groups : direct });
+  useMailbox(device, assert.fail, () => {}, {}, false, () => new Promise(() => {}), true);
+  await setImmediate();
+  const writing = person => contactTyping(person, { connection: 'online', typing });
+  const indicator = () => typingHeads(group, account.id, members[room.id]);
+  assert.equal(writing(group), true);
+  assert.equal(writing(scout), true);
+  assert.equal(writing(peer), false);
+  assert.equal(typingHeads(scout, account.id).label, 'Scout is typing');
+  assert.equal(indicator().label, 'Trip guide and Peer are typing');
+  assert.deepEqual(indicator().heads.map(h => h.person.id), [seat.id, peer.id]);
+  t.mock.timers.tick(600);
+  assert.equal(indicator().label, 'Trip guide is typing');
+  t.mock.timers.tick(300);
+  assert.equal(writing(scout), false);
+  assert.equal(writing(group), true);
+  t.mock.timers.tick(900);
+  assert.equal(writing(group), false);
+  assert.deepEqual(members, {});
 });
 
 test('a slow or failing group read cannot delay, clear or extend a desktop direct typing hint', async t => {
