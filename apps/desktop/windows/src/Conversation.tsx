@@ -63,7 +63,8 @@ import { DeletionMotion } from '../../shared/deletionMotion';
 import { useMessageDeletion } from './chatDeletion';
 import { BubblePhoto, Gallery, type PhotoSelection } from './chatPhotos';
 import { AttachmentRow, stopVoicePreview } from './AttachmentRow';
-import { openExternal, timesMenu } from './shell';
+import { timesMenu } from './shell';
+import { openWebLink } from './openWebLink';
 import { botSendError, canReactToMessage, canSendBotPhoto } from '../../../mobile/bots';
 import { deliveryCaption } from '../../shared/botContacts';
 import { BotIntro, BotNotice } from './Bots';
@@ -857,7 +858,7 @@ const Bubble = memo(function Bubble({ cardBody, row, slide, showMember, selectPh
     menu({ message: target, slide: message, album, x, y, bubble, removable: removable && target === caption,
       reactionTarget: text && separateCaption ? 'caption' : undefined });
   };
-  const openLink = (link: WebLink) => void openExternal(link.destination ? { confirm: link.href } : link.href)
+  const openLink = (link: WebLink) => void openWebLink(link.destination ? { confirm: link.href } : link.href)
     .catch(() => report('Couldn’t open this link.'));
   const description = link && match === undefined ? linkCaption(content) : undefined;
   const text = body && !standalone && <div className="chat-text" inert={!!selection} dir="auto"
@@ -1217,7 +1218,7 @@ function Thread({ peer, destination, back, sidebar, onGalleryOpen, focused, cove
     let line = 1, runStart = 1;
     const eventRow = (record: ChatEvent) => 'surface' in record ?
       <div key={'card:' + record.id} style={{ gridRow: line++, minWidth: 0 }}>
-        <BotCard bot={bot} view={record} visible={active && showChat && !covered && !obscured && !selecting}/>
+        <BotCard bot={bot} view={record} visible={bot.readable && active && showChat && !covered && !obscured && !selecting}/>
       </div> : <div key={'call:' + record.id} className="chat-call-event"
       style={{ gridRow: line++, height: callEventHeight }}>
       <CallButton peer={peer} record={record} selecting={selecting}/>

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { useBrowserOpen } from './links/browser';
 import type { BotConversation, BotFeedback, BotMenuItem, BotView } from './botUi';
 
 type Options = { scope: string; active: boolean; online: boolean; covered?: boolean };
@@ -27,21 +28,26 @@ export type BotAppKit = ReturnType<typeof useBotAppKit>;
 // The visit keeps its first marker even as our acknowledgement comes back.
 function useActivity(bot: BotConversation | undefined, view: BotView | undefined, key: string,
   active: boolean, exposed: boolean) {
+  const browsing = useBrowserOpen();
   const tab = active && view?.approved && view.surface === 'tab' ? view : undefined;
   const visit = tab && key;
   // Show cached markers offline, but only freeze the first synced position.
   // Another device may have advanced it while this one was away.
   const cursor = bot?.loading ? undefined : tab?.seenCursor;
-  const [start, setStart] = useState({ visit, cursor });
-  const reset = visit !== start.visit || (start.cursor === undefined && cursor !== undefined);
-  if (reset) setStart({ visit, cursor });
+  const [start, setStart] = useState({ visit, cursor, returning: false });
+  // Closing a native viewer may settle before Pepper regains focus. Keep
+  // this visit's New markers until focus returns to the same app surface.
+  const returning = !active && start.visit === key && (browsing || start.returning);
+  const reset = !returning && (visit !== start.visit || (start.cursor === undefined && cursor !== undefined));
+  if (reset) setStart({ visit, cursor, returning: false });
+  else if (returning !== start.returning) setStart({ ...start, returning });
 
   const latest = useRef({ bot, tab });
   useLayoutEffect(() => { latest.current = { bot, tab }; });
   const notices = tab && bot?.notices?.filter(n => n.unread && n.botId === tab.botId &&
     n.viewId === 'notice:' + tab.id && n.noticeFor === tab.viewId);
   // Ignore unrelated mailbox repaints while measuring exposure.
-  const pending = exposed && tab && !bot?.loading &&
+  const pending = exposed && !browsing && tab && !bot?.loading &&
     (tab.unread || (tab.cursor ?? 0) > (tab.seenCursor ?? 0) || notices?.length)
     ? JSON.stringify([key, tab.revision, notices?.map(n => [n.id, n.revision])]) : undefined;
   useLayoutEffect(() => {

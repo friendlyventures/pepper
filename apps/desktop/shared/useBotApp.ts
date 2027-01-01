@@ -1,3 +1,4 @@
+import { useBrowserOpen } from '../../mobile/links/browser';
 import { useBotAppKit } from '../../mobile/botAppKit';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { BotConversation, BotView } from '../../mobile/botUi';
@@ -6,6 +7,7 @@ import { archiveLookup, botKey, managedApps, selectedTab, viewTitle, type BotDes
 
 export function useBotApp(chat: ChatsProps, peer: Person, destination: BotDestination | undefined,
   searching: boolean, visible: boolean) {
+  const browsing = useBrowserOpen();
   const focus = chat.botUI?.focus;
   useEffect(() => visible ? focus?.(peer.id) : undefined, [visible, focus, peer.id]);
   const app = peer.deleted || chat.connection === 'revoked' ? undefined : chat.botUI?.forPeer(peer.id);
@@ -37,8 +39,8 @@ export function useBotApp(chat: ChatsProps, peer: Person, destination: BotDestin
   const kit = useBotAppKit(app, panel?.approved ? panel : undefined, {
     scope: JSON.stringify([chat.account.id, peer.id]), active: visible, covered: menuOpen, online: chat.connection === 'online',
   });
-  return useMemo(() => ({ app, panel, tabs, key, archive, group: !!peer.group, setMenuOpen, choose, readable: !panel && !loading, kit }),
-    [app, panel, tabs, key, archive, peer.group, choose, loading, kit]);
+  return useMemo(() => ({ app, panel, tabs, key, archive, group: !!peer.group, setMenuOpen, choose, readable: !browsing && !panel && !loading, kit }),
+    [app, panel, tabs, key, archive, peer.group, choose, browsing, loading, kit]);
 }
 
 export type BotApp = ReturnType<typeof useBotApp>;

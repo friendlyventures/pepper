@@ -26,7 +26,8 @@ import { GroupMembers } from './Groups';
 import { OverlayScrollbar } from './OverlayScrollbar';
 import { Profile, type ProfileHandle } from './Profile';
 import { PhotoPicker } from './PhotoActions';
-import { openExternal, setCallScene, sharedMediaMenu } from './shell';
+import { setCallScene, sharedMediaMenu } from './shell';
+import { openWebLink } from './openWebLink';
 import { useAction } from './useAction';
 import './peerProfile.css';
 
@@ -433,7 +434,7 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
               const key = galleryKey(message) + ':' + ordinal;
               if (url) return <SharedLink key={key} menu={menu(message)} message={message} url={url} open={() => {
                 setLinkError(false);
-                void openExternal(url).catch(() => setLinkError(true));
+                void openWebLink(url).catch(() => setLinkError(true));
               }}/>;
               if (message.attachment) {
                 const author = fileAuthor(peer, chat.account.id, message);

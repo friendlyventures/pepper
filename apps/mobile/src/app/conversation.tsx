@@ -26,6 +26,7 @@ import type { ClosingSpace } from '../../deletionMotion';
 import { ClosingGap, MessageDust, useDeletionEffects } from '../../screens/MessageDust';
 import { BubbleTime, DockSpace, emojiFrame, EmojiGlyph, fitsTimePlate, FlyingMessage, type Insertion, mediaCorners, PhotoHandoff, SendSpace, timePlateWidth, useMessageGutter, useMessageStyles, useSendMotion, useTranscriptMotion } from '../../screens/MessageMotion';
 import { emojiReplyLayout, largeEmoji } from '../../largeEmoji';
+import { useBrowserOpen } from '../../links/browser';
 import { useShowTimestamps } from '../../showTimestamps';
 import { receiptOpacity } from '../../screens/glassFlight';
 import { ChatsFrame, useDetailRail } from '../../screens/ChatList';
@@ -1631,7 +1632,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
     };
   }, [stopTyping, writer]));
   const showingTranscript = !page && !viewingPhoto && !session.list && !forwarding && !point && !pickingLocation;
-  const reading = available && !page && !(botPeer && (!chat.botUI || bot?.loading)) &&
+  const browsing = useBrowserOpen();
+  const reading = available && !browsing && !page && !(botPeer && (!chat.botUI || bot?.loading)) &&
     !contact?.saved && !searching && focused && !picks && !member && !menu && !emojis && !covered && !draft.active &&
     !draft.previewing && !gif.active && !forwarding && !pickingLocation && !point;
   useReactionReceipts(peer, reading);
@@ -2125,7 +2127,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
       </View>
       {bot && page && <View style={[StyleSheet.absoluteFill, protectedArea]}>
         <BotPage key={page.id} view={page} bot={bot} scope={account.id + '/' + peer} kit={tab ? kit : undefined}
-          active={focused && !covered && !preview} close={chatOnly} group={!!contact?.group} positions={positions} />
+          active={focused && !browsing && !covered && !preview} close={chatOnly} group={!!contact?.group} positions={positions} />
       </View>}
       </View>
       <Animated.View pointerEvents={draft.active || botPanel.active ? 'auto' : 'none'} style={[s.tray, draft.inset]}>
