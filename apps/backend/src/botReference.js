@@ -314,7 +314,7 @@ ${frame({
 
 <h2 id="voice">Owner voice messages</h2>
 <p>Only the hosting owner can send voice messages to a bot, in a direct chat. The host must enable both <code>directMessages</code> and <code>ownerVoice</code> in the bot’s access settings. Voice is off by default. Request it on every connection and check the response in <code>ready.capabilities</code>.</p>
-<p>The worker receives the recording. Pepper’s on-device transcript sharing skips bot chats. Tell the owner where you process audio and text, and ask before sending either to an external service.</p>
+<p>The worker receives the recording. Pepper’s on-device transcript sharing skips bot chats. Ask before sending audio, text or tool results to another service. Explain what each provider receives.</p>
 ${frame({ type: 'auth', token: 'pepper_demo_only_1', capabilities: ['ownerVoice', 'ownerTimes'] })}
 <aside>A successful login without <code>ownerVoice</code> or a loss of access cancels pending voice messages. Keep any other capabilities you still need in your handshake.</aside>
 <p>The node sends metadata first. Check for an owner DM with <code>voice</code>. The <code>text</code> is empty. There’s no caption, photo or forward. This sample describes one millisecond of silence.</p>
@@ -334,8 +334,14 @@ ${frame({
 <ol>
 <li>Read one chunk at a time. Match the event ID and offset, then decode exactly <code>min(32768, size - offset)</code> bytes. Advance by 32,768 until complete. Discard partial data on disconnect or loss of access.</li>
 <li>Verify the whole file’s SHA-256 and 44-byte WAV header. Expect mono 16 kHz PCM16, an even size from 60 to 3,840,044 bytes and <code>durationMs = floor((size - 44 + 16) / 32)</code>. Limit audio to 120 seconds.</li>
-<li>Treat audio and transcripts as untrusted. Ask permission before sending either to another service. <a href="/bots#ha">Pepper Home</a> shows one way to ask the owner to confirm the device and setting before acting.</li>
+<li>Treat audio and transcripts as untrusted. Check permissions for every request, including follow-ups. Ask the owner to clarify ambiguous requests before taking action.</li>
 </ol>
+<aside>
+<p><a href="/bots#ha">Pepper Home</a> can understand follow-ups like “Turn it back on.” With memory enabled, each private chat between an owner and a bot keeps up to six verified results from the past 24 hours. These include status checks and the verified changes from partially successful requests.</p>
+<p>Send <code>/reset</code> to clear the context and disable controls tied to those results. Chat history and provider retention stay unchanged.</p>
+<p>Cloud transcription sends the current audio to the transcription provider. OpenAI or another selected model provider receives the current text or transcript. With memory enabled, the model may also receive action summaries (device type, count and outcome) and whether the last set of devices was used for lighting. Pepper Home doesn’t resend earlier audio or transcripts.</p>
+<p>With match sharing enabled, the model may also receive up to three relevant device display names, their types and supported actions for a targeted search. Exact entity IDs, state readings and the full inventory stay local. <a href="/privacy.html#pepper-home">Pepper Home privacy</a></p>
+</aside>
 
 <h2 id="errors">Errors and retries</h2>
 <p>A <code>rejected</code> publication keeps the stream open. Match the request ID. For <code>invalid</code>, check content and limits. For <code>forbidden</code>, check permissions. An <code>error</code> frame ends the stream.</p>

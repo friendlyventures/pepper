@@ -120,7 +120,7 @@ function html(path, remote, downloads) {
   <meta property="og:title" content="Pepper · ${title}">
   <meta property="og:description" content="${description}">
   ${path === '/bots' ? `<meta property="og:image" content="https://peppermessenger.com/site/bot-parcel.webp">
-  <meta property="og:image:alt" content="Parcel’s delivery box in a Pepper chat bubble.">` : docs ? `<meta property="og:image" content="https://peppermessenger.com/site/bushel.webp">
+  <meta property="og:image:alt" content="A delivery box in a Pepper chat bubble.">` : docs ? `<meta property="og:image" content="https://peppermessenger.com/site/bushel.webp">
   <meta property="og:image:alt" content="An illustrated market bag full of fresh ingredients.">` : landing ? `<meta property="og:image" content="https://peppermessenger.com/site/jump-small.webp">
   <meta property="og:image:type" content="image/webp">
   <meta property="og:image:width" content="1440">

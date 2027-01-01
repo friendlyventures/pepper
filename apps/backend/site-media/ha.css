@@ -19,17 +19,17 @@
   padding: clamp(14px, 2.7vw, 36px) clamp(12px, 2.7vw, 36px) 16px;
   background: radial-gradient(circle at 87% 26%, #fffacd 1px, transparent 1.5px) 0 0 / 99px 77px,
     radial-gradient(circle at 13% 58%, #fff9 1px, transparent 1.5px) 0 0 / 66px 94px,
-    linear-gradient(#282849 0%, #695996 48%, #fbab83 80%);
+    linear-gradient(#36264f 0%, #945472 48%, #ff9371 80%);
 }
 #ha .ha-sky { position: absolute; inset: auto 0 0; width: 100%; z-index: -1 }
-#ha[data-ha-done="light"] .ha-lamp { fill: #372749 }
+#ha[data-ha-done="light"] .ha-lamp { fill: #361d3b }
 #ha .ha-device {
   margin-inline: auto;
   max-width: 382px;
   padding: 16px;
   background: var(--paper);
   border-radius: 24px;
-  box-shadow: 0 14px 28px -10px #27163680;
+  box-shadow: 0 14px 28px -10px #361d3b80;
   font-size: 16px;
   line-height: 1.4;
 }
@@ -46,8 +46,8 @@
 #ha .ha-command:has([hidden]) { margin-top: 40px }
 #ha .ha-command {
   font-size: 15px;
-  background: #b7371e;
-  color: white;
+  background: var(--p-outgoing);
+  color: var(--p-onOutgoing);
   border-radius: 18px 18px 4px;
   width: fit-content;
   padding: 9px 14px;
@@ -72,7 +72,7 @@
 #ha [role=status] p:not(:empty) { font-size: 14px; margin-top: 10px }
 #ha [role=status] b { font-size: 28px; line-height: 1.4; letter-spacing: -.04em }
 #ha [role=status] small { display: block; color: var(--quiet) }
-#ha[data-ha-done] [role=status] strong { color: var(--cool) }
+#ha[data-ha-done] [role=status] strong { color: var(--accent) }
 #ha .ha-actions:not([hidden]), #ha .ha-switch:not([hidden]) { display: flex; align-items: stretch }
 #ha .ha-actions { margin-top: 10px; gap: 7px; flex-wrap: wrap }
 #ha .ha-reply:has(button:nth-child(3)) [role=status] { min-height: 27px }
@@ -85,18 +85,18 @@
   color: var(--accent);
   background: var(--paper);
 }
-#ha .ha-actions .ha-primary { background: #b7371e; color: white }
+#ha .ha-actions .ha-primary { background: var(--p-primary); color: var(--p-onPrimary) }
 #ha .ha-switch {
-  background: #262241;
+  background: #361d3b;
   border-radius: 24px;
   width: fit-content;
   max-width: 100%;
   margin: 18px auto 0;
   padding: 3px;
 }
-#ha .ha-switch button { border-radius: 22px; color: #fff8ef; padding: 6px 14px; font-size: 14px }
-#ha .ha-switch [aria-pressed=true] { background: #fff8ef; color: #262241 }
-#ha .ha-switch button:focus-visible { outline: 3px solid #ffc869; outline-offset: 0 }
+#ha .ha-switch button { border-radius: 22px; color: #fff4e9; padding: 6px 14px; font-size: 14px }
+#ha .ha-switch [aria-pressed=true] { background: #fff4e9; color: #361d3b }
+#ha .ha-switch button:focus-visible { outline: 3px solid #ffce80; outline-offset: 0 }
 @media (prefers-reduced-motion: no-preference) {
   #ha .ha-lamp { transition: fill .4s }
   #ha .ha-switch button { transition: background-color .18s, color .18s }

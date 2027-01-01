@@ -4,17 +4,18 @@ import wordmark from '../../../packages/brand/wordmark.json' with { type: 'json'
 const colors = mode => Object.entries(palette[mode]).map(([role, color]) => '--p-' + role + ':' + color).join(';');
 
 // Both the landing page and the rest of the site follow the app's system defaults.
-// Keep a dark surface for the film, the sunset panel and setup commands in either theme.
+// Keep a dark surface for the film, the photo receipt, the sunset panel and code examples in either theme.
 export const themes = `
 [data-theme=cayenne]{${colors('cayenne')};--p-wordmark:${wordmark.light};color-scheme:light}
-[data-theme=ember],#top :is(.friends,.movie),.public-page .terminal{${colors('ember')};--p-wordmark:${wordmark.dark};color-scheme:dark}
+[data-theme=ember],#top :is(.friends,.movie,.receipt),.public-page .terminal,.snippet,.inspect>div{${colors('ember')};--p-wordmark:${wordmark.dark};color-scheme:dark}
+body{accent-color:var(--p-primary)}
+::selection{background:var(--p-selection);color:var(--p-text)}
+[data-theme=cayenne]{--sky:url(#ph-dawn);--sun:#fff7ce;--mist:.75;--ridge:#ff9869;--hill:#ee6f4c;--land:#ce472d;--front:#a4322e;--bush:#702334}
+[data-theme=ember]{--sky:url(#ph-dusk);--sun:#ffce99;--mist:.16;--ridge:#a74b5b;--hill:#813952;--land:#512644;--front:#361d3b;--bush:#261834}
 `;
-
 export const style = themes + `
-#pw-site[data-theme=cayenne]{--sky:url(#ph-dawn);--sun:#fff7ce;--mist:.75;--ridge:#ff9869;--hill:#ee6f4c;--land:#ce472d;--front:#a4322e;--bush:#702334}
-#pw-site[data-theme=ember]{--sky:url(#ph-dusk);--sun:#ffce99;--mist:.16;--ridge:#a74b5b;--hill:#813952;--land:#512644;--front:#361d3b;--bush:#261834}
-#pw-site{--ink:#301c22;--red:#c73422;--wash:#ffeedb;--field:#ffe3c0;--flare:#ffab6c;--soft:#fff3e9;--glow:#ffd6ad;--shade:#48152130;--edge:#371e2638;--cloud:#fffdf5;container-type:inline-size;background:var(--p-background);color:var(--ink);font:400 15px/1.48 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;letter-spacing:-.008em;isolation:isolate}
-#pw-site[data-theme=ember]{--ink:#fff4e9;--red:#ff936c;--wash:#372336;--field:#7d3949;--flare:#eb806a;--soft:#2b2229;--glow:#624052;--shade:#0006;--edge:#ffffff40;--cloud:#f6dabc}
+#pw-site{--ink:var(--p-text);--red:var(--p-primary);--wash:#ffeedb;--field:#ffe3c0;--flare:#ffab6c;--soft:#fff3e9;--glow:#ffd6ad;--shade:#48152130;--edge:#371e2638;--cloud:#fffdf5;container-type:inline-size;background:var(--p-background);color:var(--ink);font:400 15px/1.48 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;letter-spacing:-.008em;isolation:isolate}
+#pw-site[data-theme=ember]{--wash:#372336;--field:#7d3949;--flare:#eb806a;--soft:#2b2229;--glow:#624052;--shade:#0006;--edge:#ffffff40;--cloud:#f6dabc}
 #pw-site *{box-sizing:border-box}
 #pw-site [hidden]{display:none!important}
 #pw-site button{cursor:pointer;background:none;appearance:none;border:none;font:inherit;letter-spacing:inherit;padding:0;margin:0;color:inherit;text-align:inherit;transition:background-color .16s,color .16s}

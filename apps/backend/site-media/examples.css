@@ -1,4 +1,10 @@
 /* Product details shared by the homepage and full interactive examples. */
+/* Tint the list badge on the website only. Keep the source portrait intact. */
+img[src="/site/bot-bushel.webp"] { filter: hue-rotate(-143deg) }
+.delivery-stage, .parcel-scene {
+  background: radial-gradient(color-mix(in srgb, var(--p-outgoingNote) 24%, transparent) 1px, transparent 1px) 0 0/16px 16px,
+    color-mix(in srgb, var(--p-avatarPeach) 55%, var(--p-background));
+}
 .market-stage {
   --tint:color-mix(in srgb,var(--p-primary) 10%,transparent);
   background-color:var(--p-surface);

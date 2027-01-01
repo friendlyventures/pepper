@@ -14,16 +14,14 @@
 .tally-about a { display: inline-block; margin-top: 20px; font-weight: 550; text-underline-offset: 4px }
 .tally-about a:hover { text-decoration: underline }
 .tally-stage {
-  --check: #8552ae14;
-  --violet: #644193;
+  --check: color-mix(in srgb, var(--p-primary) 8%, transparent);
   background: linear-gradient(90deg,var(--check) 50%,transparent 50%) 0 0/42px 42px,
-    linear-gradient(var(--check) 50%,transparent 50%) 0 0/42px 42px, #f6f0ff;
+    linear-gradient(var(--check) 50%,transparent 50%) 0 0/42px 42px, var(--p-panel);
   padding: clamp(15px, 3vw, 36px);
   border-radius: 24px;
   font-size: 16px;
   line-height: 1.4;
 }
-[data-theme=ember] .tally-stage { --check: #b980ff10; --violet: #d9baff; background-color: #373047 }
 .tally-stage :is(.tally-view,.tally-chat,.tally-tools) { max-width: 384px; margin-inline: auto }
 .tally-view:not([hidden]), .tally-row:not([hidden]), .tally-tools:not([hidden]) { display: flex; align-items: center; gap: 6px }
 .tally-stage button { font-weight: 550; min-height: 44px; border-radius: 12px; padding-inline: 6px }
@@ -31,33 +29,33 @@
 .tally-stage button:disabled { opacity: .46; cursor: default }
 .tally-view { padding: 4px; border-radius: 28px; background: var(--paper); font-size: 15px }
 .tally-view button { flex: 1; border-radius: 24px }
-.tally-view button[aria-pressed=true], .tally-row button:last-child { background: var(--violet); color: var(--paper) }
-.tally-chat { padding: 14px; margin-top: 14px; border-radius: 24px; background: var(--paper); box-shadow: 0 14px 32px -17px #210d4c50 }
+.tally-view button[aria-pressed=true], .tally-row button:last-child { background: var(--accent); color: var(--p-onPrimary) }
+.tally-chat { padding: 14px; margin-top: 14px; border-radius: 24px; background: var(--paper); box-shadow: 0 14px 32px -17px #3e2a2b49 }
 .tally-head { text-align: center; font-weight: 650; padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--line) }
 .tally-card { padding: 16px; border-radius: 18px 18px 18px 4px; background: var(--soft) }
-.tally-card > b { color: var(--violet); font-size: 14px }
+.tally-card > b { color: var(--accent); font-size: 14px }
 .tally-card h3 { font-size: 20px; margin-top: 5px; line-height: 1.2; letter-spacing: -.03em }
 .tally-card small, .tally-card legend { display: block; color: var(--quiet); font-size: 14px; padding: 0; margin-top: 10px }
 .tally-card ul { padding-left: 1.2em; margin-block: 10px }
 .tally-card li { padding-block: 3px }
 .tally-card li b { float: right; font-variant-numeric: tabular-nums }
 .tally-card li:has(progress:not([hidden])) { list-style: none; margin-left: -1.2em }
-.tally-card progress:not([hidden]) { display: block; width: 100%; height: 10px; margin-block: 3px; accent-color: var(--violet) }
+.tally-card progress:not([hidden]) { display: block; width: 100%; height: 10px; margin-block: 3px; accent-color: var(--accent) }
 .tally-row { margin-top: 14px }
 .tally-row button { flex: 1; background: var(--paper); font-size: 15px }
-.tally-private > div:first-child { color: var(--violet); font-size: 14px; margin-block: 10px }
+.tally-private > div:first-child { color: var(--accent); font-size: 14px; margin-block: 10px }
 .tally-private svg { width: 15px; height: 15px; margin-right: 5px; fill: none; stroke: currentColor; stroke-width: 1.5; vertical-align: -.1em }
 .tally-private fieldset { border: none; padding: 0; margin: 0 }
 .tally-private label { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; min-height: 44px; cursor: pointer; border-bottom: 1px solid var(--line) }
 .tally-private input { appearance: none; margin: 0; width: 40px; padding: 3px; background: var(--quiet); border-radius: 14px; cursor: pointer }
 .tally-private input::before { content: ""; display: block; background: var(--paper); width: 18px; height: 18px; border-radius: 50% }
-.tally-private input:checked { background: var(--violet) }
+.tally-private input:checked { background: var(--accent) }
 .tally-private input:checked::before { margin-left: auto }
 .tally-stage [data-close] { width: 100%; margin-top: 6px; color: var(--accent) }
 .tally-stage dialog { color: var(--ink); background: var(--soft); border: none; border-radius: 20px; width: min(90%, 324px); text-align: center; padding: 22px }
 .tally-stage dialog::backdrop { background: #18181572 }
 .tally-stage dialog p { margin-top: 8px }
-.tally-stage dialog button:last-child { background: #a83020; color: #fff }
+.tally-stage dialog button:last-child { background: var(--p-error); color: var(--p-onPrimary) }
 .tally-tools { justify-content: space-between; font-size: 14px; margin-top: 8px }
 @media (max-width: 760px) {
   #tally { grid-template-columns: minmax(0, 510px); justify-content: center; gap: 22px; padding-block: 30px }
