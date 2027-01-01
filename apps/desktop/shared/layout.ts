@@ -121,6 +121,17 @@ export function jumpOffset(row: { y: number; height: number }, viewport: number,
   return Math.max(0, row.y - top - above);
 }
 
+// Match the Mac strip. Reserve space for selections before filling gaps
+// with regular shortcuts. Overflow stays accessible on the message.
+export function reactionChoices(quick: readonly string[], selected: readonly string[]) {
+  const extra = selected.filter(emoji => !quick.includes(emoji));
+  if (!extra.length) return quick;
+  const available = Math.max(0, quick.length - selected.length);
+  const rest = quick.filter(emoji => !selected.includes(emoji)).slice(0, available);
+  const visible = quick.filter(emoji => selected.includes(emoji) || rest.includes(emoji));
+  return [...extra, ...visible].slice(0, quick.length);
+}
+
 export const emojiPickerHeight = 310;
 
 // Desktop uses the OS context gesture. Lift immediately from the bubble

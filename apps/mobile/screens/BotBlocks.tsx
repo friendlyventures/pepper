@@ -54,6 +54,25 @@ function focusMacButton(button: React.ElementRef<typeof Pressable> | null) {
   if (tag != null) mac.dispatchViewManagerCommand(tag, 'focus', []);
 }
 
+// AppKit draws a second, square ring inside the field. Use the rounded
+// field border as the focus indicator, including during keyboard navigation.
+function useFieldFocus() {
+  const [focused, setFocused] = React.useState(false);
+  const props = desktop ? {
+    enableFocusRing: false, onFocus: () => setFocused(true), onBlur: () => setFocused(false),
+  } : {};
+  return { focused, props };
+}
+
+function InputField({ block, form, c }: Context & { block: Extract<BotBlock, { type: 'input' }> }) {
+  const { focused, props } = useFieldFocus();
+  return <TextInput {...props} editable={!form.blocked} accessibilityLabel={block.label + (block.required ? ', required' : '')}
+    value={form.values.get(block.id) ?? ''} onChangeText={v => form.set(block.id, v)}
+    onSubmitEditing={() => form.submitInput(block)}
+    placeholder={block.placeholder} placeholderTextColor={c.muted} autoCapitalize="none" autoCorrect={false}
+    style={[s.input, textCursor, { backgroundColor: c.background, borderColor: focused ? c.primary : c.line, color: c.text }]} />;
+}
+
 function Block({ block, path, form, c, list, gridCaption }: Item & Context & { list?: boolean; gridCaption?: boolean }) {
   const label = [s.label, { color: c.muted }];
   const body = [s.body, { color: c.text }];
@@ -119,11 +138,7 @@ function Block({ block, path, form, c, list, gridCaption }: Item & Context & { l
     case 'input':
       return <View style={s.field}>
         <Readable style={label}>{block.label}{block.required ? ' *' : ''}</Readable>
-        <TextInput editable={!form.blocked} accessibilityLabel={block.label + (block.required ? ', required' : '')}
-          value={form.values.get(block.id) ?? ''} onChangeText={v => form.set(block.id, v)}
-          onSubmitEditing={() => form.submitInput(block)}
-          placeholder={block.placeholder} placeholderTextColor={c.muted} autoCapitalize="none" autoCorrect={false}
-          style={[s.input, textCursor, { backgroundColor: c.background, borderColor: c.line, color: c.text }]} />
+        <InputField block={block} form={form} c={c} />
       </View>;
     case 'toggle':
       return <View style={s.axis}>
@@ -265,6 +280,7 @@ function TileInk({ mask, tint, size }: { mask: string; tint: string; size: numbe
 }
 
 function TileGrid({ block, path, form, c }: Context & { block: Extract<BotBlock, { type: 'grid' }>; path: string }) {
+  const { focused, props } = useFieldFocus();
   const { list, setList, query, setQuery, visible } = useTileGrid(block.blocks, path);
   const { fontScale } = useWindowDimensions();
   // Yoga wraps and sizes the tiles in the first layout pass, including in a
@@ -274,9 +290,10 @@ function TileGrid({ block, path, form, c }: Context & { block: Extract<BotBlock,
   const fill = !list && Array.from({ length: 5 }, (_, i) => <View key={i} pointerEvents="none" style={slot} />);
   return <View style={s.stack}>
     {block.browse && <View style={s.axis}>
-      <View style={[s.tools, { flex: 1, backgroundColor: c.surface }]}>
+      <View style={[s.tools, { flex: 1, backgroundColor: c.surface },
+        desktop && { borderWidth: 1, borderColor: focused ? c.primary : c.surface }]}>
         <View style={[s.glass, { borderColor: c.muted }]}><View style={[s.handle, { backgroundColor: c.muted }]} /></View>
-        <TextInput accessibilityLabel="Search items" placeholder="Search items" placeholderTextColor={c.muted}
+        <TextInput {...props} accessibilityLabel="Search items" placeholder="Search items" placeholderTextColor={c.muted}
           autoCapitalize="none" autoCorrect={false} maxLength={128} value={query} clearButtonMode="while-editing"
           onChangeText={text => { form.cancel(); setQuery(text); }}
           style={[s.query, textCursor, { color: c.text }]} />

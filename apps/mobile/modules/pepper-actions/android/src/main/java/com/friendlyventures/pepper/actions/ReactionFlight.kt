@@ -126,7 +126,7 @@ internal class ReactionFlight(
     if (settle == 1f) bubble.alpha = bubbleAlpha
     // Look only under the pressed bubble. The selected card in a stack
     // and its caption have independent reactions, even for the same emoji.
-    val target = bubble.findViewWithTag<View>(marker)?.takeIf { bubble.mine == emoji }
+    val target = bubble.findViewWithTag<View>(marker)?.takeIf { emoji in bubble.selectedReactions }
     if (target !== destination) {
       reveal()
       if (target != null) {

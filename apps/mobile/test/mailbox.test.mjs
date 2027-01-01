@@ -19,7 +19,9 @@ import { readPendingMessages, withPushPreviews } from '../pushInbox.ts';
 
 // Exercise the production mailbox SQL against a real SQLite database.
 const db = new DatabaseSync(':memory:');
+let databaseForOpen = db;
 export function openDatabaseSync() {
+  const db = databaseForOpen;
   return {
     execSync: sql => db.exec(sql),
     runSync: (sql, ...args) => db.prepare(sql).run(...args),
@@ -1589,6 +1591,276 @@ test('a revoked submission closes the session before issuing any more requests',
 
 const captioned = { ...received, id: '88888888-1111-8a20-8111-111111111111',
   image: { width: 320, height: 240 }, reactions: { theirs: '🔥' } };
+
+test('multiple reactions preserve peers and account membership in each pill, including repeated group actors', () => {
+  const mine = { mine: '🎉', mineAll: ['❤️', '🎉'] };
+  const dm = { ...received, reactions: { ...mine, theirs: '❤️', theirsAll: ['👋', '❤️'] } };
+  assert.deepEqual(reactionPills(dm, account, peer), [
+    { emoji: '👋', count: 1, people: [peer], mine: false },
+    { emoji: '❤️', count: 2, people: [account, peer], mine: true },
+    { emoji: '🎉', count: 1, people: [account], mine: true },
+  ]);
+  const post = { ...received, recipient: room.id,
+    reactions: { ...mine, others: ['🎉', '❤️'], reactors: [peer.id, peer.id] } };
+  assert.deepEqual(reactionPills(post, account, room), [
+    { emoji: '🎉', count: 2, people: [account, peer], mine: true },
+    { emoji: '❤️', count: 2, people: [account, peer], mine: true },
+  ]);
+});
+
+test('upgrading the SQLite mailbox preserves old scalar reactions and offline replacements on disk', async () => {
+  const oldMessage = { ...received, reactions: { mine: '🎉', theirs: '👏' } };
+  mail.applyPage(device, { ...page, messages: [oldMessage] });
+  db.exec(`
+    DROP VIEW temp.saved_messages;
+    DROP TRIGGER discard_reaction_changes;
+    DROP TRIGGER discard_stale_caption_changes;
+    DROP TABLE pending_reaction_changes;
+    ALTER TABLE device DROP COLUMN supportsMultipleReactions;
+  `);
+  db.prepare('INSERT INTO pending_reactions VALUES (?,?,?,?)').run(peer.id, received.id, peer.id, '❤️');
+  const hooks = installMocks();
+  try {
+    const upgraded = await import('../mailbox.ts?reaction-upgrade');
+    assert.equal(upgraded.snapshot().supportsMultipleReactions, false);
+    assert.deepEqual(upgraded.snapshot().messages[0].reactions, { mine: '❤️', theirs: '👏' });
+    upgraded.finishReaction(upgraded.nextReaction(), true);
+    upgraded.applyPage(device, { ...page, supportsMultipleReactions: true, messages: [] });
+    upgraded.queueReaction(device, peer.id, oldMessage, '🎉');
+    assert.deepEqual(thread()[0].reactions, { mine: '🎉', mineAll: ['❤️', '🎉'], theirs: '👏' });
+  } finally { hooks.deregister(); }
+});
+
+test('a dropped reply retries the same per-emoji request only after a live sync', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const modern = { ...page, supportsMultipleReactions: true, messages: [] };
+  mail.applyPage(device, modern);
+  mail.queueReaction(device, peer.id, received, '🎉');
+  const requests = [];
+  let ready = false;
+  respond = ({ path, body }) => {
+    if (path.startsWith('/v1/sync?')) {
+      ready = true;
+      return { status: 200, body: modern };
+    }
+    if (body.reaction) {
+      requests.push({ ...body.reaction, ready });
+      if (requests.length === 1) throw new Error('Lost reply');
+      return { status: 200, body: { ok: true, reactions: { mine: '🎉' } } };
+    }
+    return { status: 200, body: { ok: true } };
+  };
+  useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  assert.equal(requests.length, 0);
+  t.mock.timers.tick(0);
+  await setImmediate();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].ready, true);
+  assert.equal(mail.nextReaction().requestId, requests[0].requestId);
+  t.mock.timers.tick(1200);
+  await setImmediate();
+  assert.deepEqual(requests, [requests[0], requests[0]]);
+  assert.deepEqual(thread()[0].reactions, { mine: '🎉' });
+  assert.equal(mail.nextReaction(), null);
+});
+
+test('pending pre-upgrade replacements drain first, then per-emoji taps survive restart, retries and paired changes', async () => {
+  mail.queueReaction(device, peer.id, received, '❤️');
+  const legacy = mail.nextReaction();
+  assert.deepEqual({ ...legacy }, { id: received.id, sender: peer.id, peer: peer.id, emoji: '❤️' });
+  const upgraded = { ...page, supportsMultipleReactions: true, messages: [] };
+  assert.equal(mail.applyPage(device, upgraded), true);
+  mail.queueReaction(device, peer.id, received, '🎉');
+  const mine = () => thread()[0].reactions;
+  const both = { mine: '🎉', mineAll: ['❤️', '🎉'] };
+  assert.deepEqual(mine(), both);
+  assert.deepEqual(mail.nextReaction(), legacy);
+  assert.ok(mail.finishReaction(legacy, true));
+  const confetti = mail.nextReaction();
+  assert.match(confetti.requestId, /^[0-9a-f-]{36}$/);
+  assert.equal(confetti.selected, true);
+  assert.equal(confetti.emoji, '🎉');
+  const hooks = installMocks();
+  try {
+    const offline = await import('../mailbox.ts?multiple');
+    assert.equal(offline.snapshot().supportsMultipleReactions, true);
+    assert.deepEqual(offline.snapshot().messages[0].reactions, both);
+    assert.deepEqual(offline.nextReaction(), confetti);
+    offline.queueReaction(device, peer.id, received, '❤️');
+  } finally { hooks.deregister(); }
+  // A sync after a lost reply includes the original write and a paired tap.
+  assert.deepEqual(mine(), { mine: '🎉' });
+  mail.applyPage(device, { ...upgraded, cursor: 2, messages: [{ ...received,
+    reactions: { mine: '🤩', mineAll: ['❤️', '🎉', '🤩'], theirs: '🍏' } }] });
+  assert.deepEqual(mine(), { mine: '🤩', mineAll: ['🎉', '🤩'], theirs: '🍏' });
+  // A paired device removed 🎉 before our retry. Honor the current result.
+  mail.finishReaction(confetti, true, { mine: '🤩', mineAll: ['❤️', '🤩'], theirs: '🍏' });
+  assert.deepEqual(mine(), { mine: '🤩', theirs: '🍏' });
+  const remove = mail.nextReaction();
+  assert.equal(remove.selected, false);
+  assert.equal(remove.emoji, '❤️');
+  assert.notEqual(remove.requestId, confetti.requestId);
+  assert.equal(mail.finishReaction(confetti, true, both), false);
+  assert.deepEqual(mail.nextReaction(), remove);
+  mail.finishReaction(remove, true);
+  assert.equal(mail.nextReaction(), null);
+  assert.deepEqual(mine(), { mine: '🤩', theirs: '🍏' });
+  mail.applyPage(device, { ...upgraded, cursor: 3, messages: [{ ...received, reactions: both }] });
+  assert.equal(thread().length, 1);
+  assert.deepEqual(mine(), both);
+});
+
+test('two paired SQLite mailboxes preserve every reaction on our own messages across retries without a new post', async t => {
+  const secondary = new DatabaseSync(':memory:');
+  t.after(() => secondary.close());
+  const hooks = installMocks();
+  let other;
+  try {
+    databaseForOpen = secondary;
+    other = await import('../mailbox.ts?paired-reactions');
+  } finally {
+    databaseForOpen = db;
+    hooks.deregister();
+  }
+  const paired = { ...device, token: 'other' };
+  await other.remember(paired);
+  const own = { sender: account.id, body: 'Picnic', createdAt: 8, status: 'sent' };
+  const direct = { ...own, id: 'outgoing', recipient: peer.id };
+  const saved = { ...own, id: 'saved', recipient: account.id, status: 'saved' };
+  const group = { ...own, id: direct.id, recipient: room.id };
+  const capable = { ...page, canSaveMessages: true, canGroups: true, supportsMultipleReactions: true };
+  let cursor = 2;
+  for (const target of [direct, saved, group]) {
+    const recipient = target.recipient;
+    function sync(store, client, mine) {
+      const reactions = { mine: mine.at(-1), ...(mine.length > 1 && { mineAll: mine }) };
+      const messages = [{ ...target, reactions }];
+      if (target === group) store.applyGroupPage(client, { ...groupPage, messages, cursor });
+      else store.applyPage(client, { ...capable, messages, cursor });
+      cursor++;
+    }
+    function expectSelections(store, expected) {
+      const rows = store.messageWindow(recipient, { before: 20, after: 0 }).messages;
+      const matches = rows.filter(item => item.id === target.id && item.sender === account.id);
+      assert.equal(matches.length, 1);
+      assert.deepEqual(matches[0].reactions.mineAll, expected);
+      assert.equal(matches[0].reactions.mine, expected.at(-1));
+    }
+
+    sync(mail, device, ['❤️']);
+    sync(other, paired, ['❤️']);
+    mail.queueReaction(device, recipient, target, '🎉');
+    const pending = mail.nextReaction();
+    assert.equal(pending.peer, recipient);
+    // A lost ACK on the first device doesn't prevent the second from
+    // receiving the change and adding its own reaction before the retry.
+    sync(other, paired, ['❤️', '🎉']);
+    expectSelections(other, ['❤️', '🎉']);
+    assert.equal(other.nextReaction(), null);
+    other.queueReaction(paired, recipient, target, '⭐');
+    other.finishReaction(other.nextReaction(), true);
+    const all = ['❤️', '🎉', '⭐'];
+    expectSelections(other, all);
+    sync(mail, device, all);
+    assert.deepEqual(mail.nextReaction(), pending);
+    expectSelections(mail, all);
+    mail.finishReaction(pending, true, { mine: '⭐', mineAll: all });
+    assert.equal(mail.nextReaction(), null);
+    expectSelections(mail, all);
+    mail.queueReaction(device, recipient, target, '❤️');
+    mail.finishReaction(mail.nextReaction(), true);
+    sync(other, paired, ['🎉', '⭐']);
+    expectSelections(mail, ['🎉', '⭐']);
+    expectSelections(other, ['🎉', '⭐']);
+  }
+});
+
+test('rapid taps are FIFO even from the same stale menu, cap at eight, and roll back only the failed emoji', () => {
+  mail.applyPage(device, { ...page, supportsMultipleReactions: true });
+  const tap = emoji => mail.queueReaction(device, peer.id, received, emoji);
+  const ids = new Set();
+  const first = ['❤️', '🎉', '🐝', '🏄🏾', '🇮🇹', '🤩', '🍏', '☀️'];
+  for (const emoji of first) assert.ok(tap(emoji));
+  assert.equal(tap('🎲'), false);
+  assert.deepEqual(thread()[0].reactions.mineAll, first);
+  assert.ok(tap('❤️'));
+  assert.ok(tap('❤️'));
+  for (const [i, emoji] of [...first, '❤️', '❤️'].entries()) {
+    const job = mail.nextReaction();
+    assert.equal(job.emoji, emoji);
+    assert.equal(job.selected, i !== 8);
+    assert.ok(!ids.has(job.requestId));
+    ids.add(job.requestId);
+    mail.finishReaction(job, i !== 1);
+  }
+  assert.equal(mail.nextReaction(), null);
+  assert.deepEqual(thread()[0].reactions.mineAll, [...first.slice(2), '❤️']);
+});
+
+test('a downgrade never replays a multi-emoji removal as an add, and editing or deleting expires exact targets', () => {
+  const original = { ...captioned, captionReactions: { mine: '❤️' } };
+  const modern = { ...page, supportsCaptionReactions: true, supportsMultipleReactions: true };
+  mail.applyPage(device, { ...modern, messages: [original] });
+  mail.queueReaction(device, peer.id, original, '❤️', 'caption');
+  const pending = mail.nextReaction();
+  assert.equal(pending.selected, false);
+  mail.queueReaction(device, peer.id, original, '🐝');
+  mail.applyPage(device, { ...page, messages: [] });
+  assert.equal(mail.nextReaction(), null);
+  mail.applyPage(device, { ...modern, cursor: 2, messages: [{ ...original, body: 'new', editedAt: 2 }] });
+  assert.equal(mail.finishReaction(pending, true), false);
+  assert.equal(mail.nextReaction().emoji, '🐝');
+  mail.applyPage(device, { ...modern, cursor: 3, messages: [], deletions: [original] });
+  assert.equal(mail.nextReaction(), null);
+});
+
+test('mobile and desktop sync sends explicit additions and removals for DMs and group captions', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const direct = { ...page, supportsCaptionReactions: true, supportsMultipleReactions: true, canGroups: true };
+  const post = { ...captioned, recipient: room.id, captionReactions: { mine: '❤️' } };
+  mail.applyPage(device, direct);
+  mail.applyGroupPage(device, { ...groupPage, messages: [post] });
+  const sent = [];
+  const alerts = [];
+  t.mock.method(Alert, 'alert', title => alerts.push(title));
+  respond = ({ path, body }) => {
+    if (path.startsWith('/v1/sync?')) return { status: 200, body: { ...direct, messages: [] } };
+    if (body.action === 'sync') return { status: 200, body: groupPage };
+    if (body.reaction || body.action === 'reaction') {
+      sent.push(body);
+      if (sent.length === 4) return { status: 422 };
+      const reactions = [{ mine: '❤️' }, { mine: '🎉', mineAll: ['❤️', '🎉'] }, null][sent.length - 1];
+      return { status: 200, body: { ok: true, reactions } };
+    }
+    return { status: 200, body: { ok: true } };
+  };
+  const chat = useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  chat.react(received, '❤️');
+  chat.react(received, '🎉');
+  chat.react(post, '❤️', 'caption');
+  chat.react(received, '🇮🇹');
+  await setImmediate();
+  for (let i = 0; i < 3; i++) { t.mock.timers.tick(0); await setImmediate(); }
+  const ids = sent.map(body => (body.reaction ?? body).requestId);
+  assert.equal(new Set(ids).size, 4);
+  const dm = (emoji, requestId) => ({ peer: peer.id, reaction: {
+    sender: peer.id, id: received.id, emoji, selected: true, requestId,
+  } });
+  assert.deepEqual(sent, [
+    dm('❤️', ids[0]), dm('🎉', ids[1]),
+    { group: room.id, action: 'reaction', sender: peer.id, id: post.id, target: 'caption', emoji: '❤️',
+      selected: false, requestId: ids[2] },
+    dm('🇮🇹', ids[3]),
+  ]);
+  assert.deepEqual(alerts, ['Reaction limit']);
+  assert.deepEqual(thread()[0].reactions, { mine: '🎉', mineAll: ['❤️', '🎉'] });
+  const group = mail.messageWindow(room.id, { before: 50, after: 0 }).messages[0];
+  assert.equal(group.captionReactions, undefined);
+  assert.deepEqual(group.reactions, { theirs: '🔥' });
+  assert.equal(mail.nextReaction(), null);
+});
 
 test('offline photo and caption votes on one ID survive restart and reconcile independently', async () => {
   mail.applyPage(device, { ...page, messages: [captioned] });

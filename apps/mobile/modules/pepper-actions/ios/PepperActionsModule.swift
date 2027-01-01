@@ -229,6 +229,7 @@ public final class PepperActionsModule: Module {
       Prop("copyOnly") { (view, value: Bool) in view.copyOnly = value }
       Prop("canCopyText") { (view, enabled: Bool) in view.canCopyText = enabled }
       Prop("mine") { (view, emoji: String) in view.mine = emoji }
+      Prop("mineAll") { (view, emoji: [String]?) in view.mineAll = emoji }
       Prop("choices") { (view, emoji: [String]) in view.choices = emoji }
       Prop("canReply") { (view, enabled: Bool) in view.canReply = enabled }
       Prop("canForward") { (view, enabled: Bool) in view.canForward = enabled }
@@ -401,6 +402,8 @@ final class MessageActionsView: ExpoView {
   var copyOnly = false
   var canCopyText = true
   var mine = ""
+  var mineAll: [String]?
+  var selectedReactions: [String] { mineAll ?? (mine.isEmpty ? [] : [mine]) }
   var choices: [String] = []
   var canReply = false
   var canForward = false { didSet { if oldValue && !canForward { menu?.cancel() } } }

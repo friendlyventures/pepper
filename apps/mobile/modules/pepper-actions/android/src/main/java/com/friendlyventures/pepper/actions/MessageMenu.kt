@@ -511,7 +511,7 @@ internal class MessageMenu(private val bubble: MessageActionsView, private val p
     react = react@ { emoji, source ->
       if (closing || !popup.isShowing) return@react
       closing = true
-      val animate = emoji != bubble.mine &&
+      val animate = emoji !in bubble.selectedReactions &&
         (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())
       // Start the local update now. The actual pill lays out while the
       // preview is travelling back, even with no network connection.

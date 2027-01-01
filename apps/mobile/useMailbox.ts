@@ -22,14 +22,14 @@ import { subscribeReconnect } from './subscribeReconnect';
 import {
   callRequest, observeCall, requestCallHome, requestGroupCall, inviteProtected, listInvites, revokeInvite,
   addGroupBot, blockBot, editBotProfile, getFilePreview, getVoiceWaveform, requestBotUI, setGroupBotPosting,
-  acknowledgeReactions, cancelPersonInvite, changeContact, deleteAccount, logout, NodeError, UploadCancelled, inviteContact, invitePerson, activity, getPhoto,
+  acknowledgeReactions, cancelPersonInvite, changeContact, deleteAccount, logout, NodeError, UploadCancelled, inviteContact, invitePerson, activity, sendReaction, getPhoto,
   updateVoiceTranscriptSharing, changeGroup, createGroup, deleteMessage as requestDeletion, edit, forwardMessage, getGroupPhoto, getMessageImage, videoPreviewChunk, rejected, setDisplayName, setPhoto, setPresence, setProfileBio, saveLargeFile as downloadFile, submit, sync, syncDrafts, syncGroups, updateForwarding, updateMediaQuality, updateMutes, updateNews, updatePinLayout, updatePins, type GroupPage,
 } from './nodeApi';
 import type { MediaQuality, MediaQualityDefaults } from './mediaQuality';
 import { isLargeVideo, mediaFeatures, mediaUnavailable } from './mediaSupport';
 import { StagedFileUnavailable, type DownloadSink } from './largeFiles';
 import { botBadges } from './botBadges';
-import { isGroupId, peerId } from './groups';
+import { isGroupId, peerId, reactionLimit } from './groups';
 import { describeRequest, type PendingContact } from './groupContact';
 import { staticLocationBody } from './location';
 import { botInviteFailure, botProfileConflict, canAddBot, canReactToMessage, canSendBotPhoto, canSendBotVoice, currentGroupBotChoice, editableBotVersion, groupAppSetup, groupBotPosting, initialNameError } from './bots';
@@ -53,6 +53,10 @@ import { createTypingRoster, createTypingWriter } from './typingTransport';
 import { createLastSeen } from './useProfilePresence';
 import { editBody, GroupAttachmentError, GroupCreationError, maxVideoBytes } from './model';
 import type { ChatAttachment, ChatImage, ChatsProps, ComposerDraft, ContactActions, DeleteScope, Device, GroupActions, Mention, Message, MessageRef, Person, SessionAction } from './model';
+
+function showReactionLimit() {
+  showAlert('Reaction limit', 'You can add up to ' + reactionLimit + ' reactions to this message. Remove one to add another.');
+}
 
 // Give direct recovery time to work before surfacing a persistent relay.
 const relayWarningMs = 90_000;
@@ -567,8 +571,9 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     const sharingWrites = writeBackoff();
     let transcriptWrites = false;
     // Remembered capabilities allow offline taps. Wait for a current sync
-    // before replaying caption writes after launch or reconnection.
+    // before replaying caption or multi-reaction writes after reconnecting.
     let captionWrites = false;
+    let multipleReactionWrites = false;
     const reactionReads = writeBackoff();
     const muteWrites = writeBackoff();
     const pinWrites = writeBackoff();
@@ -814,7 +819,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       uploads.reconnect();
       for (const action of actions) action.reconnect();
       transcriptWrites = false;
-      captionWrites = false;
+      captionWrites = multipleReactionWrites = false;
       delay = 1200;
       void refresh();
     }
@@ -1226,23 +1231,26 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         }
         sending.pending();
         if (!active) return;
-        // Serialize reactions with sync. A rapid change to the same message
-        // replaces its queued value even while the previous one is in flight.
+        // Wait for live capability confirmation before replaying a delta.
+        // A downgraded node might interpret a removal as a replacement.
         const pendingReaction = active && reactions.ready() && mail.nextReaction();
-        if (pendingReaction && (!pendingReaction.target || captionWrites)) {
+        if (pendingReaction && (!pendingReaction.target || captionWrites) &&
+            (pendingReaction.selected === undefined || multipleReactionWrites)) {
           const { peer, ...reaction } = pendingReaction;
-          const result = await reactions.attempt(() => isGroupId(peer)
-            ? changeGroup(device, peer, { action: 'reaction', ...reaction })
-            : activity(device, peer, { reaction }));
+          const result = await reactions.attempt(() => sendReaction(device, peer, reaction));
           if (!open()) return;
-          if (result && mail.finishReaction(pendingReaction, result.accepted) && !result.accepted) {
-            setData(mail.snapshot());
-            if (reaction.target === 'caption' && result.status === 409) {
-              showAlert('Reaction not sent', 'A group member’s node is offline or needs an update. Try again later.');
-            } else if (reaction.target === 'caption' && result.status === 400) {
-              showAlert('Reaction not sent', 'Check the caption and try again.');
-            } else {
-              showAlert('Couldn’t update reaction', 'Your node rejected this reaction. Try another emoji or check the conversation.');
+          if (result && mail.finishReaction(pendingReaction, result.accepted, result.accepted ? result.value : undefined)) {
+            if (!result.accepted || result.value !== undefined) setData(mail.snapshot());
+            if (!result.accepted) {
+              if (result.status === 422 && reaction.selected) {
+                showReactionLimit();
+              } else if (result.status === 409 && isGroupId(peer) && (reaction.target || reaction.requestId)) {
+                showAlert('Reaction not sent', 'A group member’s node is offline or needs an update. Try again later.');
+              } else if (reaction.target === 'caption' && result.status === 400) {
+                showAlert('Reaction not sent', 'Check the caption and try again.');
+              } else {
+                showAlert('Couldn’t update reaction', 'Your node rejected this reaction. Try another emoji or check the conversation.');
+              }
             }
           }
           if (result && mail.nextReaction()) requested = true;
@@ -1374,6 +1382,9 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
             const supportsCaptions = page.canReact === true && page.supportsCaptionReactions === true;
             if (!captionWrites && supportsCaptions && mail.nextReaction()?.target) requested = true;
             captionWrites = supportsCaptions;
+            const supportsMultiple = page.canReact === true && page.supportsMultipleReactions === true;
+            if (!multipleReactionWrites && supportsMultiple && mail.nextReaction()?.requestId) requested = true;
+            multipleReactionWrites = supportsMultiple;
             if (richPreviews === undefined && mail.nextPreviewUpdate()) requested = true;
             canLinkPreview = !!page.canLinkPreview;
             richPreviews = canLinkPreview && page.canRichLinkPreview === true;
@@ -1661,7 +1672,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         unreadWindow = undefined;
         clearPresence();
         transcriptWrites = false;
-        captionWrites = false;
+        captionWrites = multipleReactionWrites = false;
         if (revoked) {
           await revokeSession();
         } else {
@@ -2118,7 +2129,10 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     checkContact(peer);
     const direct = isGroupId(peer) ? undefined : mail.directContact(peer);
     if (!canReactToMessage(direct, message, data, target)) throw new Error('Reactions are unavailable for this message.');
-    mail.queueReaction(device, peer, message, emoji, target);
+    if (!mail.queueReaction(device, peer, message, emoji, target)) {
+      showReactionLimit();
+      return;
+    }
     setData(mail.snapshot());
     wake.current();
   }, [device, checkContact, data]);

@@ -4,11 +4,12 @@ import { Glass } from './Glass';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Car, Flag, Hand, Heart, Leaf, Lightbulb, Smile, Utensils, Volleyball } from 'lucide-react';
 import { CheckCheck, ChevronDown, ChevronUp, CircleCheck, Clock, Copy, Forward, Link2, Link2Off, Pencil, Reply, Search, Trash2 } from 'lucide-react';
+import { mineReactions } from '../../../mobile/groups';
 import { useChat } from '../../../mobile/chatContext';
 import { canReactToMessage } from '../../../mobile/bots';
 import { defaultQuickReactions, deletionMode, type ChatsProps, type Message, type Person } from '../../../mobile/model';
 import { deliveryCaption } from '../../shared/botContacts';
-import { messageLift, messageMenuLayout, emojiPickerHeight } from '../../shared/layout';
+import { messageLift, messageMenuLayout, emojiPickerHeight, reactionChoices } from '../../shared/layout';
 import { receiptFor } from '../../../mobile/receipt';
 import { categories, searchReactions } from '../../shared/reactionCatalog';
 import { copyClip, copyPhoto } from './shell';
@@ -89,8 +90,9 @@ export function MessageMenu({ target, peer, stored, dismiss, reply, forward, edi
   const allowReaction = stored && canReactToMessage(peer, message, chat, reactionTarget);
   // A sync should never move a reaction under the pointer while the menu is open.
   const [quick] = useState(quickReactions);
-  const mine = (reactionTarget ? message.captionReactions : message.reactions)?.mine;
-  const choices = mine && !quick.includes(mine) ? [mine, ...quick.slice(0, -1)] : quick;
+  const reactions = reactionTarget ? message.captionReactions : message.reactions;
+  const mineAll = mineReactions(reactions);
+  const choices = reactionChoices(quick, mineAll);
   const showReceipt = message.sender === account.id &&
     (message.recipient !== account.id || message.status === 'queued' || message.status === 'failed');
   const [expanded, setExpanded] = useState(false);
@@ -187,12 +189,12 @@ export function MessageMenu({ target, peer, stored, dismiss, reply, forward, edi
 
   function choose(emoji: string) {
     dismiss();
-    try { react(message, mine === emoji ? null : emoji, reactionTarget); }
+    try { react(message, emoji, reactionTarget); }
     catch { failed('Couldn’t save this reaction.'); }
   }
 
   const reaction = (emoji: string, label?: string) => <button key={emoji} title={label || emoji}
-    aria-pressed={mine === emoji} onClick={() => choose(emoji)}>{emoji}</button>;
+    aria-pressed={mineAll.includes(emoji)} onClick={() => choose(emoji)}>{emoji}</button>;
   return <dialog className="chat-menu chat-message-menu" ref={dialog} aria-label="Message actions"
     style={{ height: expanded && allowReaction ? emojiPickerHeight : undefined }}
     closedby="any"
@@ -237,7 +239,7 @@ export function MessageMenu({ target, peer, stored, dismiss, reply, forward, edi
         <label><Search size={15}/><input autoFocus type="search" aria-label="Find emoji" placeholder="Search"
           value={query} onChange={e => { setCategory(undefined); setQuery(e.target.value); }} /></label>
         <div key={query} ref={grid} className="chat-grid">
-        {query.trim() ? searchReactions(query, quick).map(({ emoji, keywords }) => reaction(emoji, keywords)) :
+        {query.trim() ? searchReactions(query, [...quick, ...mineAll]).map(({ emoji, keywords }) => reaction(emoji, keywords)) :
           categories.map(group => <div key={group.name}>
             <strong>{group.name}</strong>
             {group.emoji.map((emoji, i) => reaction(emoji, group.keywords[i]))}

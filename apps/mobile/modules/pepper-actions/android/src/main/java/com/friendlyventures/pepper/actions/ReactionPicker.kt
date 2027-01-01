@@ -52,7 +52,7 @@ internal class ReactionPicker(private val menu: MessageMenu, private val bubble:
   }
 
   private fun choose(emoji: String, source: TextView? = null) {
-    if (emoji != bubble.mine) {
+    if (emoji !in bubble.selectedReactions) {
       recent.remove(emoji)
       recent.add(0, emoji)
       if (recent.size > 21) recent.removeAt(recent.lastIndex)
@@ -71,7 +71,7 @@ internal class ReactionPicker(private val menu: MessageMenu, private val bubble:
 
   private fun TextView.bind(emoji: String) {
     text = emoji
-    isSelected = emoji == bubble.mine
+    isSelected = emoji in bubble.selectedReactions
     isActivated = isSelected
     contentDescription = if (isSelected) "Remove reaction $emoji" else "React with $emoji"
   }
@@ -86,10 +86,10 @@ internal class ReactionPicker(private val menu: MessageMenu, private val bubble:
   fun strip(width: Int) = menu.card(28).apply {
     orientation = LinearLayout.HORIZONTAL
     val capacity = ((width - paddingLeft - paddingRight) / menu.dp(48) - 1).coerceAtLeast(0)
-    val visible = bubble.choices.take(capacity).toMutableList()
-    if (visible.isNotEmpty() && bubble.mine.isNotEmpty() && bubble.mine !in visible) {
-      visible[visible.lastIndex] = bubble.mine
-    }
+    val choices = (bubble.choices + bubble.selectedReactions).distinct()
+    val (selected, others) = choices.partition { it in bubble.selectedReactions }
+    val priority = (selected + others).take(capacity)
+    val visible = choices.filter { it in priority }
     val slot = { LinearLayout.LayoutParams(0, MATCH_PARENT, 1f) }
     for (emoji in visible) {
       addView(cell().apply {
@@ -103,7 +103,7 @@ internal class ReactionPicker(private val menu: MessageMenu, private val bubble:
         index.thenAccept { data ->
           strip.post {
             if (strip.isAttachedToWindow && picker == null) {
-              expand(strip, data, bubble.choices - visible.toSet())
+              expand(strip, data, choices - visible.toSet())
             }
           }
         }

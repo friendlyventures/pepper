@@ -269,7 +269,7 @@ export type Message = MessageRef & {
   replyTo?: MessageRef;
   // Group actor IDs parallel others. Older snapshots may only have emoji.
   captionReactions?: Message['reactions'];
-  reactions?: { mine?: string; theirs?: string; others?: string[]; reactors?: string[] };
+  reactions?: { mine?: string; mineAll?: string[]; theirs?: string; theirsAll?: string[]; others?: string[]; reactors?: string[] };
   /** Local rendering only. A paste request is still resolving across send. */
   previewPending?: true;
   linkPreview?: LinkPreview;
@@ -418,6 +418,7 @@ export type ChatsProps = {
   canReact?: boolean;
   canReactToBots?: boolean;
   supportsCaptionReactions?: boolean;
+  supportsMultipleReactions?: boolean;
   quickReactions?: string[];
   canSendImages?: boolean;
   canSendVideos?: boolean;

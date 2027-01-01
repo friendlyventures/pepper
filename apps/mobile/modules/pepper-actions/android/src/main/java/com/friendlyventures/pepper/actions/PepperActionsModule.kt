@@ -273,6 +273,7 @@ class PepperActionsModule : Module() {
       Prop("mine") { view: MessageActionsView, value: String -> view.mine = value }
       Prop("outgoing") { view: MessageActionsView, value: Boolean -> view.outgoing = value }
       Prop("accountId") { view: MessageActionsView, value: String -> view.accountId = value }
+      Prop("mineAll") { view: MessageActionsView, value: List<String>? -> view.mineAll = value }
       Prop("choices") { view: MessageActionsView, value: List<String> -> view.choices = value }
       Prop("canReply") { view: MessageActionsView, value: Boolean -> view.canReply = value }
       Prop("canForward") { view: MessageActionsView, value: Boolean -> view.canForward = value }
@@ -372,6 +373,9 @@ class MessageActionsView(context: Context, appContext: AppContext) : ExpoView(co
       field = value
     }
   var mine = ""
+  var mineAll: List<String>? = null
+  val selectedReactions: List<String>
+    get() = mineAll ?: listOfNotNull(mine.takeIf { it.isNotEmpty() })
   var outgoing = false
   var accountId = ""
     set(value) {

@@ -786,7 +786,7 @@ function Reactions({ message, peer, report, target, inactive, timestamp }: {
         className={photo ? 'chat-photo-badge' : undefined}
         aria-label={label + emoji + ' · ' + names} disabled={!enabled}
         onClick={() => {
-          try { react(message, mine ? null : emoji, target); }
+          try { react(message, emoji, target); }
           catch { report('Couldn’t save this reaction.'); }
         }}>
         <span className="chat-emoji">{emoji}</span>

@@ -227,12 +227,10 @@ final class MessageMenu: UIView, UITextViewDelegate {
     tray.contentView.addSubview(strip)
     tray.isHidden = bubble.choices.isEmpty
     addSubview(tray)
-    var choices = bubble.choices
-    if !choices.isEmpty, !bubble.mine.isEmpty, !choices.contains(bubble.mine) {
-      choices.insert(bubble.mine, at: 0)
-    }
+    let extras = bubble.selectedReactions.filter { !bubble.choices.contains($0) }
+    let choices = extras + bubble.choices
     for emoji in choices {
-      let selected = bubble.mine == emoji
+      let selected = bubble.selectedReactions.contains(emoji)
       let button = UIButton(primaryAction: UIAction(title: emoji) { [weak self] action in
         self?.react(emoji, from: (action.sender as? UIButton)?.titleLabel)
       })
@@ -432,13 +430,13 @@ final class MessageMenu: UIView, UITextViewDelegate {
     more.frame = CGRect(x: trayWidth - 50, y: 4, width: 44, height: 44)
     let stripWidth = trayWidth - 56
     strip.frame = CGRect(x: 6, y: 4, width: stripWidth, height: 44)
-    // Leave the selected reaction tappable even on a narrow outer display.
-    let count = min(Int(stripWidth / 44), bubble.choices.count)
-    let selected = strip.arrangedSubviews.firstIndex { $0.accessibilityTraits.contains(.selected) }
-    for (i, button) in strip.arrangedSubviews.enumerated() {
-      let replaceLast = (selected ?? -1) >= count && i == count - 1
-      button.isHidden = i != selected && (i >= count || replaceLast)
-    }
+    // Reserve space for selections first. Keep the visible buttons in their usual order.
+    let count = min(max(0, Int(stripWidth / 44)), bubble.choices.count)
+    let buttons = strip.arrangedSubviews
+    let selected = buttons.filter { $0.accessibilityTraits.contains(.selected) }
+    let others = buttons.filter { !$0.accessibilityTraits.contains(.selected) }
+    let visible = (selected + others).prefix(count)
+    for button in buttons { button.isHidden = !visible.contains(button) }
     picker?.frame = CGRect(x: 6, y: 4, width: trayWidth - 12, height: max(0, trayHeight - 14))
   }
 
@@ -569,7 +567,7 @@ final class MessageMenu: UIView, UITextViewDelegate {
 
   private func react(_ emoji: String, from label: UILabel?) {
     guard !closing, let bubble, !bubble.choices.isEmpty else { return }
-    if bubble.mine != emoji {
+    if !bubble.selectedReactions.contains(emoji) {
       ReactionPicker.remember(emoji)
       if let label, let window, !UIAccessibility.isReduceMotionEnabled {
         ReactionFlight.launch(emoji, from: label, to: bubble, in: window)
@@ -586,7 +584,8 @@ final class MessageMenu: UIView, UITextViewDelegate {
     expanded.toggle()
     previewText?.isUserInteractionEnabled = !expanded
     if expanded {
-      let picker = ReactionPicker(mine: bubble.mine, quick: bubble.choices)
+      let extras = bubble.selectedReactions.filter { !bubble.choices.contains($0) }
+      let picker = ReactionPicker(mine: bubble.selectedReactions, quick: bubble.choices + extras)
       picker.select = { [weak self] in self?.react($0, from: $1) }
       tray.contentView.insertSubview(picker, belowSubview: more)
       self.picker = picker

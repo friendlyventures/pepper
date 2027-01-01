@@ -97,6 +97,7 @@ export function ReviewOptions({ review, submit, disabled, c }: {
   review: Naming; submit: () => void; disabled?: boolean; c: Colors;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [focused, setFocused] = useState(false);
   const field = review.creation;
 
   return <>
@@ -109,10 +110,11 @@ export function ReviewOptions({ review, submit, disabled, c }: {
     </View>}
     {field && <View style={{ gap: 5, width: '100%' }}>
       <Text style={{ color: c.text, fontWeight: '600' }}>{field.label}</Text>
-      <TextInput accessibilityLabel={field.label} placeholder={field.placeholder} placeholderTextColor={c.muted}
+      <TextInput enableFocusRing={false} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+        accessibilityLabel={field.label} placeholder={field.placeholder} placeholderTextColor={c.muted}
         value={review.nameDraft} editable={!disabled} onChangeText={review.setName} autoCorrect={false}
         returnKeyType="done" onSubmitEditing={() => { if (!review.nameError && !disabled) submit(); }}
-        style={{ color: c.text, fontSize: 14, paddingHorizontal: 10, paddingVertical: 7, borderColor: c.line, borderRadius: 10, borderWidth: 1, minHeight: 34 }} />
+        style={{ color: c.text, fontSize: 14, paddingHorizontal: 10, paddingVertical: 7, borderColor: focused ? c.primary : c.line, borderRadius: 10, borderWidth: 1, minHeight: 34 }} />
       {!!review.nameError && <Text accessibilityRole="alert" style={{ color: c.error }}>{review.nameError}</Text>}
     </View>}
   </>;
