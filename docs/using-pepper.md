@@ -120,6 +120,8 @@ Edit your name, photo and bio in **Settings → My Profile**. Your [contacts and
 
 Some bots open directly into an app. Other bots offer a page beside **Chat**. Open that tab once and Pepper remembers the choice for this conversation across your paired devices. Select **Chat** to return to messages. Opening a particular message from a notification or search does not change your saved tab.
 
+If your node owner gives you access to a personal bot app, open **New message** and select the bot. You can use it without sending a message. Two people on the same node can follow different feeds in the same RSS bot. Your paired devices share your subscriptions, read progress and alerts. Other readers cannot see your list. The bot operator processes the data you submit, including feed addresses.
+
 When an app offers a **…** menu, open it to find actions for that page. In a feed reader, for example, choose **Add feed**, enter a feed or website address and choose **Subscribe**. Open **Subscriptions** to check a feed that stopped updating, pause its alerts or unsubscribe. Your subscriptions follow you across devices. Opening the menu or typing an address stays on this device until you submit it.
 
 You can select and copy a story’s headline or summary. Choose **Read article** or its photo to open the publisher’s link. Pepper displays the photo supplied by the bot without contacting the publisher from your device. The bot can fetch public pages to prepare previews.
