@@ -50,6 +50,7 @@ fn action_error(error: anyhow::Error) -> End {
 }
 
 struct Options {
+    group_typing: bool,
     ui: bool,
     apps: bool,
     activity: bool,
@@ -374,6 +375,7 @@ pub(crate) async fn serve(
             let apps = ui && capabilities.iter().any(|s| s == "ui.apps.v1");
             let activity = apps && capabilities.iter().any(|s| s == "ui.activity.v1");
             let options = Options {
+                group_typing: capabilities.iter().any(|s| s == "typing.group.v1"),
                 ui,
                 apps,
                 activity,
@@ -439,6 +441,7 @@ enum OwnerMedia {
 struct Pending {
     store: profiles::Target,
     media: Option<OwnerMedia>,
+    group_typing: bool,
     dm: bool,
     owner_dm: bool,
     direct_target: Option<String>,
@@ -604,6 +607,8 @@ async fn next(
             return Err(End::Forbidden);
         }
         let dm = frame["kind"] == "dm";
+        let group_typing =
+            options.group_typing && matches!(frame["kind"].as_str(), Some("mention" | "reply"));
         let owner_dm = frame["owner"] == true && dm;
         if !options.owner_times {
             frame
@@ -663,6 +668,7 @@ async fn next(
         write(out, frame).await?;
         return Ok(Some(Pending {
             direct_target,
+            group_typing,
             store,
             media,
             dm,
@@ -757,6 +763,9 @@ async fn run(
         "delivery",
         "typing",
     ];
+    if options.group_typing {
+        capabilities.push("typing.group.v1");
+    }
     if options.owner_photos {
         capabilities.push("ownerPhotos");
     }
@@ -879,6 +888,30 @@ async fn run(
         match request {
             Request::Auth { .. } | Request::GroupApp { .. } => return Err(End::Invalid),
             Request::Ping {} => write(out, json!({"type":"pong"})).await?,
+            Request::Typing { event_id, active }
+                if pending.as_ref().is_some_and(|p| p.group_typing) =>
+            {
+                let p = pending
+                    .as_ref()
+                    .filter(|p| p.event == event_id)
+                    .ok_or(End::Forbidden)?;
+                // An imported bot has no local group activity route. Never
+                // send a legacy federation peer an unsupported command.
+                if let profiles::Target::Local(db, lease) = &p.store {
+                    timeout_at(
+                        p.deadline,
+                        db.group_bot_progress(bot, event_id, generation, active, lease.clone()),
+                    )
+                    .await
+                    .map_err(|_| End::Unavailable)?
+                    .map_err(action_error)?;
+                }
+                write(
+                    out,
+                    json!({"type":"typing","eventId":event_id,"active":active}),
+                )
+                .await?;
+            }
             Request::Delivered { event_id } | Request::Typing { event_id, .. } => {
                 let p = pending
                     .as_ref()
@@ -1163,6 +1196,11 @@ async fn run(
                         .reply(bot, event_id, request_id.clone(), text, generation)
                         .await
                         .map_err(action_error)?;
+                }
+                if p.group_typing
+                    && let profiles::Target::Local(_, lease) = &p.store
+                {
+                    lease.wake();
                 }
                 write(
                     out,

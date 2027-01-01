@@ -565,7 +565,7 @@
     },
     {
       "type": "object",
-      "description": "Worker typing activity for a pending DM, echoed by the node. Expires after six seconds.",
+      "description": "Worker typing activity for a pending DM or, with typing.group.v1, a group mention or reply. The node echoes each accepted frame. Expires after six seconds.",
       "required": ["type", "eventId", "active"],
       "additionalProperties": false,
       "properties": {

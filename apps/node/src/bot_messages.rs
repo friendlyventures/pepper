@@ -1,6 +1,8 @@
 //! Bots live outside peers. Their queue contains references into this
 //! account's archive, never an independent copy of a private conversation.
 use super::*;
+#[path = "group_bot_typing.rs"]
+pub(super) mod group_progress;
 use std::{
     sync::{OnceLock, Weak},
     time::Instant,
@@ -617,7 +619,7 @@ pub(super) fn enqueue_group(
     Ok(())
 }
 
-// Each in-flight DM has its own lifetime, even when a worker reconnects
+// Each in-flight message has its own lifetime, even when a worker reconnects
 // to the same event. Dropping the transport wakes clients immediately,
 // without leaving a disconnect task that could cancel the next lease.
 #[derive(Default)]
@@ -625,6 +627,11 @@ pub(crate) struct ActivityLease(OnceLock<tokio::sync::watch::Sender<u64>>);
 
 impl Drop for ActivityLease {
     fn drop(&mut self) {
+        self.wake();
+    }
+}
+impl ActivityLease {
+    pub(crate) fn wake(&self) {
         if let Some(wake) = self.0.get() {
             wake.send_modify(|rev| *rev = rev.wrapping_add(1));
         }

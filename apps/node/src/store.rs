@@ -467,6 +467,8 @@ pub struct Store {
     pub people: Option<crate::node::People>,
     pub bots: Option<crate::bots::Hub>,
     bot_wake_pending: std::cell::Cell<bool>,
+    group_bot_typing:
+        std::collections::HashMap<EndpointId, bot_messages::group_progress::GroupHint>,
     bot_typing: std::collections::HashMap<EndpointId, bot_messages::BotTyping>,
     inviter: Option<(EndpointId, Shared)>,
     challenges: accounts::Challenges,
@@ -1061,6 +1063,7 @@ impl Store {
             people: None,
             bots: None,
             bot_wake_pending: Default::default(),
+            group_bot_typing: Default::default(),
             bot_typing: Default::default(),
             challenges: Default::default(),
             inviter: None,

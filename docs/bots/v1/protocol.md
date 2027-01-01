@@ -90,6 +90,7 @@ Check `ready.capabilities` on every connection. It lists operations the node sup
 | --- | --- |
 | `reply`, `ack` | Require both for the [message exchange](#one-exchange). |
 | `delivery`, `typing` | [Confirm a direct message and show activity](#delivery-and-typing). |
+| `typing.group.v1` | [Show progress privately](#delivery-and-typing) to the person who mentioned or replied to the bot. |
 | `notify` | [Send a private alert](#proactive-owner-alerts) to the hosting node owner. |
 | `post` | [Publish a group update](#group-updates) to a configured destination. |
 | `edit`, `delete` | Request each operation in `auth.capabilities` to [manage group posts](#edit-or-delete-a-group-post). |
@@ -621,7 +622,11 @@ For a pending `dm`, including a photo or voice message, the worker can confirm d
 
 The node echoes each accepted frame. Match the type, event ID and any `active` value. The echo confirms acceptance by the host. A sender's device may still be offline.
 
-Typing requires a delivered, unanswered DM. A reply, acknowledgement, disconnect, loss of access or expiry ends it. On redelivery you can repeat `delivered`. Resume typing only for work still in progress.
+Direct typing requires a delivered, unanswered DM. A reply, acknowledgement, disconnect, loss of access or expiry ends it. On redelivery you can repeat `delivered`. Resume typing only for work still in progress.
+
+For group replies, request `typing.group.v1` in `auth` and check for it in `ready.capabilities`. Only use it while handling an unanswered `mention` or `reply`. Send the same `typing` frames and wait for each echo. Skip `delivered` in groups. Reactions, app actions and background updates cannot start typing.
+
+The node derives the audience from the event. Only the original sender's devices on the same home node can see the indication, while membership and access remain current. It expires after six seconds unless renewed and ends on stop, reply, acknowledgement or disconnect. An echo does not tell the worker whether anyone saw it. Typing is independent of permission to post updates. It creates no message, notification or durable activity.
 
 ## Reaction feedback
 
