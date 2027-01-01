@@ -26,6 +26,14 @@ In your device’s Home Screen widget gallery, choose **Pepper**. Add **Pinned c
 
 Widgets belong to this device. Your pin order follows your account. After Pepper syncs, the system refreshes the widget on its own schedule. Anyone who can see your Home Screen may see names and pictures in **Pinned chats**. Neither widget shows message text.
 
+## Mute a conversation
+
+With Pepper Node 1.1.15 or later, press and hold a chat in **Chats** or right-click it on desktop. Choose **Mute** for an hour, eight hours, a day, a week or forever. A crossed-out bell shows which chats are muted. Open the chat’s info to check when notifications resume. Use **Unmute** to turn them back on early.
+
+Your choice applies across your paired devices. Other members of a group keep their own settings. A mute silences alerts for messages, mentions, replies, reactions and bot activity. Messages still arrive, unread markers stay visible and calls still ring. Unmuting keeps your individual bot tab and feed preferences.
+
+If you change a mute offline, Pepper syncs it when you reconnect. The timer starts when you choose the duration. Other devices and push notifications can still alert you until your home node receives the change. Notifications already on their way can still arrive.
+
 ## Make a voice call
 
 Select your contact’s name or photo at the top of the chat, then choose **Voice**. If a call ends before audio connects, the caller can choose **Call again**. Keep Pepper open on your phone unless your build supports continuing an active call in the background.
