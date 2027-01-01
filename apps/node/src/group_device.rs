@@ -30,6 +30,7 @@ pub(crate) enum Action {
     },
     CreateWithBots(super::groups::creation::CreateWithBots),
     AddBot(super::groups::addition::AddBot),
+    SetupGroupApp(super::bot_ui::group_apps::Setup),
     Create {
         members: Vec<EndpointId>,
         title: Option<String>,
@@ -718,6 +719,9 @@ impl Store {
                     && let Some((grant, destination)) = self.posting_seat(&chat.id, *id)?
                 {
                     profile["posting"] = json!({"grant":grant,"destinationId":destination});
+                    if let Some(app) = self.group_app_details(*id, Some(grant))? {
+                        profile["groupApp"] = app;
+                    }
                 }
             }
         }
@@ -751,6 +755,7 @@ impl Store {
             }
             Action::Sync { after } => return self.group_sync(token, after),
             Action::AddBot(req) => return req.commit(self),
+            Action::SetupGroupApp(req) => return self.setup_group_app(req),
             Action::CreateWithBots(req) => {
                 let id = req.commit(self)?;
                 let chat = summaries(&self.db, self.account.id, Some(&id))?
@@ -781,7 +786,12 @@ impl Store {
                 ensure!((1..10).contains(&members.len()), Denied::Invalid);
                 self.add_group(&group, &members)?
             }
-            Action::Remove { group, member } => self.remove_group(&group, member)?,
+            Action::Remove { group, member } => {
+                self.remove_group(&group, member)?;
+                if let Some(hub) = &self.bots {
+                    hub.notify_bots();
+                }
+            }
             Action::Leave { group } => self.leave_group(&group)?,
             Action::Send {
                 group,

@@ -995,6 +995,7 @@ impl Store {
         }
         reactions::initialize_ranking(&db)?;
         db.execute_batch(bot_ui_device::SCHEMA)?;
+        db.execute_batch(include_str!("group_apps.sql"))?;
         db.execute_batch(mutes::SCHEMA)?;
         db.execute_batch(forward::SCHEMA)?;
         db.execute_batch(images::FALLBACK_SCHEMA)?;

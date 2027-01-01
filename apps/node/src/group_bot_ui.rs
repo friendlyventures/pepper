@@ -271,6 +271,7 @@ impl Store {
         apps: bool,
         activity: bool,
         tiles: bool,
+        instances: bool,
     ) -> Result<Option<Page>> {
         let creator = key_creator(g)?;
         if creator == self.account.id {
@@ -290,6 +291,23 @@ impl Store {
                     view.as_object_mut()
                         .ok_or(Denied::Invalid)?
                         .remove("cursor");
+                }
+                if !instances {
+                    if view["feedbackOnly"] == true {
+                        continue;
+                    }
+                    // Older recipients can still open and use each ordinary
+                    // tab independently. Do not send them new schema fields.
+                    view.as_object_mut()
+                        .ok_or(Denied::Invalid)?
+                        .remove("instanceOf");
+                    if let Some(feedback) = view.get_mut("feedback").and_then(Value::as_object_mut)
+                    {
+                        feedback.remove("selectViewId");
+                    }
+                    if view["blocks"][0]["type"] == "quickAdd" {
+                        view["blocks"][0] = json!({"type":"text","text":view["fallback"]});
+                    }
                 }
                 if !activity || !tiles {
                     legacy_blocks(&mut view, activity);

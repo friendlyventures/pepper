@@ -69,7 +69,7 @@ impl CreateWithBots {
         for bot in &self.bots {
             ensure!(ids.insert(bot.id), Denied::Invalid);
             store.check_bot_revision(bot.id, &bot.access_revision)?;
-            if bot.allow_group || bot.allow_updates {
+            if bot.allow_group || bot.allow_updates || bot.group_app.is_some() {
                 ensure!(
                     store.owned_bot_registry()?.is_some() && hub.is_local_bot(bot.id)?,
                     Denied::BotOwner
@@ -101,6 +101,7 @@ impl CreateWithBots {
                 Denied::BotUnavailable
             );
             let grant = store.install_group_bot(&group, &profile)?;
+            store.install_shared_app(&group, grant, bot)?;
             if bot.allow_updates {
                 store.install_group_posting(&group, &profile, grant, true)?;
             }

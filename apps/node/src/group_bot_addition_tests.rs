@@ -251,3 +251,59 @@ fn interrupted_existing_group_approval_recovers_only_an_unchanged_durable_seat()
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn group_app_initial_placement_requires_current_review_and_never_enables_posting()
+-> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (mut owner, hub, bot, token) = setup(root.path())?;
+    let worker = hub.authenticate(&token, "direct").unwrap();
+    let group = owner.create_group(Some("Dinner"), &[])?;
+    let declaration = || Some(("list".into(), "List".into(), "Shop together".into(), false));
+    owner.declare_group_app(&worker, declaration())?;
+    let revision = owner.group_app_details(bot, None)?.unwrap()["revision"].clone();
+    let mut add = review(&owner, &group, bot, false)?;
+    add["bot"]["groupApp"] = revision;
+    let create = json!({"action":"createWithBots","members":[],"title":"Lunch","requestId":Uuid::new_v4(),"bots":[add["bot"]]});
+    let mut old = add.clone();
+    old["bot"]["groupApp"] = json!("old");
+    let first = owner.test_device()?;
+    let second = owner.test_device()?;
+    let db = Shared::new(owner);
+    let submit = async |body| db.group_action(first.clone(), from_value(body)?).await;
+    assert!(submit(old).await.is_err());
+    assert!(hub.access(bot)?.groups.is_empty());
+    submit(add.clone()).await?;
+    submit(create.clone()).await?;
+    submit(create).await?;
+    submit(add).await?;
+    let page = db
+        .group_action(second, from_value(json!({"action":"sync","after":0}))?)
+        .await?;
+    assert_eq!(page["groups"].as_array().unwrap().len(), 2);
+    for row in page["groups"].as_array().unwrap() {
+        let info = &row["group"]["members"][1]["bot"];
+        assert_eq!(info["groupApp"]["enabled"], true);
+        assert_eq!(info["groupApp"]["viewId"], "list");
+        assert!(info["posting"]["destinationId"].is_null());
+    }
+    assert_eq!(page["messages"].as_array().unwrap().len(), 2);
+    db.run(move |s| {
+        let current = s.shared_app_targets(&worker)?;
+        assert_eq!(current["destinations"].as_array().unwrap().len(), 2);
+        s.declare_group_app(&worker, declaration())?;
+        assert_eq!(current, s.shared_app_targets(&worker)?);
+        s.declare_group_app(
+            &worker,
+            Some(("list".into(), "New".into(), "Shop together".into(), false)),
+        )?;
+        assert!(s.shared_app_targets(&worker)?["destinations"] == json!([]));
+        s.declare_group_app(&worker, declaration())?;
+        assert!(s.shared_app_targets(&worker)?["destinations"] == json!([]));
+        s.declare_group_app(&worker, None)?;
+        assert!(s.group_app_details(bot, None)?.is_none());
+        Ok(())
+    })
+    .await?;
+    Ok(())
+}

@@ -292,6 +292,8 @@ pub(crate) struct InitialBot {
     pub operator: String,
     pub allow_group: bool,
     pub allow_updates: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_app: Option<String>,
 }
 
 impl Access {
@@ -349,7 +351,7 @@ impl Hub {
         );
         let access = Access::read(&state.db, id)?;
         ensure!(bot.allow_group != access.all_groups(), Denied::Conflict);
-        if bot.allow_group || bot.allow_updates {
+        if bot.allow_group || bot.allow_updates || bot.group_app.is_some() {
             ensure!(
                 person == self.owner()
                     && state.db.query_row(
@@ -361,6 +363,23 @@ impl Hub {
             );
         }
         Ok(access)
+    }
+
+    pub(crate) fn commit_group_app(
+        &self,
+        archive: rusqlite::Transaction<'_>,
+        group: &str,
+        bot: &InitialBot,
+    ) -> Result<()> {
+        let state = self.state()?;
+        ensure!(!state.retired, Denied::BotUnavailable);
+        let access = self.reviewed_policy(&state, &archive, self.owner(), bot)?;
+        ensure!(
+            access.direct_messages && access.permits_group(true, group),
+            Denied::GroupBotAuthority
+        );
+        archive.commit()?;
+        Ok(())
     }
 
     // The account holds its store lock. SQLite cannot guarantee a cross-file

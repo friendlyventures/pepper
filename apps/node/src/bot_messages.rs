@@ -141,6 +141,8 @@ pub struct BotContact {
         skip_serializing_if = "Option::is_none"
     )]
     group_creation_version: Option<i64>,
+    #[serde(rename = "groupApp", skip_serializing_if = "Option::is_none")]
+    group_app: Option<serde_json::Value>,
 }
 
 impl Store {
@@ -330,6 +332,11 @@ impl Store {
                     profile_version,
                     group_creation,
                     group_creation_version: group_creation.and(row.get(8)?),
+                    group_app: if profile_version.is_some() && group_creation.is_some() {
+                        self.group_app_details(id, None)?
+                    } else {
+                        None
+                    },
                 }),
             });
         }

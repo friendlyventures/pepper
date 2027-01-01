@@ -474,3 +474,286 @@ fn group_ui_activity_is_private_until_tap_and_notices_follow_the_live_tab() -> R
     assert_eq!(count(&member, g)?, history);
     Ok(())
 }
+
+#[test]
+fn group_app_shared_tab_is_visible_without_posting_and_honors_revocation() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut host = Store::open(&root.path().join("creator"), Some("Creator"))?;
+    host.db.execute("INSERT INTO passkey VALUES(1,x'01')", [])?;
+    let mut member = Store::open(&root.path().join("second"), Some("Member"))?;
+    let (_hub, session) = test_group_bot(&mut host, root.path())?;
+    let bot = session.id;
+    pair(&host, &member)?;
+    let actor = member.account.id;
+    let g = &host.create_group(Some("Home"), &[actor])?;
+    join(&mut host, &mut member, g)?;
+    host.confirm_group_bot(g, bot, Uuid::new_v4())?;
+    let (grant, _) = host.posting_seat(g, bot)?.unwrap();
+    transfer(&host, &member, g)?;
+    let history = count(&member, g)?;
+    host.declare_group_app(
+        &session,
+        Some((
+            "shared".into(),
+            "List".into(),
+            "Shop together".into(),
+            false,
+        )),
+    )?;
+    let app = || host.group_app_details(bot, Some(grant)).map(|v| v.unwrap());
+    let setup = |enabled| -> Result<serde_json::Value> {
+        Ok(
+            json!({"requestId":Uuid::new_v4(),"group":g,"id":bot,"grant":grant,
+        "groupApp":app()?["revision"],"botAdditionRevision":host.bot_addition_revision(g)?,"enabled":enabled}),
+        )
+    };
+    let apply = |body| host.setup_group_app(from_value(body)?);
+    let grant_request = setup(true)?;
+    assert_eq!(app()?["enabled"], false);
+    assert!(host.ui_device_views(g)?.is_empty());
+    apply(grant_request.clone())?;
+    apply(grant_request.clone())?;
+    assert_eq!(app()?["enabled"], true);
+    let current = host.shared_app_targets(&session)?;
+    let dest = current["destinations"][0].as_str().unwrap();
+    assert!(dest.starts_with("cga_") && current.get("previous").is_none());
+    assert!(host.posting_seat(g, bot)?.unwrap().1.is_none());
+    let mut tab = json!({"surface":"tab","title":"List","fallback":"Shop","id":"shared",
+        "blocks":[{"type":"button","actionId":"add","label":"Add"}]});
+    let publish = |view: &serde_json::Value, notify| {
+        host.publish_ui(&session, &"a".repeat(64), dest, view, notify)
+    };
+    assert!(publish(&tab, true).is_err());
+    for (key, val) in [
+        ("id", json!("other")),
+        ("title", json!("Other")),
+        ("surface", json!("message")),
+        ("appOnly", json!(true)),
+    ] {
+        let mut changed = tab.clone();
+        changed[key] = val;
+        assert!(publish(&changed, false).is_err());
+    }
+    publish(&tab, false)?;
+    let view = host.ui_device_views(g)?.remove(0);
+    assert_eq!(view["approved"], true);
+    assert_eq!(view["canApprove"], false);
+    assert_eq!(view["groupAppRevision"], app()?["revision"]);
+    transfer(&host, &member, g)?;
+    let remote = member.ui_device_views(g)?.remove(0);
+    assert_eq!(remote["id"], view["id"]);
+    assert!(remote.get("groupAppRevision").is_none());
+    assert_eq!(remote["unread"], false);
+    let req = Uuid::new_v4();
+    let tap = from_value(
+        json!({"id":remote["id"],"revision":1,"actionId":"add","fields":{},"requestId":req}),
+    )?;
+    member.ui_remote_invoke(g, tap)?;
+    host.apply_group_batch(g, actor, exchange(&member, &host, g)?)?;
+    let frame = host.next_ui_action(bot)?.unwrap();
+    assert_eq!(frame["target"], dest);
+    assert_eq!(frame["destinationId"], dest);
+    assert_eq!(frame["viewId"], "shared");
+    let target = frame["actorGrant"].as_str().unwrap();
+    tab["surface"] = json!("message");
+    assert!(
+        host.publish_ui(&session, &"b".repeat(64), target, &tab, false)
+            .is_err()
+    );
+    tab["surface"] = json!("keyboard");
+    host.publish_ui(&session, &"b".repeat(64), target, &tab, false)?;
+    let disable = setup(false)?;
+    apply(disable.clone())?;
+    apply(disable)?;
+    assert!(apply(grant_request).is_err());
+    assert!(host.ui_device_views(g)?.is_empty());
+    assert!(host.next_ui_action(bot)?.is_none());
+    assert!(
+        host.publish_ui(&session, &"c".repeat(64), target, &tab, false)
+            .is_err()
+    );
+    transfer(&host, &member, g)?;
+    assert!(member.ui_device_views(g)?.is_empty());
+    assert_eq!(count(&member, g)?, history);
+    apply(setup(true)?)?;
+    assert_ne!(host.shared_app_targets(&session)?["destinations"][0], dest);
+    Ok(())
+}
+
+#[test]
+fn group_app_handover_binds_the_existing_tab_and_preserves_controls() -> Result<()> {
+    migrate_tab(false)?;
+    migrate_tab(true)
+}
+
+fn migrate_tab(instances: bool) -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut host = Store::open(&root.path().join("creator"), Some("Creator"))?;
+    host.db.execute("INSERT INTO passkey VALUES(1,x'01')", [])?;
+    let (_hub, session) = test_group_bot(&mut host, root.path())?;
+    let bot = session.id;
+    let phone = host.test_device()?;
+    let g = &host.create_group(Some("Home"), &[])?;
+    host.confirm_group_bot(g, bot, Uuid::new_v4())?;
+    let (grant, _) = host.posting_seat(g, bot)?.unwrap();
+    let previous = host.set_group_posting(g, bot, grant, true, None)?.unwrap();
+    let tab = json!({"surface":"tab","title":"List","id":"shared","fallback":"Shop",
+        "blocks":[{"type":"button","actionId":"add","label":"Add"}]});
+    host.publish_ui(&session, &"a".repeat(64), &previous, &tab, false)?;
+    let old = host.ui_device_views(g)?.remove(0);
+    assert_eq!(old["approved"], false);
+    host.declare_group_app(
+        &session,
+        Some((
+            "shared".into(),
+            if instances { "Lists" } else { "List" }.into(),
+            "Shop together".into(),
+            instances,
+        )),
+    )?;
+    let request = |host: &Store| -> Result<_> {
+        let app = host.group_app_details(bot, Some(grant))?.unwrap();
+        from_value(json!({"requestId":Uuid::new_v4(),"group":g,"id":bot,"grant":grant,
+        "groupApp":app["revision"],"botAdditionRevision":host.bot_addition_revision(g)?,"enabled":true})).map_err(Into::into)
+    };
+    let before = request(&host)?;
+    host.bot_ui_request(
+        &phone,
+        from_value(json!({"action":"approve","id":old["id"],"peer":g,"enabled":true}))?,
+    )?;
+    assert!(host.setup_group_app(before).is_err());
+    host.setup_group_app(request(&host)?)?;
+    let snapshot = host.shared_app_targets(&session)?;
+    let dest = snapshot["destinations"][0].as_str().unwrap();
+    assert_eq!(snapshot["previous"][dest], previous);
+    let views = host.ui_device_views(g)?;
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0]["approved"], true);
+    assert_eq!(views[0]["id"], old["id"]);
+    assert_eq!(views[0]["revision"], 2);
+    assert_eq!(views[0]["title"], "List");
+    assert!(
+        host.publish_ui(&session, &"b".repeat(64), &previous, &tab, false)
+            .is_err()
+    );
+    assert!(host.ui_invoke(g,host.account.id,from_value(json!({"id":old["id"],"revision":1,"requestId":Uuid::new_v4(),"actionId":"add","fields":{}}))?).is_err());
+    host.set_group_posting(g, bot, grant, false, Some(&previous))?;
+    assert!(host.shared_app_targets(&session)?.get("previous").is_none());
+    assert_eq!(host.ui_device_views(g)?.len(), 1);
+    host.publish_ui(&session, &"c".repeat(64), dest, &tab, false)?;
+    host.withdraw_ui(&session, &"d".repeat(64), dest, "tab", "shared")?;
+    assert!(host.ui_device_views(g)?.is_empty());
+    assert_eq!(
+        host.group_app_details(bot, Some(grant))?.unwrap()["enabled"],
+        instances
+    );
+    assert_eq!(
+        host.publish_ui(&session, &"e".repeat(64), dest, &tab, false)
+            .is_ok(),
+        instances
+    );
+    Ok(())
+}
+
+#[test]
+fn group_app_instances_keep_separate_identity_and_private_feedback() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut host = Store::open(&root.path().join("creator"), Some("Creator"))?;
+    host.db.execute("INSERT INTO passkey VALUES(1,x'01')", [])?;
+    let mut member = Store::open(&root.path().join("second"), Some("Member"))?;
+    let (_hub, session) = test_group_bot(&mut host, root.path())?;
+    let bot = session.id;
+    pair(&host, &member)?;
+    let actor = member.account.id;
+    let g = &host.create_group(Some("Home"), &[actor])?;
+    join(&mut host, &mut member, g)?;
+    host.confirm_group_bot(g, bot, Uuid::new_v4())?;
+    let (grant, _) = host.posting_seat(g, bot)?.unwrap();
+    transfer(&host, &member, g)?;
+    host.declare_group_app(
+        &session,
+        Some(("shared".into(), "List".into(), "Shop together".into(), true)),
+    )?;
+    let app = host.group_app_details(bot, Some(grant))?.unwrap();
+    assert_eq!(app["instances"], true);
+    host.setup_group_app(from_value(json!({"requestId":Uuid::new_v4(),"group":g,"id":bot,"grant":grant,
+        "groupApp":app["revision"],"botAdditionRevision":host.bot_addition_revision(g)?,"enabled":true}))?)?;
+    let current = host.shared_app_targets(&session)?;
+    let dest = current["destinations"][0].as_str().unwrap();
+    let mut tab = json!({"surface":"tab","title":"Store","fallback":"Shop","id":"shared",
+        "blocks":[{"type":"quickAdd","id":"find","field":"items","actionId":"add","allowCustom":true,
+        "placeholder":"Search or add","options":[{"label":"Milk","aliases":["whole milk"]}],"recent":["Oats"]}]});
+    host.publish_ui(&session, &"a".repeat(64), dest, &tab, false)?;
+    tab["id"] = json!("park");
+    tab["title"] = json!("Picnic");
+    assert!(
+        host.publish_ui(&session, &"b".repeat(64), dest, &tab, false)
+            .is_err()
+    );
+    tab["instanceOf"] = json!("shared");
+    host.publish_ui(&session, &"b".repeat(64), dest, &tab, false)?;
+    transfer(&host, &member, g)?;
+    assert_eq!(member.ui_device_views(g)?.len(), 2);
+    let child = member
+        .ui_device_views(g)?
+        .into_iter()
+        .find(|v| v["viewId"] == "park")
+        .unwrap();
+    assert_eq!(child["instanceOf"], "shared");
+    let req = Uuid::new_v4();
+    let tap = from_value(
+        json!({"id":child["id"],"revision":1,"actionId":"add","fields":{"items":"4 pears"},"requestId":req}),
+    )?;
+    member.ui_remote_invoke(g, tap)?;
+    host.apply_group_batch(g, actor, exchange(&member, &host, g)?)?;
+    member.ui_delivered(g, req)?;
+    let frame = host.next_ui_action(bot)?.unwrap();
+    assert_eq!(frame["viewId"], "park");
+    assert_eq!(frame["fields"], json!({"items":"4 pears"}));
+    let target = frame["actorGrant"].as_str().unwrap();
+    let mut feedback = json!({"id":"result","surface":"keyboard","feedbackOnly":true,
+        "title":"List","fallback":"Done","blocks":[{"type":"text","text":"Done"}],
+        "feedback":{"kind":"toast","text":"Done","requestId":req,"selectViewId":"missing"}});
+    assert!(
+        host.publish_ui(&session, &"c".repeat(64), target, &feedback, false)
+            .is_err()
+    );
+    feedback["feedback"]["selectViewId"] = json!("park");
+    host.publish_ui(&session, &"c".repeat(64), target, &feedback, false)?;
+    assert_eq!(host.ui_device_views(g)?.len(), 2);
+    assert!(
+        host.ui_device_views(g)?
+            .iter()
+            .all(|v| v.get("feedback").is_none())
+    );
+    transfer(&host, &member, g)?;
+    let views = member.ui_device_views(g)?;
+    assert_eq!(views.len(), 3);
+    let toast = views.iter().find(|v| v["feedbackOnly"] == true).unwrap();
+    assert_eq!(toast["feedback"]["selectViewId"], "park");
+    assert_eq!(toast["private"], true);
+    let mut legacy = to_value(member.group_summary(host.account.id, &hello(g))?)?;
+    legacy["Progress"]
+        .as_object_mut()
+        .unwrap()
+        .remove("ui_instances");
+    let (page, _) = host.group_batch(g, actor, from_value(legacy)?)?;
+    let downgraded = to_value(page)?;
+    let views = downgraded["ui"]["Snapshot"]["views"].as_array().unwrap();
+    assert_eq!(views.len(), 2);
+    for p in views {
+        assert_eq!(p["view"]["blocks"][0]["type"], "text");
+        assert!(p["view"].get("instanceOf").is_none());
+    }
+    host.db
+        .execute("UPDATE bot_ui_feedback SET expires=0", [])?;
+    transfer(&host, &member, g)?;
+    assert_eq!(member.ui_device_views(g)?.len(), 2);
+    host.withdraw_ui(&session, &"d".repeat(64), dest, "tab", "shared")?;
+    assert_eq!(host.shared_app_targets(&session)?, current);
+    assert_eq!(host.ui_device_views(g)?[0]["id"], child["id"]);
+    host.withdraw_ui(&session, &"e".repeat(64), dest, "tab", "park")?;
+    assert_eq!(host.shared_app_targets(&session)?, current);
+    assert!(host.ui_device_views(g)?.is_empty());
+    Ok(())
+}

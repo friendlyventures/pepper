@@ -117,9 +117,56 @@ impl Budget {
     }
 }
 
+fn submitted_line(v: &str) -> bool {
+    !v.is_empty() && v.trim() == v && v.len() <= 4096 && !v.chars().any(char::is_control)
+}
+
+fn quick_add(b: &Value) -> bool {
+    let line = |v: &Value| v.as_str().is_some_and(submitted_line);
+    only(
+        b,
+        &[
+            "type",
+            "id",
+            "field",
+            "actionId",
+            "placeholder",
+            "allowCustom",
+            "options",
+            "recent",
+        ],
+    ) && id(&b["id"])
+        && id(&b["field"])
+        && id(&b["actionId"])
+        && b["allowCustom"] == true
+        && label(&b["placeholder"])
+        && b["options"].as_array().is_some_and(|list| {
+            list.iter().all(|o| {
+                only(o, &["label", "aliases", "value", "detail"])
+                    && label(&o["label"])
+                    && line(&o["label"])
+                    && o.get("value").is_none_or(line)
+                    && o.get("detail").is_none_or(label)
+                    && o.get("aliases")
+                        .is_none_or(|a| a.as_array().is_some_and(|v| v.iter().all(label)))
+            })
+        })
+        && b["recent"]
+            .as_array()
+            .is_some_and(|list| list.iter().all(line))
+}
+
+pub(crate) fn requires_instances(view: &Value) -> bool {
+    view.get("instanceOf").is_some()
+        || view.get("feedbackOnly").is_some()
+        || view["blocks"][0]["type"] == "quickAdd"
+        || view["feedback"].get("selectViewId").is_some()
+}
+
 #[derive(Default)]
 struct Form<'a> {
     budget: Budget,
+    quick: Option<&'a Value>,
     cursor: i64,
     segments: HashSet<&'a str>,
     inside_segment: bool,
@@ -154,11 +201,24 @@ impl<'a> Form<'a> {
             let Some(key) = b["id"].as_str() else {
                 return false;
             };
-            if !id(&b["id"]) || !label(&b["label"]) || self.fields.insert(key, b).is_some() {
+            if self.quick.is_some_and(|q| q["field"] == key)
+                || !id(&b["id"])
+                || !label(&b["label"])
+                || self.fields.insert(key, b).is_some()
+            {
                 return false;
             }
         }
         match kind {
+            "quickAdd" => {
+                // Exact identity restricts the control to the first block of
+                // the tab. No menus, nested controls or second search fields.
+                self.quick.is_some_and(|first| std::ptr::eq(first, b))
+                    && (self.budget.stored || quick_add(b))
+                    && b["actionId"]
+                        .as_str()
+                        .is_some_and(|key| self.declared.insert(key))
+            }
             "segments" => {
                 let (Some(key), Some(options)) = (b["id"].as_str(), b["options"].as_array()) else {
                     return false;
@@ -273,6 +333,9 @@ impl<'a> Form<'a> {
                 let Some(key) = b["actionId"].as_str() else {
                     return false;
                 };
+                if self.quick.is_some_and(|q| q["actionId"] == key) {
+                    return false;
+                }
                 self.declared.insert(key);
                 if b["disabled"] != true {
                     self.actions.insert(key);
@@ -373,10 +436,33 @@ pub(crate) fn valid_ui_view(v: &Value) -> bool {
     only(
         v,
         &[
-            "id", "surface", "title", "fallback", "blocks", "open", "archive", "appOnly", "menu",
-            "feedback", "cursor",
+            "id",
+            "surface",
+            "title",
+            "fallback",
+            "blocks",
+            "open",
+            "archive",
+            "appOnly",
+            "menu",
+            "feedback",
+            "cursor",
+            "instanceOf",
+            "feedbackOnly",
         ],
     ) && view_key(&v["id"])
+        && v.get("feedbackOnly").is_none_or(|flag| {
+            flag == true
+                && v["surface"] == "keyboard"
+                && v.get("feedback").is_some()
+                && v.get("open").is_none()
+                && v.get("menu").is_none()
+                && v["blocks"]
+                    .as_array()
+                    .is_some_and(|list| list.len() == 1 && list[0]["type"] == "text")
+        })
+        && v.get("instanceOf")
+            .is_none_or(|key| v["surface"] == "tab" && view_key(key) && v["id"] != *key)
         && v.get("cursor").is_none_or(|c| {
             v["surface"] == "tab"
                 && c.as_i64()
@@ -397,7 +483,8 @@ pub(crate) fn valid_ui_view(v: &Value) -> bool {
 }
 
 fn valid_feedback(f: &Value) -> bool {
-    only(f, &["kind", "requestId", "text"])
+    only(f, &["kind", "requestId", "text", "selectViewId"])
+        && f.get("selectViewId").is_none_or(view_key)
         && matches!(f["kind"].as_str(), Some("toast" | "error" | "alert"))
         && label(&f["text"])
         && f["requestId"]
@@ -454,10 +541,25 @@ fn scopes(v: &Value, invoke: Option<&super::Invoke>) -> bool {
     let mut form = Form::default();
     form.budget.stored = invoke.is_some();
     form.cursor = v["cursor"].as_i64().unwrap_or_default();
+    if v["surface"] == "tab" && v["blocks"][0]["type"] == "quickAdd" {
+        form.quick = Some(&v["blocks"][0]);
+    }
     if !form.blocks(&v["blocks"], 1) {
         return false;
     }
-    let mut matched = invoke.is_none_or(|a| accepts(&form, a));
+    let mut matched = invoke.is_none_or(|a| {
+        if let Some(q) = form.quick
+            && q["actionId"] == a.action_id
+        {
+            return a.fields.len() == 1
+                && q["field"]
+                    .as_str()
+                    .and_then(|key| a.fields.get(key))
+                    .is_some_and(|s| submitted_line(s));
+        }
+        accepts(&form, a)
+    });
+    form.quick = None;
     let Some(menu) = v.get("menu") else {
         return matched;
     };

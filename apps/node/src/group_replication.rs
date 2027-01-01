@@ -89,6 +89,8 @@ pub(crate) enum Summary {
         ui_activity: bool,
         #[serde(default)]
         ui_tiles: bool,
+        #[serde(default)]
+        ui_instances: bool,
         // Signed edit records reject unknown fields. Only include the
         // optional alert when the recipient explicitly understands it.
         #[serde(default)]
@@ -418,6 +420,7 @@ impl Store {
             ui_apps: true,
             ui_activity: true,
             ui_tiles: true,
+            ui_instances: true,
             ui_app_only: if state == "joined" && !profiles.is_empty() && key_creator(g)? == peer {
                 Some(self.ui_version(g)?)
             } else {
@@ -469,6 +472,7 @@ impl Store {
             ui_apps,
             ui_activity,
             ui_tiles,
+            ui_instances,
             bot_edit_alerts,
             avatar,
             revision,
@@ -716,6 +720,7 @@ impl Store {
                 ui_apps,
                 ui_activity && ui_apps,
                 ui_tiles,
+                ui_instances && ui_apps,
             )?
         {
             if batch.posts.is_empty() && batch.avatar.is_none() && batch.bot_edits.is_empty() {

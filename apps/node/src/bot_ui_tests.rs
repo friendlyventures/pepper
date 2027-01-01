@@ -924,3 +924,44 @@ fn notices_are_scoped_to_a_live_tab_and_never_replace_its_revision() -> Result<(
     assert_eq!(store.ui_views(&peer, me)?.len(), 1);
     Ok(())
 }
+
+#[test]
+fn group_app_quick_add_is_first_and_submits_a_single_private_field() {
+    let quick = json!({"type":"quickAdd","id":"find","actionId":"add","field":"items",
+        "placeholder":"Search or add","allowCustom":true,"options":[{"label":"Milk","aliases":["whole milk"],"value":"Milk","detail":"Dairy"}],
+        "recent":["Bread"]});
+    let button = json!({"type":"button","actionId":"cancel","label":"Cancel"});
+    let view = json!({"id":"shared","surface":"tab","title":"Shop","fallback":"Shop","blocks":[quick,button]});
+    assert!(valid_ui_view(&view) && requires_instances(&view));
+    let mut action = Invoke {
+        id: "test".into(),
+        revision: 1,
+        action_id: "add".into(),
+        request_id: Uuid::new_v4(),
+        fields: BTreeMap::new(),
+    };
+    assert!(!valid_ui_action(&view, &action));
+    for item in ["", " ", "x\ny", " 2 kg"] {
+        action.fields.insert("items".into(), item.into());
+        assert!(!valid_ui_action(&view, &action));
+    }
+    action.fields.insert("items".into(), "2 kg apples".into());
+    assert!(valid_ui_action(&view, &action));
+    action.fields.insert("find".into(), "draft".into());
+    assert!(!valid_ui_action(&view, &action));
+    action.fields.remove("find");
+    action.action_id = "cancel".into();
+    assert!(!valid_ui_action(&view, &action));
+    action.fields.clear();
+    assert!(valid_ui_action(&view, &action));
+    for invalid in [
+        json!([button, quick]),
+        json!([quick, quick]),
+        json!([{"type":"section","label":"List","blocks":[quick]}]),
+        json!([quick,{"type":"button","actionId":"add","label":"Other"}]),
+    ] {
+        let mut clone = view.clone();
+        clone["blocks"] = invalid;
+        assert!(!valid_ui_view(&clone));
+    }
+}

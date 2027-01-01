@@ -83,7 +83,10 @@ impl AddBot {
         let policy = hub.access(bot.id)?;
         ensure!(policy.direct_messages, Denied::GroupBotAuthority);
         ensure!(
-            host || (policy.all_groups() && !bot.allow_group && !bot.allow_updates),
+            host || (policy.all_groups()
+                && !bot.allow_group
+                && !bot.allow_updates
+                && bot.group_app.is_none()),
             Denied::GroupBotAuthority
         );
         ensure!(
@@ -136,6 +139,7 @@ impl AddBot {
             );
             let tx = store.db.unchecked_transaction()?;
             let grant = store.install_group_bot(group, &profile)?;
+            store.install_shared_app(group, grant, bot)?;
             if bot.allow_updates {
                 store.install_group_posting(group, &profile, grant, true)?;
             }
@@ -157,6 +161,9 @@ impl AddBot {
             )?;
             hub.commit_group_addition(tx, store.account.id, group, grant, bot)
                 .map_err(stale)?;
+            if bot.group_app.is_some() {
+                hub.notify_bots();
+            }
         }
         Ok(json!({"ok":true,"botAccessRevision":store.group_bot_revision(group,store.account.id)?}))
     }
