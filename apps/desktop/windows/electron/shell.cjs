@@ -325,9 +325,9 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
     if (labeled) {
       const { response } = await dialog.showMessageBox(win, {
         message: `Open ${new URL(url).host}?`, detail: url,
-        buttons: ['Cancel', 'Open'], defaultId: 0, cancelId: 0,
+        buttons: ['Cancel', 'Open'], defaultId: 1, cancelId: 0,
       });
-      if (response !== 1) return;
+      if (response !== 1 || win.isDestroyed()) return;
     }
     return url;
   }

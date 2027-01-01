@@ -1,5 +1,10 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const confirmLink = require('./link-activation.cjs').linkActivation(window);
+function openLink(channel, value) {
+  const open = () => ipcRenderer.invoke(channel, value);
+  return typeof value === 'string' ? open() : confirmLink(open);
+}
 
 ipcRenderer.on('runtime:resume', () => window.dispatchEvent(new Event('pepper-resume')));
 if (process.platform === 'linux') ipcRenderer.on('picture:pan', (_event, type, x, y) => {
@@ -114,9 +119,9 @@ contextBridge.exposeInMainWorld('pepper', {
     pinMenu: (pinned, x, y, mutes) => ipcRenderer.invoke('shell:pin-menu', { pinned, x, y, mutes }),
     timesMenu: (visible, x, y) => ipcRenderer.invoke('shell:times-menu', { visible, x, y }),
     newsMenu: (x, y) => ipcRenderer.invoke('shell:news-menu', { x, y }),
-    openExternal: url => ipcRenderer.invoke('shell:open', url),
+    openExternal: url => openLink('shell:open', url),
     openInAppBrowser: url => navigator.userActivation.isActive
-      ? ipcRenderer.invoke('shell:browse', url) : Promise.reject(new Error('User action required')),
+      ? openLink('shell:browse', url) : Promise.reject(new Error('User action required')),
     onOpenURL(listener) {
       listeners.add(listener);
       for (const url of pending.splice(0)) listener(url);

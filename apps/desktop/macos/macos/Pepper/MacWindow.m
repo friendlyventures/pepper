@@ -672,6 +672,13 @@ RCT_EXPORT_METHOD(setUpdateBlocked:(BOOL)blocked) {
   [(id<MacPhotoPicking>)conversation.delegate setUpdateBlocked:blocked];
 }
 
+RCT_EXPORT_METHOD(confirmWebLink:(NSString *)title address:(NSString *)address
+                  resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
+  [PepperBrowser confirm:title address:address inWindow:conversation completion:^(BOOL confirmed) {
+    resolve(@(confirmed));
+  }];
+}
+
 RCT_EXPORT_METHOD(openInAppBrowser:(NSString *)url
                   resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
   if (![PepperBrowser open:url inWindow:conversation onClose:^{ resolve(@YES); }]) {

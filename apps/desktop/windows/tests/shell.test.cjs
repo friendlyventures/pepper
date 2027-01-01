@@ -136,6 +136,7 @@ test('a labeled link opens only the validated destination after native confirmat
       assert.equal(parent, win);
       assert.equal(options.message, 'Open example.org?');
       assert.equal(options.detail, 'https://example.org/path');
+      assert.equal(options.buttons[options.defaultId], 'Open');
       assert.equal(options.cancelId, 0);
       return { response };
     } },

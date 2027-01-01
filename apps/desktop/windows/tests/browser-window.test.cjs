@@ -17,6 +17,7 @@ test('untrusted frames, stale invocations and cancelled confirmations cannot ope
       prompts++;
       assert.equal(parent, win);
       assert.equal(options.message, 'Open example.org?');
+      assert.equal(options.buttons[options.defaultId], 'Open');
       assert.equal(options.cancelId, 0);
       return new Promise(resolve => { dismiss = () => resolve({ response: 0 }); });
     } },
@@ -29,6 +30,43 @@ test('untrusted frames, stale invocations and cancelled confirmations cannot ope
   dismiss();
   assert.equal(await pending, true); // No fallback to the system browser.
   assert.equal(prompts, 1);
+});
+
+test('holding a link key requires a fresh press in the native prompt, even after auto-repeat', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const target = new EventEmitter();
+  target.addEventListener = target.on;
+  const confirm = require('../electron/link-activation.cjs').linkActivation(target);
+  function key(type, code, repeat = false) {
+    let consumed = false;
+    target.emit(type, { isTrusted: true, key: code === 'Space' ? ' ' : code, code, repeat,
+      preventDefault() { consumed = true; }, stopImmediatePropagation() {} });
+    return consumed;
+  }
+  let prompts = 0;
+  const show = () => { prompts++; return true; };
+  assert.equal(key('keydown', 'Enter'), false);
+  const pending = confirm(show);
+  assert.equal(key('keydown', 'Enter', true), true);
+  assert.equal(prompts, 0);
+  key('keyup', 'Enter');
+  await pending;
+  assert.equal(prompts, 1);
+  assert.equal(key('keydown', 'Enter', true), true);
+
+  for (const reason of ['escape', 'blur', 'missing keyup']) {
+    assert.equal(key('keydown', 'Space'), false);
+    const cancelled = confirm(show);
+    if (reason === 'escape') assert.equal(key('keydown', 'Escape'), true);
+    if (reason === 'blur') target.emit('blur');
+    if (reason === 'missing keyup') t.mock.timers.tick(5000);
+    assert.equal(await cancelled, true); // Don't fall back to an external browser.
+    assert.equal(key('keydown', 'Space', true), true);
+    key('keyup', 'Space');
+    assert.equal(prompts, 1);
+  }
+  await confirm(show);
+  assert.equal(prompts, 2);
 });
 
 test('a web page cannot request app capabilities or redirect to a non-web destination', () => {
