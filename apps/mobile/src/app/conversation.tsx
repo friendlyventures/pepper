@@ -736,7 +736,7 @@ const MessageHistory = memo(function MessageHistory({
   const finishHighlight = useCallback(() => {
     highlight(current => current === highlighted ? undefined : current);
   }, [highlighted]);
-  const jump = useRef<{ timer?: ReturnType<typeof setTimeout>; attempts: number }>({ attempts: 0 });
+  const jump = useRef<{ timer?: ReturnType<typeof setTimeout> }>({});
   const goToOriginal = useCallback((item: MessageRef, instant = false, unread = false) => {
     setResumedVisit(notificationVisit);
     if (!jumpTo(item)) return false;
@@ -825,7 +825,6 @@ const MessageHistory = memo(function MessageHistory({
   useLayoutEffect(() => {
     if (destination === undefined || !highlighted || landed === highlighted || !availableWidth || !active) return;
     const pending = jump.current;
-    pending.attempts = 0;
     pending.timer = undefined;
     // Never blank a mounted transcript while waiting for scroll events.
     // A background arrival often fits at the live edge already. Position
@@ -851,12 +850,12 @@ const MessageHistory = memo(function MessageHistory({
       if (Date.now() - start > 2500) return finishHighlight();
       const bounds = viewport.current?.getBoundingClientRect();
       const box = landing.current?.getBoundingClientRect();
-      if (!pending.timer && bounds?.height && box?.height &&
-          (highlighted?.unread || (box.bottom > bounds.top && box.top < bounds.bottom - landingInset))) {
+      if (!pending.timer && bounds?.height && box?.height) {
+        const visible = box.bottom > bounds.top && box.top < bounds.bottom - landingInset;
         const y = box.top - bounds.top;
         still = previous !== undefined && Math.abs(previous - y) < 0.5 ? still + 1 : 0;
         previous = y;
-        if (still >= 2) {
+        if (still >= 2 && (highlighted?.instant || visible)) {
           // Variable-height rows and keyboard dismissal can move a cell
           // after its estimated scroll. Correct the measured center once
           // the real bubble is present. At either edge the list clamps.
@@ -868,7 +867,7 @@ const MessageHistory = memo(function MessageHistory({
             previous = undefined;
           } else {
             if (highlighted?.unread) return finishHighlight();
-            return setLanded(highlighted);
+            if (visible) return setLanded(highlighted);
           }
         }
       } else {
@@ -928,11 +927,14 @@ const MessageHistory = memo(function MessageHistory({
           }}
           ref={ref} inverted data={thread} keyboardDismissMode="interactive" keyboardShouldPersistTaps="always"
           onScrollToIndexFailed={({ index, averageItemLength }) => {
-            // Virtualized rows outside the measured window need an initial estimate.
-            if (jump.current.attempts++ >= 3) return finishHighlight();
+            // A cold list can need several batches before the target mounts.
+            // Retry until checkLanding's deadline, then let cleanup cancel the timer.
             ref.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
             jump.current.timer = setTimeout(() => {
               jump.current.timer = undefined;
+              // Once measurable, even an offscreen search hit can be centered
+              // directly. A new estimate would race that measured correction.
+              if (highlighted?.instant && landing.current?.getBoundingClientRect().height) return;
               ref.current?.scrollToIndex({ index, viewPosition, animated: animateJump });
             }, 120);
           }}
