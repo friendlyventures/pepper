@@ -187,14 +187,16 @@ For example, this delivery bot has one assigned reader.
 
 Wait for a `dm` that carries a `target`. Match its `senderId`, `target` and `owner` against the latest [accounts](#accounts) snapshot. A roster entry alone cannot start a conversation. The sender must have had this same grant when they sent the DM. If the event lacks a target, use the ordinary reply flow or skip it. Never guess a route.
 
+Parcel uses fictional tracking numbers in sample mode. Here the sender tries the standard delivery. Use `1Z8A3V620349274321` to simulate a weather delay. Both samples run without carrier requests.
+
 ```json
-{"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d952","kind":"dm","owner":false,"senderId":"user2","chatId":"chat2","messageId":"msg2","target":"cnp_91df7ac1025b438fa54a9eec51ba20ad","text":"DEMO123456"}
+{"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d952","kind":"dm","owner":false,"senderId":"user2","chatId":"chat2","messageId":"msg2","target":"cnp_91df7ac1025b438fa54a9eec51ba20ad","text":"1Z8A3V620349273456"}
 ```
 
 Publish a `message` view to that exact route, even for the host. Give each delivery an opaque view ID. Acknowledge the DM by event ID after receiving `published` or after persisting the exact pending publication for reliable retry. Keep updates scoped to the sender and route. Use the same view ID to update in place, a new request ID for each change and the original request ID for an identical retry.
 
 ```json
-{"type":"ui","target":"cnp_91df7ac1025b438fa54a9eec51ba20ad","requestId":"1a879d276b062cd6d9a943f7201ebf942eca69be993a2211cca4dcb860a17f95","notify":false,"view":{"id":"delivery.1","surface":"message","title":"On the way","fallback":"In transit","blocks":[{"type":"text","text":"In transit"},{"type":"button","label":"Stop tracking","actionId":"stop"}]}}
+{"type":"ui","target":"cnp_91df7ac1025b438fa54a9eec51ba20ad","requestId":"1a879d276b062cd6d9a943f7201ebf942eca69be993a2211cca4dcb860a17f95","notify":false,"view":{"id":"delivery.1","surface":"message","title":"On the way","fallback":"In transit","blocks":[{"type":"text","text":"UPS (sample) · •••• 3456"},{"type":"text","text":"In transit"},{"type":"button","label":"Stop tracking","actionId":"stop"}]}}
 ```
 
 Use `notify:true` for milestones. Mute and preview preferences apply. A preview may show the card’s `fallback`, so choose a short, non-sensitive summary of up to 256 UTF-8 bytes. Handle button [actions](#follow-a-tap) on the same personal route. Offer a way to stop further updates. To remove a live card, use `withdraw` with its `target`, `surface:"message"` and `viewId`.
