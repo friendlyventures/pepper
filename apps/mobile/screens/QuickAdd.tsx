@@ -28,6 +28,7 @@ function Entry({ bot, view, block }: Props & { block: Catalog }) {
   const height = desktop ? 34 : 44;
   const size = desktop ? 14 : 16;
   const disabled = entry.disabled;
+  const plus = { backgroundColor: disabled ? c.muted : c.onPrimary, borderRadius: 1 };
   // Some Android keyboards deliver both Enter down and up as submits.
   // Consume each draft once, even before React commits the cleared field.
   const draft = useRef(entry.text);
@@ -64,7 +65,10 @@ function Entry({ bot, view, block }: Props & { block: Catalog }) {
         focusable={!disabled} onPress={() => send()}
         style={({ pressed }) => ({ borderRadius: height / 2, minWidth: height, minHeight: height,
           alignItems: 'center', justifyContent: 'center', backgroundColor: disabled ? c.surface : c.primary, opacity: pressed ? 0.7 : 1 })}>
-        <Text style={{ color: disabled ? c.muted : c.onPrimary, fontSize: 22 }}>+</Text>
+        <View pointerEvents="none" style={{ width: 14, height: 14 }}>
+          <View style={[plus, { position: 'absolute', top: 6, width: 14, height: 2 }]} />
+          <View style={[plus, { position: 'absolute', left: 6, width: 2, height: 14 }]} />
+        </View>
       </Pressable>}
     </View>
     {entry.error ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>

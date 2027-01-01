@@ -534,7 +534,7 @@ const s = StyleSheet.create({
   tick: { fontSize: 11, fontWeight: '500' },
   track: { height: 7, borderRadius: 4 },
   input: { borderRadius: desktop ? 8 : 12, minHeight: desktop ? 32 : 44, borderWidth: 1,
-    fontSize: desktop ? 14 : 16, paddingHorizontal: 11, paddingVertical: desktop ? 5 : 9 },
+    fontSize: desktop ? 14 : 16, paddingHorizontal: 11, paddingVertical: desktop ? 6 : 9 },
   control: { borderWidth: StyleSheet.hairlineWidth, borderRadius: desktop ? 9 : 13, paddingVertical: desktop ? 7 : 10, minHeight: desktop ? 32 : 44,
     justifyContent: 'center', alignItems: 'center', paddingHorizontal: 10 },
   action: { textAlign: 'center', fontWeight: '600', fontSize: desktop ? 14 : 16 },

@@ -78,7 +78,7 @@ function Panel({ bot, title, sheetKey }: Props & { title: string; sheetKey: stri
         <Text accessibilityRole="header" style={{ color: c.text, fontSize: 17, fontWeight: '600' }}>{title}</Text>
         {prompt && <>
           <Text style={{ color: c.text, fontSize: 13 }}>{prompt.label}</Text>
-          <Field ref={field} accessibilityLabel={prompt.label} placeholder={prompt.placeholder ?? ''} value={draft}
+          <Field ref={field} style={{ paddingTop: 7 }} accessibilityLabel={prompt.label} placeholder={prompt.placeholder ?? ''} value={draft}
             autoFocus editable={!pending && !kit.waiting} maxLength={4096} onChangeText={kit.setDraft} submitBehavior="submit"
             onSubmitEditing={() => { if (!blocked) kit.submit(); }}/>
         </>}

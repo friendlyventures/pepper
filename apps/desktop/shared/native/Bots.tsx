@@ -112,7 +112,7 @@ export function ReviewOptions({ review, submit, disabled, c }: {
       <TextInput accessibilityLabel={field.label} placeholder={field.placeholder} placeholderTextColor={c.muted}
         value={review.nameDraft} editable={!disabled} onChangeText={review.setName} autoCorrect={false}
         returnKeyType="done" onSubmitEditing={() => { if (!review.nameError && !disabled) submit(); }}
-        style={{ color: c.text, paddingHorizontal: 10, borderColor: c.line, borderRadius: 10, borderWidth: 1, minHeight: 34 }} />
+        style={{ color: c.text, fontSize: 14, paddingHorizontal: 10, paddingVertical: 7, borderColor: c.line, borderRadius: 10, borderWidth: 1, minHeight: 34 }} />
       {!!review.nameError && <Text accessibilityRole="alert" style={{ color: c.error }}>{review.nameError}</Text>}
     </View>}
   </>;
