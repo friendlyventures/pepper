@@ -7,15 +7,19 @@
   const [voice, text] = modes.querySelectorAll('button');
   const command = demo.querySelector('.ha-command p');
   const note = demo.querySelector('.ha-note');
-  const [title, device, metric, detail] = demo.querySelector('[role=status]').children;
+  const [title, detail] = demo.querySelector('[role=status]').children;
   const actions = demo.querySelector('.ha-actions');
+  const replay = demo.querySelector('.ha-replay');
+  const request = command.textContent;
+  const reviewTitle = title.textContent;
+  const proposal = detail.textContent;
 
-  function reply(label, name = '', comparison = '', caption = '') {
+  function reply(label, description = '') {
     title.textContent = label;
-    device.textContent = name;
-    metric.textContent = comparison;
-    detail.textContent = caption;
+    detail.textContent = description;
     actions.replaceChildren();
+    actions.hidden = true;
+    replay.hidden = true;
   }
 
   function option(label, activate, primary = false) {
@@ -25,43 +29,44 @@
     if (primary) button.className = 'ha-primary';
     button.addEventListener('click', () => {
       activate();
-      // The reply has been replaced. Always focus a non-destructive choice.
-      actions.firstElementChild.focus({ preventScroll: true });
+      (actions.firstElementChild || replay).focus({ preventScroll: true });
     });
     actions.append(button);
+    actions.hidden = false;
   }
 
-  function cancel() {
-    reply('Cancelled', 'No changes made.');
-    option('Try again', start);
+  function finish(label, description) {
+    reply(label, description);
+    replay.hidden = false;
   }
 
-  function review(heater, name) {
-    const reading = [name, heater ? '68°F → 72°F' : 'On → Off', heater ? 'Heat set point' : ''];
-    reply(heater ? 'Set temperature?' : 'Turn off the light?', ...reading);
-    option('Cancel', cancel);
-    option(heater ? 'Set to 72°F' : 'Turn off', () => {
-      demo.dataset.haDone = heater ? 'heat' : 'light';
-      reply(heater ? 'Temperature set' : 'Light turned off', ...reading);
-      option('Try again', start);
-    }, true);
+  // This fictional fan has a reviewed shortcut for each specific state.
+  function fan(on) {
+    reply(on ? 'Laundry fan · On' : 'Laundry fan · Off');
+    option(on ? 'Turn off' : 'Turn on', () => fan(!on), true);
   }
 
   function start() {
-    const heater = voice.getAttribute('aria-pressed') === 'true';
-    delete demo.dataset.haDone;
-    note.hidden = !heater;
-    command.textContent = heater ? 'Set the living room heater to 72°F.' : 'Turn off the light.';
-    if (heater) {
-      review(true, 'Living room heater');
+    const speaker = voice.getAttribute('aria-pressed') === 'true';
+    note.hidden = !speaker;
+    demo.querySelector('.ha-shortcut').hidden = speaker;
+    command.textContent = speaker ? request : 'Is the laundry fan running?';
+    if (speaker) {
+      reply(reviewTitle, proposal);
+      option('Cancel', () => finish('Cancelled', 'No change was made.'));
+      option('Apply', () => finish('Current state', 'Studio speaker · Idle · character warm'), true);
     } else {
-      reply('Which light?');
-      option('Desk', () => review(false, 'Desk lamp'));
-      option('Kitchen', () => review(false, 'Kitchen light'));
-      option('Cancel', cancel);
+      fan(true);
     }
   }
 
+  replay.addEventListener('click', () => {
+    start();
+    actions.firstElementChild.focus({ preventScroll: true });
+  });
+  demo.addEventListener('keydown', event => {
+    if (event.repeat && event.key === 'Enter') event.preventDefault();
+  });
   for (const mode of [voice, text]) {
     mode.addEventListener('click', () => {
       if (mode.getAttribute('aria-pressed') === 'true') return;
@@ -71,5 +76,5 @@
     });
   }
   start();
-  modes.hidden = actions.hidden = false;
+  modes.hidden = false;
 })();

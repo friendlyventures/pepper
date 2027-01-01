@@ -339,10 +339,11 @@ ${frame({
 <li>Treat audio and transcripts as untrusted. Check permissions for every request, including follow-ups. Ask the owner to clarify ambiguous requests before taking action.</li>
 </ol>
 <aside>
-<p><a href="/bots#ha">Pepper Home</a> can understand follow-ups like “Turn it back on.” With memory enabled, each private chat between an owner and a bot keeps up to six verified results from the past 24 hours. These include status checks and the verified changes from partially successful requests.</p>
-<p>Send <code>/reset</code> to clear the context and disable controls tied to those results. Chat history and provider retention stay unchanged.</p>
-<p>Cloud transcription sends the current audio to the transcription provider. OpenAI or another selected model provider receives the current text or transcript. With memory enabled, the model may also receive action summaries (device type, count and outcome) and whether the last set of devices was used for lighting. Pepper Home doesn’t resend earlier audio or transcripts.</p>
-<p>With match sharing enabled, the model may also receive up to three relevant device display names, their types and supported actions for a targeted search. Exact entity IDs, state readings and the full inventory stay local. <a href="/privacy.html#pepper-home">Pepper Home privacy</a></p>
+<p><a href="/bots#ha">Pepper Home</a> discovers tools and input schemas through Home Assistant’s Model Context Protocol (MCP) server. The worker limits commands to authorized devices, tools and inputs. It rechecks state before acting and reads it back afterward. A device can change in between. If the result is unconfirmed, check the device before retrying.</p>
+<p>Start with read-only access. Changes normally require <strong>Review change → Apply</strong>. An unambiguous, routine request can run immediately only for a separately reviewed device and reversible action with shortcuts and memory enabled. New devices don’t inherit that permission.</p>
+<p>The selected model receives the owner’s message or voice transcript. Enable both <code>HOME_AI_SHARE_MATCHES</code> and <code>HOME_AGENT_CONTEXT</code> only with consent. Each request can expose up to three distinct matching devices across all lookup attempts, including names, areas, types, states, selected readings and permitted tool names, descriptions and input constraints.</p>
+<p>Tool data uses temporary references in place of Home Assistant identifiers. The worker keeps credentials, the full inventory and earlier audio out of model history. Anything the owner types or says can still reach the model.</p>
+<p>With <code>HOME_CONVERSATION=true</code>, the model can also see up to six recent turns from the last 24 hours of the owner’s private chat with this bot. These can include relevant messages, transcripts, replies, tool calls and results. Send <code>/reset</code> to clear context and disable earlier controls. Chat history and provider retention stay unchanged. <a href="/privacy.html#pepper-home">Pepper Home privacy</a></p>
 </aside>
 
 <h2 id="errors">Errors and retries</h2>

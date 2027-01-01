@@ -22,7 +22,6 @@
     linear-gradient(#36264f 0%, #945472 48%, #ff9371 80%);
 }
 #ha .ha-sky { position: absolute; inset: auto 0 0; width: 100%; z-index: -1 }
-#ha[data-ha-done="light"] .ha-lamp { fill: #361d3b }
 #ha .ha-device {
   margin-inline: auto;
   max-width: 382px;
@@ -67,16 +66,24 @@
   background: var(--soft);
   border-radius: 20px 20px 20px 4px;
 }
-#ha [role=status] { min-height: 129px }
+#ha [role=status] { min-height: 90px }
+#ha [role=status]:has(p:empty) { min-height: 30px }
+#ha .ha-shortcut:not([hidden]) {
+  min-height: 60px;
+  display: grid;
+  place-items: center;
+  padding-top: 8px;
+  font-size: 14px;
+  color: var(--quiet);
+  text-align: center;
+  text-wrap: balance;
+}
 #ha [role=status] strong { font-size: 19px; letter-spacing: -.03em }
-#ha [role=status] p:not(:empty) { font-size: 14px; margin-top: 10px }
-#ha [role=status] b { font-size: 28px; line-height: 1.4; letter-spacing: -.04em }
-#ha [role=status] small { display: block; color: var(--quiet) }
-#ha[data-ha-done] [role=status] strong { color: var(--accent) }
+#ha [role=status] p:not(:empty) { font-size: 15px; margin-top: 10px; white-space: pre-line }
+#ha .ha-replay { display: block; color: var(--accent); margin: 10px auto 0; padding-inline: 12px }
+#ha .ha-replay[hidden] { display: none }
 #ha .ha-actions:not([hidden]), #ha .ha-switch:not([hidden]) { display: flex; align-items: stretch }
 #ha .ha-actions { margin-top: 10px; gap: 7px; flex-wrap: wrap }
-#ha .ha-reply:has(button:nth-child(3)) [role=status] { min-height: 27px }
-#ha .ha-actions:has(button:nth-child(3)) { flex-direction: column }
 #ha button { min-height: 44px; font-size: 14px; font-weight: 550; text-underline-offset: 3px }
 #ha .ha-actions button {
   flex: 1 0 auto;
@@ -98,7 +105,6 @@
 #ha .ha-switch [aria-pressed=true] { background: #fff4e9; color: #361d3b }
 #ha .ha-switch button:focus-visible { outline: 3px solid #ffce80; outline-offset: 0 }
 @media (prefers-reduced-motion: no-preference) {
-  #ha .ha-lamp { transition: fill .4s }
   #ha .ha-switch button { transition: background-color .18s, color .18s }
 }
 @media (max-width: 760px) {
