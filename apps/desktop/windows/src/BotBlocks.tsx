@@ -137,8 +137,7 @@ function Article({ block, path, form }: {
 }) {
   const { title, description, image, source, url, featured } = block;
   const host = linkHost(url);
-  // Keep the copyable text out of both links. Selecting a headline, even
-  // across a line break, must never activate the external navigation.
+  const start = useRef<{ x: number; y: number; top: number; url?: string } | null>(null);
   const open = host && url ? () => void form.press(path, { type: 'link', label: title, url }) : undefined;
   const photo = image && <Picture raw={image} layout={featured ? 'lead' : 'thumb'} />;
   const picture = photo && (open ? <button type="button" role="link" className="bb-photo"
@@ -152,7 +151,29 @@ function Article({ block, path, form }: {
             {form.isNew(block.newSince) && <NewMark />}
             <span dir="auto" className="bb-byline">{source}</span>
           </div>
-          <strong dir="auto" className={featured ? 'bb-headline' : 'bb-story-title'}>{title}</strong>
+          <strong dir="auto" className={featured ? 'bb-headline' : 'bb-story-title'}
+            role={open ? 'link' : undefined} tabIndex={open && !form.blocked ? 0 : undefined}
+            aria-description={open ? host : undefined} aria-disabled={open ? form.blocked : undefined}
+            onPointerDown={event => {
+              start.current = open && !form.blocked && event.button === 0
+                ? { x: event.clientX, y: event.clientY, top: event.currentTarget.getBoundingClientRect().top, url } : null;
+            }}
+            onPointerCancel={() => { start.current = null; }}
+            onClick={event => {
+              // Preserve native range selection. Dragging, scrolling, or replacing
+              // an item during the gesture must not launch an article.
+              const press = start.current;
+              start.current = null;
+              if (event.detail && (!press || press.url !== url || window.getSelection()?.toString() ||
+                Math.abs(event.currentTarget.getBoundingClientRect().top - press.top) > 4 ||
+                Math.hypot(event.clientX - press.x, event.clientY - press.y) > 5)) return;
+              open?.();
+            }}
+            onKeyDown={event => {
+              if (!open || (event.key !== 'Enter' && event.key !== ' ')) return;
+              event.preventDefault();
+              if (!event.repeat) open();
+            }}>{title}</strong>
           {description && <span dir="auto" className="bb-summary">{description}</span>}
           {open && <button type="button" role="link" className="bb-story-link" dir="ltr" onClick={open}
             disabled={form.blocked} aria-busy={form.busy === path}>
