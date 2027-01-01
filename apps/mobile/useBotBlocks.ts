@@ -117,6 +117,28 @@ export function useBotSegments({ options }: Extract<BotBlock, { type: 'segments'
   return { panel, select, move };
 }
 
+// Filtering is a local presentation preference. Keep the original path for
+// validation, pending feedback and explicit confirmation of the exact button.
+export function useTileGrid(cells: BotBlock[], path: string) {
+  const [query, setQuery] = useState('');
+  const [list, setList] = useState(false);
+  const needle = query.trim().toLocaleLowerCase();
+  const visible = cells.flatMap((button, i) => {
+    if (button.type !== 'button' || !button.tile) return [];
+    const { label, tile } = button;
+    if (needle && !(label + ' ' + (tile.detail ?? '')).toLocaleLowerCase().includes(needle)) return [];
+    // A shared list can repaint between pointer down and up. Retire the
+    // control if a different action or item took over the same cell.
+    const key = JSON.stringify([i, button.actionId, label, tile.detail, tile.checked]);
+    return [{ button, path: path + '.' + i, key }];
+  });
+  return { visible, query, setQuery, list, setList };
+}
+
+export function isTileGrid(block: BotBlock): block is { type: 'grid'; browse?: string; blocks: Button[] } {
+  return block.type === 'grid' && block.blocks.every(child => child.type === 'button' && !!child.tile);
+}
+
 // A common zero line preserves comparisons for mixed gains and losses.
 // Normalize before subtraction, even for data near Number.MAX_VALUE.
 export function useBotChart({ values, labels }: Extract<BotBlock, { type: 'chart' }>) {

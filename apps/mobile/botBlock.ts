@@ -8,19 +8,22 @@ export type BotMenuItem =
   | { label: string; blocks: BotBlock[] };
 export type BotFeedback = { requestId: string; kind: 'toast' | 'error' | 'alert'; text: string };
 
+export type ActionTile = { icon?: string; image?: string; mask?: string; detail?: string; checked?: boolean };
+
 /** Only these inert values cross from a bot into a Pepper control. */
 export type BotBlock =
   | { type: 'article'; newSince?: number; title: string; source: string; url?: string; description?: string; image?: string; featured?: boolean }
   | { type: 'image'; image: string; alt: string }
   | { type: 'text'; newSince?: number; text: string; style?: 'title' | 'body' | 'caption' | 'success' | 'error' }
-  | { type: 'row' | 'stack' | 'grid'; blocks: BotBlock[] }
+  | { type: 'row' | 'stack'; blocks: BotBlock[] }
+  | { type: 'grid'; browse?: string; blocks: BotBlock[] }
   | { type: 'section'; label: string; blocks: BotBlock[]; collapsed?: boolean }
   | { type: 'segments'; id: string; options: { id: string; label: string; blocks: BotBlock[] }[] }
   | { type: 'divider' }
   | { type: 'metric'; label: string; value: string; detail?: string }
   | { type: 'chart'; label: string; values: number[]; labels?: string[] }
   | { type: 'progress'; label: string; value: number }
-  | { type: 'button'; label: string; actionId: string; style?: 'primary' | 'secondary' | 'destructive'; confirm?: string; disabled?: boolean }
+  | { type: 'button'; label: string; actionId: string; style?: 'primary' | 'secondary' | 'destructive'; confirm?: string; disabled?: boolean; tile?: ActionTile }
   | { type: 'link'; label: string; url: string }
   | { type: 'input'; id: string; label: string; placeholder?: string; value?: string; required?: boolean }
   | { type: 'choice'; id: string; label: string; options: { id: string; label: string }[]; value?: string }
@@ -76,6 +79,7 @@ function checkTree(value: unknown, cursor?: number, menu?: unknown[]) {
   const validMarker = (v: unknown) => v === undefined ||
     (typeof v === 'number' && Number.isSafeInteger(v) && v > 0 && cursor !== undefined && v <= cursor);
   const segments = new Set<string>();
+  const browsers = new Set<string>();
   const fields = new Set<string>();
   const actions = new Map<string, number>();
   let scope = 0;
@@ -118,7 +122,15 @@ function checkTree(value: unknown, cursor?: number, menu?: unknown[]) {
       case 'text':
         return only('text', 'style', 'newSince') && validMarker(item.newSince) && text(item.text, 4096) && (item.style === undefined ||
           (typeof item.style === 'string' && ['title', 'body', 'caption', 'success', 'error'].includes(item.style)));
-      case 'row': case 'stack': case 'grid':
+      case 'grid': {
+        if (item.browse !== undefined) {
+          if (!id(item.browse) || browsers.has(item.browse)) return false;
+          browsers.add(item.browse);
+        }
+        return only('blocks', 'browse') && list(item.blocks, depth + 1, section, readOnly) &&
+          (item.browse === undefined || (item.blocks as BotBlock[]).every(b => b.type === 'button' && b.tile));
+      }
+      case 'row': case 'stack':
         return only('blocks') && list(item.blocks, depth + 1, section, readOnly);
       case 'section':
         return only('blocks', 'label', 'collapsed') && label &&
@@ -147,7 +159,15 @@ function checkTree(value: unknown, cursor?: number, menu?: unknown[]) {
       case 'progress':
         return only('label', 'value') && label && typeof item.value === 'number' && item.value >= 0 && item.value <= 1;
       case 'button':
-        return !readOnly && only('label', 'actionId', 'style', 'confirm', 'disabled') && label && action(item.actionId) &&
+        return !readOnly && only('label', 'actionId', 'style', 'confirm', 'disabled', 'tile') && label && action(item.actionId) &&
+          (item.tile === undefined || (object(item.tile) &&
+            Object.keys(item.tile).every(k => ['icon', 'image', 'mask', 'detail', 'checked'].includes(k)) &&
+            (item.tile.mask === undefined || (item.tile.image === undefined && typeof item.tile.mask === 'string' &&
+              item.tile.mask.length === 768 && /^[A-Za-z0-9+/]+$/.test(item.tile.mask))) &&
+            (item.tile.checked === undefined || typeof item.tile.checked === 'boolean') &&
+            (item.tile.icon === undefined || text(item.tile.icon, 32)) &&
+            (item.tile.detail === undefined || text(item.tile.detail, 128)) &&
+            (item.tile.image === undefined || image(item.tile.image)))) &&
           (item.style === undefined || item.style === 'primary' || item.style === 'secondary' || item.style === 'destructive') &&
           (item.confirm === undefined || text(item.confirm)) && (item.disabled === undefined || typeof item.disabled === 'boolean');
       case 'link':

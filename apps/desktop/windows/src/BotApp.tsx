@@ -25,7 +25,7 @@ export function Surface({ bot, view }: Props & { view: BotView }) {
     {view.approved && <BotBlocks key={bot.key(view)} blocks={view.blocks}
       seenCursor={view.surface === 'tab' ? bot.kit.seenCursor : undefined}
       onLink={url => { void openWebLink({ confirm: url }).catch(() => setError('Couldn’t open link.')); }}
-      pending={app.pending === view.id} disabled={!!app.pending || !!(app.appOnly && app.loading)}
+      pending={app.pending === view.id} disabled={view.surface === 'tab' ? bot.kit.disabled : !!app.pending || !!(app.appOnly && app.loading)}
       onAction={view.surface === 'tab' ? bot.kit.invoke : (id, fields) => app.invoke(view, id, fields)} />}
     {error && <span role="alert">{error}</span>}
   </>;
