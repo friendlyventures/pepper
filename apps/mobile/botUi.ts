@@ -29,6 +29,8 @@ export type BotView = {
   canApprove: boolean;
   /** May be offered to a group creator. This flag alone never hides Chat. */
   supportsAppOnly?: boolean;
+  /** Creator may approve and activate this pending group tab atomically. */
+  directAppOnly?: boolean;
   /** Confirmed by the authenticated home node for this conversation. */
   appOnly?: boolean;
 };
@@ -55,6 +57,12 @@ export type BotConversation = {
   invoke: (view: BotView, actionId: string, fields?: Record<string, string>) => Promise<void>;
 };
 
+/** Only the group creator can choose an app or restore the current chat. */
+export function appOnlyOptions(bot: BotConversation): BotView[] {
+  const candidates = bot.appOnly ? [bot.appOnly] : [...bot.tabs, ...bot.approvals];
+  return candidates.filter(view => view.surface === 'tab' && !view.private && view.canApprove && view.supportsAppOnly);
+}
+
 export type BotUI = {
   focus: (peer: string) => () => void;
   forPeer: (peer: string) => BotConversation | undefined;
@@ -69,5 +77,6 @@ export type BotCommand = { peer: string } & (
   | { action: 'sync' }
   | { action: 'seen'; id: string; revision: number }
   | { action: 'approve' | 'appOnly'; id: string; enabled: boolean }
+  | { action: 'activateApp'; id: string; revision: number }
   | { action: 'invoke'; id: string; revision: number; requestId: string; actionId: string; fields: Record<string, string> }
 );
