@@ -59,9 +59,15 @@
       "not": {"enum": ["__proto__", "constructor", "prototype"]}
     },
     "uiLabel": {"type": "string", "maxLength": 256, "pattern": "\\S"},
+    "personalTarget": {
+      "description": "Sensitive current route from accounts. Recheck it before sending.",
+      "type": "string", "pattern": "^cnp_[0-9a-f]{32}$", "maxLength": 36
+    },
+    "uiSender": {"type": "string", "maxLength": 256, "pattern": "\\S"},
     "uiTarget": {
       "oneOf": [
         {"const": "owner"},
+        {"$ref": "#/$defs/personalTarget"},
         {"$ref": "#/$defs/destinationId"},
         {"type": "string", "pattern": "^cua_[a-zA-Z0-9_-]{43}$"}
       ]
@@ -356,7 +362,7 @@
         "capabilities": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Request ui.v1 for views. Add ui.apps.v1 for menus, embedded images, articles and feedback. Add ui.activity.v1 for notices, segments and read cursors. Request reactions, edit or delete independently on each connection. Check ready before use."
+          "description": "Request ui.v1 for views. Add ui.apps.v1 for menus, embedded images, articles and feedback. Add ui.activity.v1 for notices, segments and read cursors. Add ui.personal.v1 to all three for assigned local accounts. Request reactions, edit or delete independently on each connection. Check ready before use."
         }
       }
     },
@@ -405,6 +411,30 @@
       "properties": {
         "type": { "const": "delivered" },
         "eventId": { "$ref": "#/$defs/eventId" }
+      }
+    },
+    {
+      "type": "object",
+      "description": "Complete replacement snapshot after ready and on eligibility changes with ui.personal.v1. Do not acknowledge.",
+      "required": ["type", "accounts"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "accounts"},
+        "accounts": {
+          "type": "array", "uniqueItems": true, "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": ["senderId", "target", "owner"],
+            "additionalProperties": false,
+            "properties": {
+              "senderId": {"$ref": "#/$defs/uiSender"},
+              "target": {"$ref": "#/$defs/personalTarget"},
+              "owner": {"type": "boolean"}
+            }
+          },
+          "contains": {"properties": {"owner": {"const": true}}},
+          "minContains": 0, "maxContains": 1
+        }
       }
     },
     {
@@ -750,7 +780,9 @@
         "target": {"$ref": "#/$defs/uiTarget"},
         "surface": {"$ref": "#/$defs/uiSurface"},
         "viewId": {"$ref": "#/$defs/uiViewId"}
-      }
+      },
+      "if": {"properties": {"target": {"$ref": "#/$defs/personalTarget"}}},
+      "then": {"properties": {"surface": {"const": "tab"}}}
     },
     {
       "type": "object",
@@ -775,12 +807,16 @@
             "feedback": {"$ref": "#/$defs/uiFeedback"},
             "open": {"type": "boolean"},
             "archive": {"const": true},
-            "appOnly": {"const": true, "description": "Open this tab as an app for the owner or offer it to the group creator."}
+            "appOnly": {"const": true, "description": "Open this tab as an app for the addressed account or offer it to the group creator."}
           }
         },
         "notify": {"type": "boolean"}
       },
       "allOf": [
+        {
+          "if": {"properties": {"target": {"$ref": "#/$defs/personalTarget"}}},
+          "then": {"properties": {"view": {"properties": {"surface": {"const": "tab"}}, "not": {"anyOf": [{"required": ["open"]}, {"required": ["archive"]}]}}}}
+        },
         {
           "if": {"properties": {"view": {"anyOf": [{"required": ["menu"]}, {"required": ["cursor"]}]}}},
           "then": {"properties": {"view": {"properties": {"surface": {"const": "tab"}}}}}
@@ -793,7 +829,7 @@
       "if": {"properties": {"view": {"required": ["appOnly"]}}},
       "then": {
         "properties": {
-          "target": {"anyOf": [{"const": "owner"}, {"$ref": "#/$defs/destinationId"}]},
+          "target": {"anyOf": [{"const": "owner"}, {"$ref": "#/$defs/personalTarget"}, {"$ref": "#/$defs/destinationId"}]},
           "view": {
             "properties": {"surface": {"const": "tab"}},
             "not": {"anyOf": [{"required": ["archive"]}, {"required": ["open"]}]}
@@ -829,15 +865,20 @@
         "type": {"const": "event"},
         "kind": {"const": "seen"},
         "eventId": {"$ref": "#/$defs/eventId"},
-        "owner": {"const": true},
+        "owner": {"type": "boolean"},
+        "target": {"$ref": "#/$defs/personalTarget"},
+        "senderId": {"$ref": "#/$defs/uiSender"},
         "viewId": {"$ref": "#/$defs/uiViewId"},
         "revision": {"type": "integer", "minimum": 1},
         "seenCursor": {"$ref": "#/$defs/uiCursor"}
-      }
+      },
+      "if": {"anyOf": [{"required": ["target"]}, {"required": ["senderId"]}]},
+      "then": {"required": ["target", "senderId"]},
+      "else": {"properties": {"owner": {"const": true}}}
     },
     {
       "type": "object",
-      "required": ["type", "kind", "eventId", "owner", "senderId", "chatId", "viewId", "surface", "revision", "actionId", "fields", "actorGrant"],
+      "required": ["type", "kind", "eventId", "owner", "senderId", "chatId", "viewId", "surface", "revision", "actionId", "fields"],
       "additionalProperties": false,
       "properties": {
         "type": {"const": "event"},
@@ -846,7 +887,8 @@
         "requestId": {"$ref": "#/$defs/uiActionRequest"},
         "eventId": {"$ref": "#/$defs/eventId"},
         "owner": {"type": "boolean"},
-        "senderId": {"type": "string", "maxLength": 256, "pattern": "\\S"},
+        "senderId": {"$ref": "#/$defs/uiSender"},
+        "target": {"$ref": "#/$defs/personalTarget"},
         "chatId": {"type": "string", "maxLength": 256, "pattern": "\\S"},
         "viewId": {"$ref": "#/$defs/uiViewId"},
         "surface": {"$ref": "#/$defs/uiSurface"},
@@ -859,7 +901,13 @@
         },
         "actorGrant": {"type": "string", "pattern": "^cua_[a-zA-Z0-9_-]{43}$"},
         "destinationId": {"$ref": "#/$defs/destinationId"}
-      }
+      },
+      "if": {"required": ["target"]},
+      "then": {
+        "required": ["requestId"],
+        "not": {"anyOf": [{"required": ["actorGrant"]}, {"required": ["destinationId"]}]}
+      },
+      "else": {"required": ["actorGrant"]}
     }
   ]
 }

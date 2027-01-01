@@ -4,9 +4,11 @@ This page tracks changes to the bot protocol. For any connection, use [`ready.ca
 
 ## January 1, 2027
 
+Pepper Node 1.1.16 adds [personal apps](https://docs.peppermessenger.com/bots/v1/protocol.html#personal-apps). Negotiate `ui.personal.v1` with the other three UI capabilities for live `accounts` snapshots, direct actions and read events with account routes, and private tabs and notices. The host must enable **Personal apps** for additional local accounts.
+
 Workers can request [`ui.apps.v1` alongside `ui.v1`](https://docs.peppermessenger.com/bots/v1/protocol.md#menus-prompts-and-feedback) for tab menus, forms in sheets, single-field prompts, illustrated articles and inline JPEGs. Actions include a request ID so a worker can confirm a change or report a problem on the device that asked.
 
-Workers can also request [`ui.activity.v1`](https://docs.peppermessenger.com/bots/v1/protocol.md#tab-activity) to mark new items, switch between local views and notify a tab without writing a chat message. Only the owner’s direct tab can send a passive read event.
+Workers can also request [`ui.activity.v1`](https://docs.peppermessenger.com/bots/v1/protocol.md#tab-activity) to mark new items, switch between local views and notify a tab without writing a chat message. Without personal app negotiation, only the owner’s direct tab can send a passive read event.
 
 ## December 31, 2026
 

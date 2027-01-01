@@ -8,6 +8,12 @@ Teach Scout, a hiking bot, to answer a new question, collect reactions or post a
 unzip trail-guide.zip -d scout
 ```
 
+## Personal app example
+
+The ZIP contains chat examples. To try a private page instead, follow [Run the app](https://peppermessenger.com/bots/apps#run) with the unchanged Python helper from the ZIP. Use a dedicated bot and test accounts. Scout opens a Trails page for **every eligible account** and ignores unrelated messages.
+
+Try **Show detour** on one account. Open the same account on another device to see the detour, then check that a second account still sees the trail list. Stop Scout with Ctrl+C and run it with `--restore` before changing permissions. This removes its saved active demo tabs. For the wire exchange, see [Personal apps](https://docs.peppermessenger.com/bots/v1/protocol.html#personal-apps).
+
 ## Python
 
 From the folder containing `scout`, run the [tests](https://docs.peppermessenger.com/bots/v1/examples/python/test_bot.py) with Python 3.11 or later. You’ll need an [Iroh wheel](https://pypi.org/project/iroh/2.0.0/#files) for your platform. No token is needed.
