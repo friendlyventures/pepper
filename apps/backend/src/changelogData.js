@@ -1,6 +1,39 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-01', id: 'switcher-heart', builds: { linux: '1.1.17' },
+    changes: [
+      'Typing <3 and pressing Enter now sends a heart even while the chat switcher is closing.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'voice-waveforms',
+    builds: { ios: '1.1.18 · Internal TestFlight build 37', android: '1.1.18 · Google Play internal build 27', mac: '1.1.44', windows: '1.1.40', linux: '1.1.16' },
+    changes: [
+      'Drag across a voice message to find a phrase, pause and resume, or choose a playback speed up to 2×.',
+      'On desktop, you can switch to another app and keep listening.',
+      'Choose the microphone in an empty message field to record, pause and listen before sending.',
+      'Switching apps while recording stops the microphone and keeps the clip in your open chat for review.',
+      'On iOS 26 and macOS 26 or later, the speech bubble lets you read an on-device transcript when a compatible speech model is installed for your language.',
+      'Apple devices now keep the final fraction of a second that could go missing from a recording.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'bot-app-menus',
+    builds: { ios: '1.1.18 · Internal TestFlight build 37', android: '1.1.18 · Google Play internal build 27', mac: '1.1.44', windows: '1.1.40', linux: '1.1.16' },
+    changes: [
+      'With a compatible bot and Pepper Node 1.1.13 or later, use the three-dot menu in the app for more actions.',
+      'You can select text in an article without opening its link.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'bot-menu-support', builds: { node: '1.1.13' },
+    changes: [
+      'Bot apps can offer menus, illustrated articles and prompts.',
+      'Confirmations appear on the device that requested the action.',
+    ],
+  },
+  {
     date: '2027-01-01', id: 'direct-group-app',
     builds: { ios: 'App update · Internal TestFlight 1.1.17 (36)', android: 'App update · Google Play internal 1.1.17 (26)', mac: '1.1.43', windows: '1.1.39', linux: '1.1.15' },
     changes: [
