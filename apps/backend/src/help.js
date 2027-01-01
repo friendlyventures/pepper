@@ -14,7 +14,11 @@ export const privacy = `
 
 <h2 id="bots">Messages to bots</h2>
 <p>When you message a bot, its worker receives your message. If you enable voice for a bot on your node, the worker can receive recordings you send it directly. This is separate from sharing transcripts in chats.</p>
-<p>Check how the bot processes messages before sending sensitive information. Pepper Home can run locally. If you enable cloud transcription, the transcription provider receives your audio. If you use OpenAI or another model provider to interpret commands, it receives your text or transcript. For targeted searches, tool results may also include up to three relevant device display names, their types and supported actions. Entity IDs, state readings and the full device inventory stay local.</p>
+<p>Check how the bot processes messages before sending sensitive information.</p>
+<h3 id="pepper-home">Pepper Home</h3>
+<p>With follow-ups enabled, Pepper Home remembers up to six verified results from the past 24 hours. Each owner’s private chat with each bot has its own context. Send <code>/reset</code> to clear the context without deleting the chat.</p>
+<p>Pepper Home can run locally. If you enable cloud transcription, the transcription provider receives your audio. If you use OpenAI or another model provider to interpret commands, it receives your current text or transcript. With follow-ups enabled, it can also receive brief action summaries covering the device type, number of devices and outcome. Pepper Home doesn’t resend earlier audio or transcripts.</p>
+<p>For targeted searches, tool results can include the number of matches, device type and supported actions. If you enable match sharing, the model may also receive up to three relevant device display names, their types and supported actions. Exact entity IDs, state readings and the full device inventory stay local.</p>
 
 <h2>Voice and video calls</h2>
 <p>Letting a call ring or declining it doesn’t turn on your microphone or camera or send the caller your IP address for the call.</p>

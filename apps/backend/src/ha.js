@@ -32,9 +32,10 @@ const neighborhood = `<svg class="ha-sky" viewBox="0 0 600 240" fill="none" aria
 export const ha = `<section id="ha" aria-labelledby="ha-title">
   <div class="ha-about">
     <h2 id="ha-title">Warm up with <em>Pepper Home</em></h2>
-    <p>Send a voice memo or text. Pepper Home shows you the proposed change, waits for approval, then checks the result with Home Assistant.</p>
-    <p>Try the lights and heat in this simulation without a microphone or account. For real voice commands, use Pepper Node 1.1.18 or later and a compatible client.</p>
-    <p>Cloud services are optional. A transcription provider receives audio. A model provider receives text or transcripts. For targeted searches, it may also receive up to three relevant device display names, their types and supported actions. <a href="/privacy.html#bots">Privacy details →</a></p>
+    <p>Control your lights and heat by voice or text. With instant lighting enabled, “Turn off the kitchen light” can work right away. Use the button in the reply or say “Turn it back on.”</p>
+    <p>If several lights match, you choose which one. Pepper Home asks for confirmation before changing the temperature or operating a switch that doesn’t control a light.</p>
+    <p>The simulation needs no microphone or account. For voice commands, use Pepper Node 1.1.18 or later and a compatible client.</p>
+    <p>Cloud services are optional. <a href="/privacy.html#pepper-home">What gets shared? →</a></p>
     <a href="https://github.com/friendlyventures/pepper-home-assistant#install-it-yourself">Set up Pepper Home ↗</a><br>
     <a href="/bots/reference#voice">Handle a voice message →</a>
   </div>

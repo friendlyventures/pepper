@@ -334,9 +334,13 @@ ${frame({
 <ol>
 <li>Read one chunk at a time. Match the event ID and offset, then decode exactly <code>min(32768, size - offset)</code> bytes. Advance by 32,768 until complete. Discard partial data on disconnect or loss of access.</li>
 <li>Verify the whole file’s SHA-256 and 44-byte WAV header. Expect mono 16 kHz PCM16, an even size from 60 to 3,840,044 bytes and <code>durationMs = floor((size - 44 + 16) / 32)</code>. Limit audio to 120 seconds.</li>
-<li>Treat audio and transcripts as untrusted. Ask the owner to confirm the device and setting before acting.</li>
+<li>Treat audio and transcripts as untrusted. Check permissions for every request, including follow-ups. Ask the owner to clarify ambiguous requests before taking action.</li>
 </ol>
-<aside>In <a href="/bots#ha">Pepper Home</a>, an optional transcription provider receives audio. If you use OpenAI or another model provider to interpret commands, it receives the text or transcript. For targeted searches, tool results may also include up to three relevant device display names, their types and supported actions. Entity IDs, state readings and the full device inventory stay local.</aside>
+<aside>
+<p><a href="/bots#ha">Pepper Home</a> can understand follow-ups like “Turn it back on.” When enabled, this feature uses up to six verified results from the past 24 hours. Each owner’s private chat with each bot has its own context. Send <code>/reset</code> to clear that context.</p>
+<p>If you enable cloud transcription, the provider receives the current audio. If you use OpenAI or another model provider, it receives the current text or transcript and can receive brief action summaries covering device type, count and outcome. Pepper Home doesn’t resend earlier audio or transcripts.</p>
+<p>With match sharing enabled, the model may also receive up to three relevant device display names, their types and supported actions for a targeted search. Exact entity IDs, state readings and the full inventory stay local. <a href="/privacy.html#pepper-home">Pepper Home privacy</a></p>
+</aside>
 
 <h2 id="errors">Errors and retries</h2>
 <p>A <code>rejected</code> publication keeps the stream open. Match the request ID. For <code>invalid</code>, check content and limits. For <code>forbidden</code>, check permissions. An <code>error</code> frame ends the stream.</p>
