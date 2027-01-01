@@ -46,6 +46,10 @@ CREATE TABLE IF NOT EXISTS bot_ui_feedback(
  event TEXT PRIMARY KEY REFERENCES bot_ui_actions(event) ON DELETE CASCADE,
  view TEXT NOT NULL,revision INTEGER NOT NULL,expires INTEGER NOT NULL,UNIQUE(view,revision)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS bot_ui_live_feedback(
+ id TEXT PRIMARY KEY REFERENCES bot_ui_views(id) ON DELETE CASCADE,
+ event TEXT NOT NULL REFERENCES bot_ui_feedback(event) ON DELETE CASCADE,body TEXT NOT NULL
+) STRICT;
 CREATE TRIGGER IF NOT EXISTS erase_bot_ui AFTER INSERT ON retirement BEGIN
  DELETE FROM bot_ui_actions;
  DELETE FROM bot_ui_archive;
@@ -303,7 +307,16 @@ impl Store {
             ensure!(expected == payload, Denied::Conflict);
             return Ok(rev);
         }
-        let body = serde_json::to_string(view)?;
+        let body = if view.get("feedback").is_some() {
+            let mut durable = view.clone();
+            durable
+                .as_object_mut()
+                .ok_or(Denied::Invalid)?
+                .remove("feedback");
+            serde_json::to_string(&durable)?
+        } else {
+            serde_json::to_string(view)?
+        };
         let surface = view["surface"].as_str().ok_or(Denied::Invalid)?;
         let key = view["id"].as_str().ok_or(Denied::Invalid)?;
         let existing=tx.query_row(
@@ -394,6 +407,16 @@ impl Store {
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                body=excluded.body,revision=excluded.revision,notify=excluded.notify,updated=excluded.updated",
                params![id,bot.to_string(),live.peer,who,surface,key,body,revision,stamp/1000,live.scope,live.member,dest,notify,stamp])?;
+            if let Some(feedback) = view.get("feedback") {
+                // A refresh may overtake the confirmation before a paired client
+                // reads this page. Preserve just the latest until its original
+                // deadline. Withdrawal cascades without reopening the action.
+                tx.execute(
+                    "INSERT OR REPLACE INTO bot_ui_live_feedback
+                     SELECT view,event,? FROM bot_ui_feedback WHERE view=? AND revision=?",
+                    params![serde_json::to_string(feedback)?, id, revision],
+                )?;
+            }
             if surface == "keyboard" {
                 tx.execute("DELETE FROM bot_ui_keyboard_requests WHERE id=?", [&id])?;
                 if open {
@@ -463,11 +486,13 @@ impl Store {
 
     pub(crate) fn ui_views(&self, peer: &str, actor: EndpointId) -> Result<Vec<Value>> {
         let mut query = self.db.prepare(
-            "SELECT id,bot,actor,body,revision,created,scope,member,destination,notify,updated
-             FROM bot_ui_views WHERE peer=? AND (actor='' OR actor=?)
+            "SELECT id,bot,actor,body,revision,created,scope,member,destination,notify,updated,
+             (SELECT f.body FROM bot_ui_live_feedback f JOIN bot_ui_feedback r USING(event)
+              WHERE f.id=bot_ui_views.id AND r.expires>?3)
+             FROM bot_ui_views WHERE peer=?1 AND (actor='' OR actor=?2)
              ORDER BY surface='message',rowid DESC",
         )?;
-        let mut rows = query.query(params![peer, actor.to_string()])?;
+        let mut rows = query.query(params![peer, actor.to_string(), now()])?;
         let mut result = vec![];
         let mut bytes = 2;
         let mut destinations = BTreeMap::new();
@@ -489,12 +514,12 @@ impl Store {
             {
                 continue;
             }
-            let mut v: Value = serde_json::from_str(&row.get::<_, String>(3)?)?;
-            if v.get("feedback").is_some() && !self.db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM bot_ui_feedback WHERE view=? AND revision=? AND expires>?)",
-                params![row.get::<_,String>(0)?,row.get::<_,i64>(4)?,now()],
-                |r|r.get::<_,bool>(0))? {
-                v.as_object_mut().ok_or(Denied::Invalid)?.remove("feedback");
+            let body: String = row.get(3)?;
+            let mut v: Value = serde_json::from_str(&body)?;
+            if let Some(feedback) = row.get::<_, Option<String>>(11)?
+                && body.len() + feedback.len() + r#","feedback":"#.len() <= 48 * 1024
+            {
+                v["feedback"] = serde_json::from_str(&feedback)?;
             }
             if v["appOnly"] == true {
                 v["supportsAppOnly"] = json!(true);

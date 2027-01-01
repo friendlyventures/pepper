@@ -303,3 +303,43 @@ fn archived_card_owns_one_fallback_and_cannot_resurrect_after_deletion() -> Resu
     assert!(store.sync(0)?.messages.is_empty());
     Ok(())
 }
+
+#[test]
+fn feedback_survives_a_silent_refresh_but_cannot_be_replayed_or_renewed() -> Result<()> {
+    let (_root, store, _hub, session) = fixture()?;
+    let peer = session.id.to_string();
+    let me = store.account.id;
+    let mut tab = sample();
+    tab["surface"] = json!("tab");
+    let publish = |k: &str, v: &Value| store.publish_ui(&session, &k.repeat(64), "owner", v, false);
+    publish("a", &tab)?;
+    let action = vote(&store.ui_views(&peer, me)?[0]);
+    store.ui_invoke(&peer, me, action.clone())?;
+    let frame = store.next_ui_action(session.id)?.unwrap();
+    assert_eq!(frame["requestId"], json!(action.request_id));
+    store.ack_ui_action(&session, serde_json::from_value(frame["eventId"].clone())?)?;
+    let mut confirmed = tab.clone();
+    confirmed["feedback"] = json!({"kind":"toast","text":"Recorded","requestId":Uuid::new_v4()});
+    assert!(publish("b", &confirmed).is_err());
+    confirmed["feedback"]["requestId"] = frame["requestId"].clone();
+    assert_eq!(publish("b", &confirmed)?, 2);
+    assert!(publish("c", &confirmed).is_err());
+    tab["title"] = json!("Refreshed");
+    assert_eq!(publish("c", &tab)?, 3);
+    let latest = store.ui_views(&peer, me)?.remove(0);
+    assert_eq!(latest["title"], "Refreshed");
+    assert_eq!(latest["feedback"], confirmed["feedback"]);
+    let expired = vote(&latest);
+    store.ui_invoke(&peer, me, expired.clone())?;
+    store
+        .db
+        .execute("UPDATE bot_ui_feedback SET expires=0", [])?;
+    store
+        .db
+        .execute("UPDATE bot_ui_actions SET created=created-61000", [])?;
+    assert_eq!(publish("b", &confirmed)?, 2);
+    assert!(store.ui_views(&peer, me)?[0].get("feedback").is_none());
+    confirmed["feedback"]["requestId"] = json!(expired.request_id);
+    assert!(publish("d", &confirmed).is_err());
+    Ok(())
+}
