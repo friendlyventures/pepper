@@ -6,6 +6,8 @@ The [Mac download](https://peppermessenger.com/download) is a universal ZIP for 
 
 - Right-click a link or its preview and choose Copy link to copy the address without opening it.
 - If the message also contains text, choose Copy text for the whole message.
+- After you message a supported bot, follow updates on a single card right in the chat.
+- Search illustrated items in bot apps that offer a grid.
 
 ## Pepper 1.1.50 beta
 
