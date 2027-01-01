@@ -49,6 +49,12 @@ CREATE TABLE IF NOT EXISTS group_posts(
  author TEXT NOT NULL, operation TEXT NOT NULL, digest BLOB NOT NULL, wire BLOB NOT NULL, clock INTEGER NOT NULL,
  PRIMARY KEY(group_id,grant,seq), UNIQUE(group_id,author,operation)
 ) STRICT;
+-- A signed extension to a legacy scalar reaction, never a replacement post.
+CREATE TABLE IF NOT EXISTS group_reaction_sets(
+ group_id TEXT NOT NULL, author TEXT NOT NULL, operation TEXT NOT NULL, signed TEXT NOT NULL,
+ PRIMARY KEY(group_id,author,operation),
+ FOREIGN KEY(group_id,author,operation) REFERENCES group_posts(group_id,author,operation) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS group_messages(
  cursor INTEGER PRIMARY KEY AUTOINCREMENT, group_id TEXT NOT NULL, sender TEXT NOT NULL,
  id TEXT NOT NULL UNIQUE, operation TEXT NOT NULL, created INTEGER NOT NULL, body TEXT NOT NULL,
@@ -71,6 +77,16 @@ CREATE TABLE IF NOT EXISTS group_payloads(
  FOREIGN KEY(group_id,grant,seq) REFERENCES group_posts ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX IF NOT EXISTS group_payload_target ON group_payloads(group_id,sender,id);
+-- A legacy chain can retain scalar reactions that only their own author
+-- signed. Always purge the detachable extras on global deletion, including
+-- an upsert after a private hide or a deletion made by an older binary.
+CREATE TRIGGER IF NOT EXISTS erase_reaction_sets BEFORE INSERT ON group_deletions
+ WHEN NEW.proof IS NOT NULL BEGIN
+ DELETE FROM group_reaction_sets WHERE (group_id,author,operation) IN (
+   SELECT p.group_id,p.author,p.operation FROM group_payloads i JOIN group_posts p USING(group_id,grant,seq)
+   WHERE i.group_id=NEW.group_id AND i.sender=NEW.sender AND i.id=NEW.id
+ );
+END;
 -- Index archives from before detachable payloads once. New posts are
 -- indexed in the same transaction as the stream append.
 CREATE TABLE IF NOT EXISTS group_payload_migration(done INTEGER PRIMARY KEY) STRICT;

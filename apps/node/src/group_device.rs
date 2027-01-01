@@ -97,6 +97,10 @@ pub(crate) enum Action {
         target: Target,
         #[serde(deserialize_with = "Option::deserialize")]
         emoji: Option<String>,
+        #[serde(default, deserialize_with = "super::reactions::present")]
+        selected: Option<bool>,
+        #[serde(default, deserialize_with = "super::reactions::present")]
+        request_id: Option<Uuid>,
     },
     Preview {
         group: String,
@@ -885,8 +889,19 @@ impl Store {
                 id,
                 emoji,
                 target,
+                selected,
+                request_id,
             } => {
-                self.group_reaction(&group, MessageRef { sender, id }, emoji, target)?;
+                return self.select_group_reaction(
+                    &group,
+                    MessageRef { sender, id },
+                    emoji,
+                    target,
+                    super::reactions::Selection {
+                        selected,
+                        request: request_id,
+                    },
+                );
             }
             Action::Preview { group, id, preview } => self.group_preview(&group, id, preview)?,
             Action::Image {

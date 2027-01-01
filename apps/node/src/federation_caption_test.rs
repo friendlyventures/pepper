@@ -30,10 +30,9 @@ async fn legacy_peer_can_receive_photo_reactions_while_caption_waits_for_upgrade
         .id;
     reader.receive(a, &author.pending(b)?.unwrap())?;
     author.delivered(id)?;
-    reader.device_activity(
-        "/v1/activity",
-        json!({"peer":a,"reaction":{"sender":a,"id":id,"emoji":"🔥"}}),
-    )?;
+    let add = |emoji: &str| json!({"peer":a,"reaction":{"sender":a,"id":id,"emoji":emoji,"requestId":Uuid::new_v4(),"selected":true}});
+    reader.device_activity("/v1/activity", add("❤️"))?;
+    reader.device_activity("/v1/activity", add("🔥"))?;
     reader.device_activity(
         "/v1/activity",
         json!({"peer":a,"reaction":{"sender":a,"id":id,"target":"caption","emoji":"👍"}}),
@@ -68,12 +67,34 @@ async fn legacy_peer_can_receive_photo_reactions_while_caption_waits_for_upgrade
         let message = latest().await?;
         assert_eq!(message["reactions"]["theirs"], "🔥");
         assert!(message.get("captionReactions").is_none());
+        assert!(message["reactions"].get("theirsAll").is_none());
         dst.set_alpns(vec![CAPTION_ACTIVITY.to_vec(), GROUP_CAPTIONS.to_vec()]);
         probe.check(vec![a], Capability::CaptionReactions).await?;
         send(ActivityQueue::Captions).await?;
         let message = latest().await?;
         assert_eq!(message["reactions"]["theirs"], "🔥");
         assert_eq!(message["captionReactions"]["theirs"], "👍");
+        // After the peer updates, the next edit repairs the entire set and
+        // photo and caption remain independent even on the same connection.
+        dst.set_alpns(peer_alpns(PEER_PROTOCOLS));
+        let photo = add("🎉");
+        let mut caption = add("💯");
+        caption["reaction"]["target"] = json!("caption");
+        reader
+            .run(move |s| {
+                s.device_activity("/v1/activity", photo)?;
+                s.device_activity("/v1/activity", caption)?;
+                Ok(())
+            })
+            .await?;
+        send(ActivityQueue::Standard).await?;
+        send(ActivityQueue::Captions).await?;
+        let message = latest().await?;
+        assert_eq!(message["reactions"]["theirsAll"], json!(["❤️", "🔥", "🎉"]));
+        assert_eq!(
+            message["captionReactions"]["theirsAll"],
+            json!(["👍", "💯"])
+        );
         assert!(
             reader
                 .run(|s| s.waiting_caption_reactions())

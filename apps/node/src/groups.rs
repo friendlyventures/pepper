@@ -4,7 +4,7 @@ use super::{
     Denied, Mention, MessageRef, Store, digest, images, now, push, valid_body,
     valid_display_name as valid_name,
 };
-use crate::protocol::group_v2::{CARD_IMAGE, MENTIONS, POST, ROSTER, SIGNAL};
+use crate::protocol::group_v2::{CARD_IMAGE, MENTIONS, POST, REACTION_SET, ROSTER, SIGNAL};
 use anyhow::{Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use iroh::{EndpointId, SecretKey, Signature};
@@ -64,6 +64,15 @@ struct CardImage {
 struct PostMentions {
     post: Hash,
     spans: Vec<Mention>,
+}
+
+// The scalar reaction remains in the signed chain. This optional annotation
+// is bound to that exact post and must be signed by the same participant.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReactionSet {
+    post: Hash,
+    all: Vec<String>,
 }
 
 const PAGE_SIZE: usize = 50;
@@ -1037,6 +1046,18 @@ impl Store {
         photo: Option<Photo>,
         kind: Kind,
     ) -> Result<()> {
+        self.author_with_reactions(g, operation, text, reply, photo, (kind, None))
+    }
+
+    fn author_with_reactions(
+        &self,
+        g: &str,
+        operation: Uuid,
+        text: (String, Vec<Mention>),
+        reply: Option<MessageRef>,
+        photo: Option<Photo>,
+        (kind, emojis): (Kind, Option<Vec<String>>),
+    ) -> Result<()> {
         let tx = &self.db;
         let author = self.account.id;
         let (revision, roster, grant, clock) = tx.query_row(
@@ -1131,7 +1152,25 @@ impl Store {
                 },
             )?)
         };
-        self.append_post(g, &signed, thumbnail.as_ref(), mentions.as_ref())?;
+        let reactions = emojis
+            .map(|all| {
+                Signed::new(
+                    &self.key,
+                    REACTION_SET,
+                    ReactionSet {
+                        post: digest(&serde_json::to_vec(&signed)?),
+                        all,
+                    },
+                )
+            })
+            .transpose()?;
+        self.append_post(
+            g,
+            &signed,
+            thumbnail.as_ref(),
+            mentions.as_ref(),
+            reactions.as_ref(),
+        )?;
         Ok(())
     }
     #[cfg(test)]
@@ -1178,6 +1217,7 @@ impl Store {
         signed: &Signed<Post>,
         thumbnail: Option<&Signed<CardImage>>,
         mentions: Option<&Signed<PostMentions>>,
+        reactions: Option<&Signed<ReactionSet>>,
     ) -> Result<bool> {
         let db = &self.db;
         let p = &signed.data;
@@ -1197,6 +1237,14 @@ impl Store {
             );
             image.verify(p.author, CARD_IMAGE)?;
             image.data.image.validate()?;
+        }
+        if let Some(set) = reactions {
+            let Kind::Change(Change::Reaction { emoji, .. }) = &p.kind else {
+                bail!(Denied::Invalid)
+            };
+            ensure!(set.data.post == digest(&wire), Denied::Invalid);
+            super::reactions::validate(&set.data.all, emoji.as_deref())?;
+            set.verify(p.author, REACTION_SET)?;
         }
         let last = tip(db, g, p.grant)?;
         if p.sequence <= last.sequence {
@@ -1315,6 +1363,22 @@ impl Store {
                 p.clock
             ],
         )?;
+        if let Some(set) = reactions
+            && !redacted
+            && (!hidden
+                || deletion::proofs(db, g, p.target().ok_or(Denied::Invalid)?)?
+                    .is_none_or(|proofs| proofs.is_empty()))
+        {
+            db.execute(
+                "INSERT INTO group_reaction_sets VALUES(?,?,?,?)",
+                params![
+                    g,
+                    sender,
+                    p.operation.to_string(),
+                    serde_json::to_string(set)?
+                ],
+            )?;
+        }
         if let Some(m) = mentions
             && !redacted
         {
@@ -1359,7 +1423,14 @@ impl Store {
         if let Kind::Delete { .. } = &p.kind {
             self.accept_delete(g, signed)?;
         } else if let Kind::Change(change) = &p.kind {
-            change.apply(self, g, p, live.then_some(self.account.id), thumbnail)?;
+            change.apply(
+                self,
+                g,
+                p,
+                live.then_some(self.account.id),
+                thumbnail,
+                reactions,
+            )?;
         } else if p.kind == Kind::Rename {
             ensure!(valid_name(&p.body) && p.photo.is_none() && p.reply.is_none());
             db.execute("UPDATE group_chats SET title=?,rename_clock=?,rename_author=? WHERE id=? AND (rename_clock,rename_author)<(?,?)",params![p.body,p.clock,sender,g,p.clock,sender])?;

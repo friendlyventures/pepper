@@ -657,7 +657,9 @@ Request `reactions` in `auth.capabilities` on every connection. Seeing it in `re
 
 An addition has a null `previousEmoji`. A change includes both emoji. A removal has a null `emoji`. Preserve modifiers. When present, `requestId` identifies the bot's original send.
 
-Save each change once per `eventId`. To track the current reaction, set or clear the value for `(chatId, messageId, senderId)`. Send `ack` and wait for `acked`, including for duplicates. A reply to a reaction returns `forbidden`.
+Save each change once per `eventId`. Keep a set of emoji for each `(chatId, messageId, senderId)`. Remove `previousEmoji` if present and add `emoji` if present. From Pepper Node 1.1.22, one person can keep up to eight reactions on a message. Adding 🎉 after ❤️ leaves both in the set. Removing ❤️ leaves 🎉. Older nodes can report just the latest reaction.
+
+Send `ack` and wait for `acked`, including for duplicates. A reply to a reaction returns `forbidden`.
 
 Reactions have their own bounded queue. Deletion, expiry, access changes or a full queue can cause gaps. Treat feedback as recent activity. Counts can be incomplete.
 

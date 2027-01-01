@@ -4,6 +4,8 @@ This page tracks changes to the bot protocol. For any connection, use [`ready.ca
 
 ## January 1, 2027
 
+Pepper Node 1.1.22 supports multiple reactions per person. Workers subscribed to [reaction feedback](https://docs.peppermessenger.com/bots/v1/protocol.md#reaction-feedback) receive changes in the existing event format. Track additions and removals by emoji, so adding a second reaction keeps the first.
+
 Pepper Node 1.1.21 adds [shared tab alerts](https://docs.peppermessenger.com/bots/v1/protocol.md#shared-tab-alerts). Negotiate `ui.groupChanges.v1` and send `changeEventId` on a changed tab. Members who enable alerts can get one notification after 45 seconds without another edit. Everyone who edited is excluded.
 
 On Pepper Node 1.1.20, workers can negotiate [shared group apps](https://docs.peppermessenger.com/bots/v1/protocol.md#shared-group-apps) with `ui.group.v1`. The creator can approve a workspace without enabling group posts. With `ui.instances.v1`, workers can publish related tabs, accept locally filtered entries and return temporary feedback to the person who acted. Workers can also negotiate [private typing for group mentions and replies](https://docs.peppermessenger.com/bots/v1/protocol.md#delivery-and-typing) with `typing.group.v1`.

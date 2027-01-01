@@ -76,6 +76,7 @@ const RICH_ACTIVITY: &[u8] = b"pepper/activity/2";
 const CAPTION_ACTIVITY: &[u8] = b"pepper/activity/4";
 const TIMED_ACTIVITY: &[u8] = b"pepper/activity/3";
 const BIO_ACTIVITY: &[u8] = b"pepper/profile-bio/1";
+const MULTI_ACTIVITY: &[u8] = b"pepper/activity/9";
 const PNG_ACTIVITY: &[u8] = b"pepper/activity/6";
 const RICH_REPAIR: &[u8] = b"pepper/repair/2";
 const PROTOCOL: &[u8] = b"pepper/federation/1";
@@ -107,6 +108,7 @@ const PEER_PROTOCOLS: &[&[u8]] = &[
     LARGE_VIDEO,
     // Prefer rich frames when both endpoints support them.
     RICH_REPAIR,
+    MULTI_ACTIVITY,
     CAPTION_ACTIVITY,
     PNG_ACTIVITY,
     BIO_ACTIVITY,
@@ -732,8 +734,8 @@ pub async fn listen(db: Shared, endpoint: Endpoint) {
                     }
                 }
                 ACTIVITY | MAP_ACTIVITY | SOCIAL_ACTIVITY | RICH_ACTIVITY | TIMED_ACTIVITY
-                | PNG_ACTIVITY | CAPTION_ACTIVITY | MENTION_EDIT | BIO_ACTIVITY
-                | VOICE_TRANSCRIPT => {
+                | MULTI_ACTIVITY | PNG_ACTIVITY | CAPTION_ACTIVITY | MENTION_EDIT
+                | BIO_ACTIVITY | VOICE_TRANSCRIPT => {
                     let _ = timeout(DEADLINE, receive_activity(db, connection)).await;
                 }
                 contact::PROTOCOL | contact::GROUP_PROTOCOL => {
@@ -1364,8 +1366,8 @@ async fn send_activity(
     let protocols: &[&[u8]] = match queue {
         ActivityQueue::Transcripts => &[VOICE_TRANSCRIPT, ATTACHMENTS],
         ActivityQueue::Edits => &[MENTION_EDIT, ACTIVITY],
-        ActivityQueue::Standard => &[PNG_ACTIVITY, TIMED_ACTIVITY, ACTIVITY],
-        ActivityQueue::Captions => &[CAPTION_ACTIVITY],
+        ActivityQueue::Standard => &[MULTI_ACTIVITY, PNG_ACTIVITY, TIMED_ACTIVITY, ACTIVITY],
+        ActivityQueue::Captions => &[MULTI_ACTIVITY, CAPTION_ACTIVITY],
         ActivityQueue::Bios => &[BIO_ACTIVITY],
         ActivityQueue::Previews => &[MAP_ACTIVITY, SOCIAL_ACTIVITY, RICH_ACTIVITY, ACTIVITY],
         _ => &[ACTIVITY],
@@ -1385,7 +1387,7 @@ async fn send_activity(
         }
         return Ok(());
     }
-    let png = protocol == PNG_ACTIVITY;
+    let png = matches!(protocol, PNG_ACTIVITY | MULTI_ACTIVITY);
     let Some(mut update) = db
         .run(move |s| match queue {
             ActivityQueue::Standard => s.next_activity_for(peer, png),
@@ -1405,7 +1407,10 @@ async fn send_activity(
     if protocol != MENTION_EDIT {
         update.strip_mentions();
     }
-    if !matches!(protocol, TIMED_ACTIVITY | PNG_ACTIVITY) {
+    if protocol != MULTI_ACTIVITY {
+        update.strip_reaction_sets();
+    }
+    if !matches!(protocol, TIMED_ACTIVITY | PNG_ACTIVITY | MULTI_ACTIVITY) {
         update.strip_read_times();
     }
     let wire = if matches!(queue, ActivityQueue::Previews) && protocol != MAP_ACTIVITY {

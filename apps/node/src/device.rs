@@ -53,6 +53,7 @@ impl From<anyhow::Error> for Failure {
             StaleForward | GroupBotStale => StatusCode::PRECONDITION_FAILED,
             UploadRequired | GroupBotApproval => StatusCode::PRECONDITION_REQUIRED,
             BotTextOnly
+            | ReactionLimit
             | GroupBotIncompatible
             | BotAppOnly
             | AttachmentsUnavailable

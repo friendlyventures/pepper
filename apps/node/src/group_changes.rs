@@ -2,7 +2,7 @@
 //! projection independent of message arrival order across authors or grants.
 use super::*;
 use crate::store::link_previews::Preview;
-use crate::store::reactions::Target;
+use crate::store::reactions::{self, Selection, Target};
 use serde_json::{Value, json};
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -222,6 +222,7 @@ impl Store {
         self.submit_change(g, Change::Card { id, preview })
     }
 
+    #[cfg(test)]
     pub(crate) fn group_reaction(
         &mut self,
         g: &str,
@@ -229,33 +230,83 @@ impl Store {
         emoji: Option<String>,
         scope: Target,
     ) -> Result<()> {
+        self.select_group_reaction(g, target, emoji, scope, Selection::default())
+            .map(|_| ())
+    }
+
+    pub(in crate::store) fn select_group_reaction(
+        &mut self,
+        g: &str,
+        target: MessageRef,
+        emoji: Option<String>,
+        scope: Target,
+        selection: Selection,
+    ) -> Result<Value> {
+        let tx = self.db.unchecked_transaction()?;
         let message = self.group_source(g, target)?;
+        let explicit = selection.selected.is_some();
         if scope == Target::Caption {
             ensure!(
                 images::album_id(target.id)
                     && is_photo(&message)
-                    && (emoji.is_none() || has_text(&message)),
+                    && (emoji.is_none() || selection.selected == Some(false) || has_text(&message)),
                 Denied::Invalid
             );
         }
-        let emoji = emoji
-            .map(|s| {
-                emojis::get(&s)
-                    .map(|e| e.as_str().to_owned())
-                    .ok_or(Denied::Invalid)
-            })
-            .transpose()?;
-        if message[scope.field()]["mine"].as_str() == emoji.as_deref() {
-            return Ok(());
-        }
-        self.submit_change(
-            g,
-            Change::Reaction {
+        let author = self.account.id;
+        let kind = if scope == Target::Caption {
+            "caption"
+        } else {
+            "reaction"
+        };
+        let before = stored_reactions(&tx, g, target, author, kind)?;
+        let emoji = emoji.as_deref().map(reactions::canonical).transpose()?;
+        let current = selection.apply(&tx, g, target, scope, emoji, &before)?;
+        if before != current {
+            let kind = Kind::Change(Change::Reaction {
                 target,
-                emoji,
                 scope,
-            },
-        )
+                emoji: current.last().cloned(),
+            });
+            let set = (current.len() > 1).then_some(current);
+            self.author_with_reactions(
+                g,
+                Uuid::new_v4(),
+                (String::new(), vec![]),
+                None,
+                None,
+                (kind, set),
+            )?;
+            schedule(&tx, g, author)?;
+        }
+        let mut result = json!({"ok":true});
+        if explicit {
+            result["reactions"] = self.group_source(g, target)?[scope.field()].take();
+        }
+        tx.commit()?;
+        self.wake_bots();
+        Ok(result)
+    }
+}
+
+fn stored_reactions(
+    db: &Connection,
+    g: &str,
+    target: MessageRef,
+    actor: EndpointId,
+    kind: &str,
+) -> Result<Vec<String>> {
+    let row=db.query_row(
+        "SELECT json_extract(c.payload,'$.Reaction.emoji'),s.signed FROM group_changes c
+         LEFT JOIN group_reaction_sets s ON s.group_id=c.group_id AND s.author=c.actor AND s.operation=c.operation
+         WHERE c.group_id=? AND c.sender=? AND c.id=? AND c.actor=? AND c.kind=?",
+        params![g,target.sender.to_string(),target.id.to_string(),actor.to_string(),kind],
+        |row| Ok((row.get::<_,Option<String>>(0)?,row.get::<_,Option<String>>(1)?))
+    ).optional()?;
+    match row {
+        Some((_, Some(raw))) => Ok(serde_json::from_str::<Signed<ReactionSet>>(&raw)?.data.all),
+        Some((emoji, None)) => Ok(emoji.into_iter().collect()),
+        None => Ok(vec![]),
     }
 }
 
@@ -267,6 +318,7 @@ impl Change {
         post: &Post,
         live_recipient: Option<EndpointId>,
         thumbnail: Option<&Signed<CardImage>>,
+        set: Option<&Signed<ReactionSet>>,
     ) -> Result<()> {
         ensure!(post.photo.is_none() && post.reply.is_none() && post.body.is_empty());
         let db = &store.db;
@@ -332,17 +384,10 @@ impl Change {
             && post.bot_access.is_some()
             && store.account.id == key_creator(g)?
             && post.bot_access == store.group_bot_revision(g, actor)?;
-        let previous: Option<String> = if notify.is_some() || feedback {
-            db.query_row(
-                "SELECT json_extract(payload,'$.Reaction.emoji') FROM group_changes
-                 WHERE group_id=? AND sender=? AND id=? AND actor=? AND kind=?",
-                params![g, sender, id, actor.to_string(), kind],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten()
+        let previous = if notify.is_some() || feedback {
+            stored_reactions(db, g, target, actor, kind)?
         } else {
-            None
+            vec![]
         };
         // The same actor may rejoin with a new grant. Choose the latest
         // mutation deterministically even when the old stream arrives last.
@@ -389,35 +434,39 @@ impl Change {
                 params![g, sender, id],
             )?;
             if visible > 0
-                && feedback
-                && let Self::Reaction { emoji, .. } = self
-                && previous != *emoji
-            {
-                store.record_group_bot_reaction(
-                    g,
-                    post.author,
-                    post.grant,
-                    target,
-                    previous.as_deref(),
-                    emoji.as_deref(),
-                )?;
-            }
-            if visible > 0
-                && let Some(local) = notify
                 && let Self::Reaction { emoji, scope, .. } = self
-                && previous != *emoji
-                && (*scope == Target::Message
-                    || emoji.is_none()
-                    || has_visible_caption(db, g, &sender, &id)?)
             {
-                push::reaction(
-                    db,
-                    local,
-                    g,
-                    &actor.to_string(),
-                    &scope.alert_key(&id),
-                    emoji.as_deref(),
-                )?;
+                let current = set
+                    .map(|v| v.data.all.as_slice())
+                    .unwrap_or(emoji.as_slice());
+                if feedback {
+                    reactions::feedback(&previous, current, |before, after| {
+                        store.record_group_bot_reaction(
+                            g,
+                            post.author,
+                            post.grant,
+                            target,
+                            before,
+                            after,
+                        )
+                    })?;
+                }
+                if let Some(local) = notify
+                    && previous != current
+                    && (*scope == Target::Message
+                        || emoji.is_none()
+                        || has_visible_caption(db, g, &sender, &id)?)
+                {
+                    reactions::notify(
+                        db,
+                        local,
+                        g,
+                        &actor.to_string(),
+                        &scope.alert_key(&id),
+                        &previous,
+                        current,
+                    )?;
+                }
             }
         }
         Ok(())
@@ -435,8 +484,9 @@ pub(crate) fn decorate(
 ) -> Result<()> {
     let mut edit_operation = None;
     let mut stmt = db.prepare_cached(
-        "SELECT actor,payload,thumbnail,operation FROM group_changes
-         WHERE group_id=? AND sender=? AND id=? ORDER BY actor,kind",
+        "SELECT c.actor,c.payload,c.thumbnail,c.operation,s.signed FROM group_changes c
+         LEFT JOIN group_reaction_sets s ON s.group_id=c.group_id AND s.author=c.actor AND s.operation=c.operation
+         WHERE c.group_id=? AND c.sender=? AND c.id=? ORDER BY c.actor,c.kind",
     )?;
     let mut rows = stmt.query(params![g, sender, id])?;
     let mut reactions = [
@@ -475,13 +525,24 @@ pub(crate) fn decorate(
             }
             Change::Reaction { emoji, scope, .. } => {
                 if let Some(emoji) = emoji {
+                    let all = row
+                        .get::<_, Option<String>>(4)?
+                        .map(|raw| {
+                            serde_json::from_str::<Signed<ReactionSet>>(&raw).map(|s| s.data.all)
+                        })
+                        .transpose()?;
                     if actor == local {
                         message[scope.field()]["mine"] = Value::String(emoji);
+                        if let Some(all) = all {
+                            message[scope.field()]["mineAll"] = json!(all);
+                        }
                     } else {
                         let (_, others, reactors) =
                             &mut reactions[usize::from(scope == Target::Caption)];
-                        others.push(emoji);
-                        reactors.push(actor.to_owned());
+                        for entry in all.unwrap_or_else(|| vec![emoji]) {
+                            others.push(entry);
+                            reactors.push(actor.to_owned());
+                        }
                     }
                 }
             }
