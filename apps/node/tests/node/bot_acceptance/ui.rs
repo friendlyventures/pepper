@@ -191,6 +191,76 @@ async fn join(public: &Phone, owner: &Phone, relay: &RelayUrl, group: &str) -> R
     Ok(guest)
 }
 
+// The creator has a different tab selected, but has never added this dashboard.
+async fn activate_pending_app(
+    owner: &Phone,
+    paired: &Phone,
+    member: &Phone,
+    group: &str,
+    worker: &mut Bot,
+    target: &str,
+) -> Result<()> {
+    let mut offer = publish(target, "tab", "dashboard");
+    offer["view"]["appOnly"] = json!(true);
+    published(worker, &offer).await?;
+    let pending = snapshot(owner, group).await?;
+    let tab = view(&pending, "dashboard")?;
+    ensure!(tab["approved"] == false && tab["directAppOnly"] == true);
+    let activate =
+        |rev: &Value| json!({"action":"activateApp","peer":group,"id":tab["id"],"revision":rev});
+    let mode =
+        |enabled: bool| json!({"action":"appOnly","peer":group,"id":tab["id"],"enabled":enabled});
+    api(owner, UI, mode(true), 409).await?;
+    api(member, UI, activate(&tab["revision"]), 403).await?;
+
+    // A worker update while the confirmation is open invalidates consent.
+    let mut changed = publish(target, "tab", "dashboard");
+    changed["view"]["appOnly"] = json!(true);
+    changed["view"]["title"] = json!("New dashboard");
+    published(worker, &changed).await?;
+    api(owner, UI, activate(&tab["revision"]), 409).await?;
+    let latest = snapshot(paired, group).await?;
+    let current = view(&latest, "dashboard")?;
+    ensure!(current["approved"] == false && current["directAppOnly"] == true);
+    ensure!(view(&snapshot(member, group).await?, "dashboard").is_err());
+
+    let confirm = activate(&current["revision"]);
+    let active = api(owner, UI, confirm.clone(), 200).await?;
+    ensure!(active["revision"].as_i64() > latest["revision"].as_i64());
+    ensure!(sync(paired, false, 0).await?["botUiRevision"] == active["revision"]);
+    for page in [
+        active,
+        snapshot(paired, group).await?,
+        replicated(member, group, "dashboard").await?,
+    ] {
+        let app = view(&page, "dashboard")?;
+        ensure!(
+            app["approved"] == true && app["appOnly"] == true && app.get("directAppOnly").is_none()
+        );
+        ensure!(page["selected"] == tab["id"]);
+    }
+    api(paired, UI, confirm, 409).await?;
+    let vote = || {
+        json!({"action":"invoke","peer":group,"id":tab["id"],"revision":current["revision"],
+        "requestId":Uuid::new_v4(),"actionId":"vote","fields":{"time":"pm"}})
+    };
+    api(member, UI, vote(), 200).await?;
+    let event = worker.expect("event").await?;
+    ensure!(event["viewId"] == "dashboard" && event["fields"]["time"] == "pm");
+    worker.ack(&event).await?;
+
+    api(paired, UI, mode(false), 200).await?;
+    let restored = snapshot(owner, group).await?;
+    let hidden = view(&restored, "dashboard")?;
+    ensure!(hidden["approved"] == false && hidden["directAppOnly"] == true);
+    ensure!(restored["selected"] == pending["selected"] && restored["selected"].is_string());
+    wait_for_views(member, group, |p| view(p, "dashboard").is_err()).await?;
+    api(member, UI, vote(), 409).await?;
+    let cancel = json!({"type":"withdraw","requestId":"b".repeat(64),"target":target,"surface":"tab","viewId":"dashboard"});
+    published(worker, &cancel).await?;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn actions_and_private_replies_belong_to_the_actor_across_devices() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -293,6 +363,8 @@ async fn actions_and_private_replies_belong_to_the_actor_across_devices() -> Res
     guessed["requestId"] = json!(Uuid::new_v4());
     guessed["id"] = vote["id"].clone();
     api(&guest, UI, guessed, 409).await?;
+
+    activate_pending_app(&owner, &other, &guest, &group, &mut worker, &target).await?;
 
     // The bot can advertise app-only mode but only the group creator can choose it.
     let mut offer = publish(&target, "tab", "schedule");
