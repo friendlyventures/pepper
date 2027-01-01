@@ -488,7 +488,7 @@
         "capabilities": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Request ui.v1 for views. Add ui.apps.v1 for menus, embedded images, articles and feedback. Add ui.activity.v1 for notices, segments and read cursors. Add ui.tiles.v1 to those three for tile buttons. Add ui.group.v1 or ui.instances.v1 to ui.v1 and ui.apps.v1 for approved shared apps or separate tab instances. Add ui.personal.v1 to those three for assigned local accounts, then ui.direct.v1 for DM-initiated cards. Request reactions, edit, delete, ownerVoice or ownerTimes independently on each connection. Check ready before use."
+          "description": "Request ui.v1 for views. Add ui.apps.v1 for menus, embedded images, articles and feedback. Add ui.activity.v1 for notices, segments and read cursors. Add ui.tiles.v1 to those three for tile buttons. Add ui.group.v1 or ui.instances.v1 to ui.v1 and ui.apps.v1 for approved shared apps or separate tab instances. Add ui.groupChanges.v1 with ui.group.v1 and ui.activity.v1 for shared tab alerts. Add ui.personal.v1 to ui.v1, ui.apps.v1 and ui.activity.v1 for assigned local accounts, then ui.direct.v1 for DM-initiated cards. Request reactions, edit, delete, ownerVoice or ownerTimes independently on each connection. Check ready before use."
         }
       }
     },
@@ -952,6 +952,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {"const": "ui"},
+        "changeEventId": {"$ref":"#/$defs/eventId","description":"With ui.groupChanges.v1, echo the pending action that changed this shared tab before acknowledging it."},
         "requestId": {"$ref": "#/$defs/uiRequest"},
         "target": {"$ref": "#/$defs/uiTarget"},
         "view": {
@@ -981,6 +982,10 @@
         "notify": {"type": "boolean"}
       },
       "allOf": [
+        {
+          "if":{"required":["changeEventId"]},
+          "then":{"properties":{"target":{"$ref":"#/$defs/groupAppTarget"}}}
+        },
         {
           "if":{"properties":{"target":{"$ref":"#/$defs/groupAppTarget"}}},
           "then":{"properties":{"notify":{"const":false},"view":{"properties":{"surface":{"const":"tab"}},"not":{"anyOf":[{"required":["appOnly"]},{"required":["archive"]},{"required":["feedback"]},{"required":["open"]}]}}}}

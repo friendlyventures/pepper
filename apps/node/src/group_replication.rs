@@ -258,6 +258,7 @@ impl Store {
     }
 
     pub(crate) fn group_jobs(&self) -> Result<Vec<Job>> {
+        self.dispatch_group_changes(now())?;
         let writes = MediaWrites::current();
         let mut jobs = vec![];
         let mut q = self.db.prepare(

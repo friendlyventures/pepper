@@ -118,6 +118,8 @@ If an app offers a shared tab, choose its setup action or **Chat only**. Everyon
 
 A shared app can have several named tabs. For example, you can make a shopping list for each store. If the name field shows a suggestion, submit it blank to accept or type a name. Pepper opens the new tab on the device you used. Other devices can open it when ready. Your unfinished searches stay on this device. Where supported, select an item to check or undo it, or hold it to edit. On desktop you can also right-click or focus the pencil.
 
+With Pepper Node 1.1.21 or later, open a shared tab in a compatible app and select the bell to enable notifications. Each person chooses which tabs to follow. Pepper waits 45 seconds after the last edit, then sends one alert for the whole set of changes. You won’t get an alert if you took part, already viewed the changes on a paired device or muted the chat. Previews can show the tab name.
+
 Select the group title to rename it, change its photo or see members. If the group includes a bot, you can choose its photo and keep it in sync. Choosing another photo or removing that bot ends the link. Removing the group photo restores a collage of up to four members. To message someone privately, select them under **Members** and choose **Request to connect**. They decide whether to accept.
 
 Edit your name, photo and bio in **Settings → My Profile**. Your [contacts and fellow group members](../apps/node/README.md#who-sees-your-profile) can see them. Changing your name leaves your account ID intact.

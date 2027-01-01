@@ -287,7 +287,7 @@ impl Store {
             let changed = self.db.execute(
                 "INSERT INTO bot_ui_preferences(peer,id,event,quiet_event) VALUES(?,?,?,?)
                  ON CONFLICT(peer,id) DO UPDATE SET event=excluded.event,quiet_event=excluded.quiet_event
-                 WHERE event<excluded.event",
+                 WHERE event<excluded.event AND seen<excluded.event",
                 params![peer, id, revision, if muted { revision } else { 0 }],
             )?;
             if changed > 0 && !muted {
@@ -565,7 +565,14 @@ impl Store {
             )? > 0;
             // Group progress stays local. Only an explicit action carries
             // the participant's position back to a group worker.
-            if moved && !peer.starts_with("group:") {
+            if moved && peer.starts_with("group:") {
+                // A member who already saw this exact tab revision during a
+                // change window should never be alerted about it afterward.
+                tx.execute(
+                    "UPDATE bot_ui_preferences SET seen=max(seen,?3) WHERE peer=?1 AND id=?2",
+                    params![peer, id, revision],
+                )?;
+            } else if moved {
                 self.ui_queue_seen(peer, id, revision, cursor)?;
                 queued = true;
             }

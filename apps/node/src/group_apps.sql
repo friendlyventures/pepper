@@ -47,3 +47,21 @@ CREATE TABLE IF NOT EXISTS group_app_initial_names(
  destination TEXT PRIMARY KEY REFERENCES group_app_routes(destination) ON DELETE CASCADE,
  initial_name TEXT NOT NULL
 ) STRICT;
+
+-- Only a callback for this exact, still-published tab may start a change
+-- window. Recreating a tab with the same worker key gets a fresh identity.
+CREATE TABLE IF NOT EXISTS group_app_change_proofs(
+ event TEXT PRIMARY KEY REFERENCES bot_ui_actions(event) ON DELETE CASCADE,
+ id TEXT NOT NULL REFERENCES bot_ui_views(id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX IF NOT EXISTS group_app_proof_view ON group_app_change_proofs(id);
+CREATE TABLE IF NOT EXISTS group_app_changes(
+ id TEXT PRIMARY KEY REFERENCES bot_ui_views(id) ON DELETE CASCADE,
+ revision INTEGER NOT NULL,due INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS group_app_due ON group_app_changes(due);
+-- Snapshot eligible grants once. Exclude every editor for the entire burst.
+CREATE TABLE IF NOT EXISTS group_app_change_members(
+ id TEXT NOT NULL REFERENCES group_app_changes(id) ON DELETE CASCADE,
+ member TEXT NOT NULL,PRIMARY KEY(id,member)
+) STRICT, WITHOUT ROWID;
