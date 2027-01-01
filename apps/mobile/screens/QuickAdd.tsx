@@ -7,6 +7,9 @@ import { noScrollIndicators } from '../scrollIndicators';
 import { tileMaskUri } from '../tileMask';
 import { useQuickAdd } from '../useQuickAdd';
 
+// macOS routes Escape through the window so a higher sheet can dismiss first.
+export const DismissQuickAdd = React.createContext<React.RefObject<(() => void) | undefined> | null>(null);
+
 const desktop = String(Platform.OS) === 'macos';
 // Android's single-line ReactEditText hides the IME on hardware Enter, even
 // with submitBehavior="submit". Keep the same one-row layout and Done action.
@@ -71,6 +74,11 @@ function Entry({ bot, view, block, bottom = 0 }: Props & { block: Catalog }) {
     }} clearButtonMode="while-editing"
     style={desktop ? { minHeight: 18, padding: 0, fontSize: size, color: c.text } : { ...frame, fontSize: size }} />;
   const open = searching && !entry.error;
+  const dismiss = React.useContext(DismissQuickAdd);
+  React.useImperativeHandle(dismiss, () => open || focused ? () => {
+    setSearching(false);
+    field.current?.blur();
+  } : undefined, [open, focused]);
   // Keep the input mounted across results, acknowledgements and tab repaints.
   return <View style={{ width: '100%', maxWidth: 660, alignSelf: 'center', paddingHorizontal: 14, paddingTop: 9, gap: 7,
     backgroundColor: c.background, borderColor: c.line, borderTopWidth: 1, maxHeight: '76%',
