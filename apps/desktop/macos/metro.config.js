@@ -28,6 +28,9 @@ module.exports = mergeConfig(getDefaultConfig(__dirname), {
         name = name.replace('react-native', 'react-native-macos');
       }
       if (sharedSources.some(folder => context.originModulePath.startsWith(folder + path.sep))) {
+        if (name === '../mobileBrowser') {
+          name = path.resolve(__dirname, 'src/mobileBrowser.ts');
+        }
         if (name === './push' || name === './pushProvider') {
           name = path.resolve(__dirname, 'src', name + '.ts');
         }
