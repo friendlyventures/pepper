@@ -1834,6 +1834,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn mute_edits_do_not_cross_bot_assignments() -> Result<()> {
+        let (_root, mut store, registry, session) = fixture()?;
+        let bot = session.id;
+        let device = store.test_device()?;
+        let mute = |seq, scope: Option<String>| {
+            serde_json::from_value(json!({"changes":[
+                {"peer":bot,"seq":seq,"until":-1,"scope":scope}
+            ]}))
+        };
+        let mut scope = None;
+        for (seq, sync_removal) in [(1, true), (3, false)] {
+            store.update_mutes(&device, mute(seq, scope.clone())?)?;
+            assert_eq!(store.sync_device(&device, 0)?.mutes.unwrap().peers.len(), 1);
+            assign(&registry, bot, false)?;
+            if sync_removal {
+                store.sync_bots()?;
+                let removed = store.sync_device(&device, 0)?.mutes.unwrap();
+                assert!(removed.peers.is_empty() && removed.scopes.is_empty());
+            }
+            assign(&registry, bot, true)?;
+            store.sync_bots()?;
+            store.update_mutes(&device, mute(seq + 1, scope)?)?;
+            let active = store.sync_device(&device, 0)?.mutes.unwrap();
+            assert!(active.peers.is_empty());
+            scope = Some(active.scopes[&bot.to_string()].clone());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn revocation_expiry_and_private_block_cut_off_pending_rights() -> Result<()> {
         let (_root, mut store, registry, session) = fixture()?;
         let bot = session.id;
