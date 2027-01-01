@@ -41,10 +41,10 @@ export function PaneStack<T extends Route>({ route, profile, retained = [], shel
   const canGoBack = route.depth > 0;
   const syncBack = useCallback(() => {
     const backWidth = overlayWidth ?? (canGoBack ? measuredWidth.current - railWidth : 0);
-    NativeModules.MacWindow.setBackGestureEnabled(backWidth > 0, Math.max(backWidth, 0), shell === 'split');
-  }, [canGoBack, overlayWidth, railWidth, shell]);
+    NativeModules.MacWindow.setBackGestureEnabled(backWidth > 0, Math.max(backWidth, 0));
+  }, [canGoBack, overlayWidth, railWidth]);
   useLayoutEffect(syncBack, [syncBack]);
-  useLayoutEffect(() => () => NativeModules.MacWindow.setBackGestureEnabled(false, 0, false), []);
+  useLayoutEffect(() => () => NativeModules.MacWindow.setBackGestureEnabled(false, 0), []);
 
   // Mount both layers at the correct offsets in the first render. Reuse the
   // in-flight progress if Back reverses a push before it has settled.

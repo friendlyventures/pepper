@@ -135,7 +135,7 @@ RCT_EXPORT_VIEW_PROPERTY(uri, NSString)
 // rail. This view never participates in React's layout or mouse handling.
 @interface BackCue : NSView
 - (void)reveal:(CGFloat)progress;
-- (void)finish:(BOOL)commit compactTransition:(BOOL)shortSlide;
+- (void)finish:(BOOL)commit;
 @end
 
 @implementation BackCue {
@@ -165,25 +165,17 @@ RCT_EXPORT_VIEW_PROPERTY(uri, NSString)
   _disc.alphaValue = progress;
 }
 
-- (void)finish:(BOOL)commit compactTransition:(BOOL)shortSlide {
+- (void)finish:(BOOL)commit {
   if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
     [self removeFromSuperview];
     return;
   }
   [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-    context.duration = commit ? (shortSlide ? 0.155 : 0.240) : 0.12;
-    // Approximate the same quarter circle as the full-width pane slide.
-    context.timingFunction = commit && !shortSlide
-      ? [CAMediaTimingFunction functionWithControlPoints:0 :0.552285 :0.447715 :1]
-      : [CAMediaTimingFunction functionWithControlPoints:0.16 :0.8 :0.28 :1];
-    if (commit) {
-      CGFloat x = shortSlide ? NSMinX(self.frame) + 12 : NSMaxX(self.superview.bounds);
-      [self.animator setFrameOrigin:NSMakePoint(x, NSMinY(self.frame))];
-      if (shortSlide) self.animator.alphaValue = 0;
-    } else {
-      [self->_disc.animator setFrameOrigin:NSMakePoint(-84, 0)];
-      self.animator.alphaValue = 0;
-    }
+    context.duration = 0.12;
+    context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.16 :0.8 :0.28 :1];
+    // The cue belongs to the pane edge. Only the page slides on commit.
+    if (!commit) [self->_disc.animator setFrameOrigin:NSMakePoint(-84, 0)];
+    self.animator.alphaValue = 0;
   } completionHandler:^{ [self removeFromSuperview]; }];
 }
 @end
@@ -332,7 +324,6 @@ RCT_EXPORT_VIEW_PROPERTY(uri, NSString)
   nw_path_monitor_t _network;
   NSDictionary *_viewerCall;
   CGFloat _paneWidth;
-  BOOL _shortSlide;
   BOOL _tracking;
   CGFloat _distance;
   BackCue *_cue;
@@ -427,10 +418,9 @@ RCT_EXPORT_METHOD(observeNetwork:(BOOL)enabled) {
   [current sendEventWithName:@"PepperWindowKey" body:@(focused)];
 }
 
-RCT_EXPORT_METHOD(setBackGestureEnabled:(BOOL)enabled paneWidth:(double)width compactTransition:(BOOL)shortSlide) {
+RCT_EXPORT_METHOD(setBackGestureEnabled:(BOOL)enabled paneWidth:(double)width) {
   [self finishBack:NO];
   _paneWidth = enabled && isfinite(width) ? MAX(0, width) : 0;
-  _shortSlide = shortSlide;
 }
 
 - (void)finishBack:(BOOL)commit {
@@ -444,7 +434,7 @@ RCT_EXPORT_METHOD(setBackGestureEnabled:(BOOL)enabled paneWidth:(double)width co
   _transcript = nil;
   _tracking = NO;
   _distance = 0;
-  [_cue finish:commit compactTransition:_shortSlide];
+  [_cue finish:commit];
   _cue = nil;
   if (commit) [MacWindow command:@"back"];
 }
