@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import { linkHost, type BotBlock } from './botBlock';
 
@@ -11,8 +11,25 @@ export type BotBlocksProps = {
   onLink: (url: string) => void | Promise<unknown>;
 };
 
-// Both the typed field cache and confirmation belong only to this rendered
-// surface. Hosts key it by account, peer, scoped view id and revision.
+// Live sheets can replace their controls in place. Keep drafts through
+// display-only refreshes, but never reuse them with a different form or
+// submit action. A sheet with no fields keeps its disclosure state.
+export function useBotFormKey(blocks: BotBlock[]) {
+  return useMemo(() => {
+    const inputs: BotBlock[] = [];
+    const actions: string[] = [];
+    function visit(items: BotBlock[]) {
+      for (const item of items) {
+        if ('blocks' in item) visit(item.blocks);
+        else if ('id' in item) inputs.push(item);
+        else if (item.type === 'button') actions.push(item.actionId);
+      }
+    }
+    visit(blocks);
+    return inputs.length ? JSON.stringify([inputs, actions]) : '';
+  }, [blocks]);
+}
+
 function fields(blocks: BotBlock[]): [string, string][] {
   return blocks.flatMap((block): [string, string][] => {
     if ('blocks' in block) return fields(block.blocks);
@@ -39,7 +56,9 @@ function validate(blocks: BotBlock[], values: Map<string, string>): string | und
 
 export function useBotBlocks({ blocks, onAction, onLink, disabled, pending }: BotBlocksProps) {
   const [values, setValues] = useState(() => new Map(fields(blocks)));
-  const [confirming, setConfirming] = useState<string>();
+  const [review, setConfirming] = useState<{ path: string; button: Button }>();
+  const confirming = (path: string, button: Button) =>
+    review?.path === path && JSON.stringify(review.button) === JSON.stringify(button);
   const [issue, setIssue] = useState<{ path: string; message: string }>();
   const [busy, setBusy] = useState<string>();
   const lock = useRef(false);
@@ -59,7 +78,7 @@ export function useBotBlocks({ blocks, onAction, onLink, disabled, pending }: Bo
       if (block.disabled) return;
       const problem = validate(blocks, values);
       if (problem) return setIssue({ path, message: problem });
-      if ((block.confirm || block.style === 'destructive') && confirming !== path) return setConfirming(path);
+      if ((block.confirm || block.style === 'destructive') && !confirming(path, block)) return setConfirming({ path, button: block });
     } else if (!linkHost(block.url)) return;
     setConfirming(undefined);
     lock.current = true;
@@ -83,7 +102,8 @@ export type BotForm = ReturnType<typeof useBotBlocks>;
 // Normalize before subtraction, even for data near Number.MAX_VALUE.
 export function useBotChart({ values, labels }: Extract<BotBlock, { type: 'chart' }>) {
   const [width, setWidth] = useState(0);
-  const [selected, select] = useState(values.length - 1);
+  const [index, select] = useState(values.length - 1);
+  const selected = Math.min(index, values.length - 1);
   const max = Math.max(0, ...values);
   const min = Math.min(0, ...values);
   const scale = Math.max(max, -min) || 1;

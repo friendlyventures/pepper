@@ -53,7 +53,7 @@ import { ProfilePreview } from './ProfilePreview';
 import type { SidebarAction } from '../../shared/transcript';
 import { appRoute, tabHeight, withBotCards, type ChatEvent, type BotDestination } from '../../shared/botSurfaces';
 import { useAppPage, useBotApp } from '../../shared/useBotApp';
-import { BotPanel, BotCard, Surface } from './BotApp';
+import { AppMenu, AppError, BotPanel, BotCard, Surface } from './BotApp';
 import { callEventHeight } from '../../shared/callDisplay';
 import { useCallProbe, useCallTimeline } from '../../shared/useCalls';
 import { CallButton, PeerProfile, ToolbarActions } from './PeerProfile';
@@ -1037,6 +1037,7 @@ function AppPage({ peer, destination, back, sidebar, covered, focused, obscured,
         disabled={!!app.pending} onClick={() => app.alerts(view, !view.alerts)}>
         <Glass/>{view.alerts ? <Bell size={17}/> : <BellOff size={17}/>}
       </button>}
+      {!update && view && <AppMenu bot={bot} toolbar/>}
       <ToolbarActions sidebar={sidebar}/>
     </header>
     <div className="bot-app" inert={details}>
@@ -1056,7 +1057,7 @@ function AppPage({ peer, destination, back, sidebar, covered, focused, obscured,
           </div>
         </section>}
       </>}
-      {app?.error && <div role="alert" className="bot-alert">{app.error}</div>}
+      <AppError bot={bot}/>
     </div>
     {details && <PeerProfile peer={peer} sidebar={sidebar} messageMember={messageMember}
       close={() => navigatePane('detail', false, () => setDetails(false), true)}/>}

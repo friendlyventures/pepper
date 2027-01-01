@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import test from 'node:test';
-import { isBotBlock, isBotBlocks, linkHost } from '../botBlock.ts';
+import { isBotBlock, isBotBlocks, isBotFeedback, isBotMenu, linkHost } from '../botBlock.ts';
 
 test('bot links disclose the HTTPS authority and reject credentials and ambiguous targets', () => {
   assert.equal(linkHost('https://pepper.example/post?p=cat'), 'pepper.example');
@@ -31,4 +32,51 @@ test('a collapsed section cannot include hidden fields under any layout', () => 
   assert.ok(isBotBlock(nest({ type: 'button', label: 'Load more', actionId: 'more' })));
   assert.equal(isBotBlock(nest({ type: 'input', label: 'Name', id: 'name' })), false);
   assert.equal(isBotBlock(nest({ type: 'toggle', label: 'Opt in', id: 'optIn', value: true })), false);
+});
+
+test('article and sheet images share a bounded baseline JPEG budget and cannot trigger remote loads', () => {
+  // A 16 by 16 red square encoded as a baseline JPEG.
+  const jpeg = '/9j/4AAQSkZJRgABAgAAAQABAAD//gAPTGF2YzYzLjEuMTAyAP/bAEMACAQEBAQEBQUFBQUFBgYGBgYGBgYGBgYGBgcHBwgICAcHBwYGBwcICAgICQkJCAgICAkJCgoKDAwLCw4ODhERFP/EAEwAAQEAAAAAAAAAAAAAAAAAAAAGAQEBAAAAAAAAAAAAAAAAAAAGBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AIsATX9//9k=';
+  const photo = { type: 'image', image: jpeg, alt: 'Red' };
+  const story = { type: 'article', title: 'News', source: 'Daily', image: jpeg, featured: true, url: 'https://news.example/1' };
+  assert.ok(isBotBlocks([story, photo]));
+  assert.equal(isBotBlock({ ...story, url: 'http://news.example' }), false);
+  for (const image of [story.url, 'data:image/jpeg;base64,' + jpeg, jpeg.slice(0, -2), jpeg + 'AAAA', 'A'.repeat(32_772)]) {
+    assert.equal(isBotBlock({ ...story, image }), false);
+  }
+  const bytes = Buffer.from(jpeg, 'base64');
+  const frame = bytes.indexOf(Buffer.from([255, 192]));
+  bytes[frame + 1] = 194;
+  assert.equal(isBotBlock({ ...photo, image: bytes.toString('base64') }), false);
+  bytes[frame + 1] = 192;
+  bytes.writeUInt16BE(1024, frame + 5);
+  bytes.writeUInt16BE(1024, frame + 7);
+  const large = { ...photo, image: bytes.toString('base64') };
+  assert.ok(isBotBlocks([large, large]));
+  const sheet = [{ label: 'More', blocks: [photo] }];
+  assert.equal(isBotMenu(sheet, [large, large]), false);
+  assert.equal(isBotMenu(sheet, Array(12).fill(photo)), false);
+});
+
+test('sheets have local fields, distinct titles and unambiguous actions', () => {
+  const field = { type: 'input', id: 'name', label: 'Name' };
+  const save = { type: 'button', label: 'Save', actionId: 'save' };
+  const sheet = { label: 'Edit', blocks: [field, save] };
+  const add = { label: 'Add', actionId: 'add', prompt: { title: 'Add', label: 'URL', field: 'url', submit: 'Go' } };
+  assert.ok(isBotMenu([sheet, add], [field]));
+  assert.equal(isBotMenu([sheet], [save]), false);
+  assert.equal(isBotMenu([sheet, { ...add, actionId: 'save' }]), false);
+  assert.equal(isBotMenu([sheet, { ...add, label: ' Edit ' }]), false);
+  assert.equal(isBotMenu([{ ...add, confirm: 'Add?' }]), false);
+  assert.equal(isBotMenu([{ ...add, prompt: { ...add.prompt, field: 'constructor' } }]), false);
+  assert.equal(isBotMenu([{ ...add, blocks: [field] }]), false);
+  assert.equal(isBotMenu([sheet], Array(127).fill({ type: 'divider' })), false);
+});
+
+test('feedback requires an exact request ID and bounded copy', () => {
+  const note = { requestId: '42298ec7-f569-46ae-a708-eebe63bafeb3', kind: 'toast', text: 'Subscribed' };
+  assert.ok(isBotFeedback(note));
+  assert.equal(isBotFeedback({ ...note, requestId: note.requestId.toUpperCase() }), false);
+  assert.equal(isBotFeedback({ ...note, text: '🔔'.repeat(65) }), false);
+  assert.equal(isBotFeedback({ ...note, kind: 'run' }), false);
 });

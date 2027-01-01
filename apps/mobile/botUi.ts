@@ -1,6 +1,6 @@
-import type { BotBlock } from './botBlock';
+import type { BotBlock, BotFeedback, BotMenuItem } from './botBlock';
 
-export type { BotBlock } from './botBlock';
+export type { BotBlock, BotFeedback, BotMenuItem, BotPrompt } from './botBlock';
 
 export type BotView = {
   /** Opaque, scoped node key. A worker's viewId alone is not unique. */
@@ -12,6 +12,7 @@ export type BotView = {
   title: string;
   fallback: string;
   blocks: BotBlock[];
+  menu?: BotMenuItem[];
   revision: number;
   /** Client key for form state only. Callbacks always use the current revision. */
   contentVersion?: number;
@@ -54,7 +55,9 @@ export type BotConversation = {
   alerts: (view: BotView, enabled: boolean) => void;
   approve: (view: BotView, enabled: boolean) => Promise<void>;
   setAppOnly: (view: BotView, enabled: boolean) => Promise<void>;
-  invoke: (view: BotView, actionId: string, fields?: Record<string, string>) => Promise<void>;
+  /** Resolves on enqueue. Worker feedback is optional and never replayed. */
+  invoke: (view: BotView, actionId: string, fields?: Record<string, string>,
+    onFeedback?: (result: BotFeedback) => void) => Promise<void>;
 };
 
 /** Only the group creator can choose an app or restore the current chat. */

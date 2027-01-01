@@ -110,7 +110,13 @@ Edit your name, photo and bio in **Settings → My Profile**. Your [contacts and
 
 ## Use a bot inside a conversation
 
-Some bots open directly into an app. A feed reader, for example, can show recent stories, saved articles and subscription controls without a message field. Other bots offer a page beside **Chat**. Open that tab once and Pepper remembers the choice for this conversation across your paired devices. Select **Chat** to return to messages. Opening a particular message from a notification or search does not change your saved tab.
+Some bots open directly into an app. Other bots offer a page beside **Chat**. Open that tab once and Pepper remembers the choice for this conversation across your paired devices. Select **Chat** to return to messages. Opening a particular message from a notification or search does not change your saved tab.
+
+When an app offers a **…** menu, open it to find actions for that page. In a feed reader, for example, choose **Add feed**, enter a feed or website address and choose **Subscribe**. Open **Subscriptions** to check a feed that stopped updating, pause its alerts or unsubscribe. Your subscriptions follow you across devices. Opening the menu or typing an address stays on this device until you submit it.
+
+Select a story to open the publisher’s link. Pepper displays the photo supplied by the bot without contacting the publisher from your device. The bot can fetch public pages to prepare previews.
+
+When a bot asks for input, check which bot is asking and what you’re sending. Cancel closes the prompt without submitting. A confirmation or error from the bot appears on the device you used. If you lose the connection before a reply arrives, check the app before you try again.
 
 - **Use a card.** A bot can put a poll, list or form in the conversation. Choosing a button sends the action and the form values to the bot without posting your own message. The bot may update a shared result.
 - **Find shortcuts.** When the bot offers a keyboard, use the keyboard button inside the empty message field. Start typing and it gets out of the way. The **+** button still opens attachments.

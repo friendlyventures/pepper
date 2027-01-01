@@ -16,7 +16,7 @@ const tab = { id: 'tab1', viewId: 'feeds', botId: bot.id, botName: 'RSS', surfac
   title: 'Feeds', fallback: 'No feeds', revision: 1, blocks: [{ type: 'button', actionId: 'add', label: 'Add' }],
   notify: false, unread: false, open: false, private: false, approved: true, canApprove: true, alerts: false };
 
-function client(who, request, peer = bot, disk = new Map()) {
+function client(who, request, peer = bot, disk = new Map(), uuid) {
   let active = true, open = true, ui, seq = 0;
   const directory = [peer], writes = [], visible = [];
   const session = createBotUI({
@@ -25,7 +25,7 @@ function client(who, request, peer = bot, disk = new Map()) {
       ui = snapshot;
       const app = snapshot.forPeer(peer.id);
       if (app && !app.loading) visible.push(app.selected?.id);
-    }, uuid: () => who + ++seq,
+    }, uuid: uuid ?? (() => who + ++seq),
     store: { read: () => disk, save: (key, raw) => raw ? disk.set(key, raw) : disk.delete(key) },
     current: () => open, active: () => active,
   });
@@ -35,6 +35,76 @@ function client(who, request, peer = bot, disk = new Map()) {
     wake: async (version, people = directory) => { session.sync(version, people); await setImmediate(); },
   };
 }
+
+test('a live bot response is private to one focused device and never reaches cached or restored pages', async () => {
+  const menu = [{ label: 'Add', actionId: 'more', prompt: { title: 'Add', label: 'Website', field: 'url', submit: 'Add' } }];
+  const offer = { ...tab, menu, appOnly: true, supportsAppOnly: true };
+  const page = { ok: true, ack: 0, revision: 1, selected: tab.id, views: [offer] };
+  const feedback = { kind: 'toast', text: 'Added', requestId: '00000000-0000-4000-8000-000000000001' };
+  const a = client('a', () => page, bot, new Map(), () => feedback.requestId);
+  const b = client('b', () => page, bot, new Map(), () => feedback.requestId.replace(/1$/, '2'));
+  a.focus();
+  b.focus();
+  const events = [];
+  for (const phone of [a,b]) {
+    await phone.wake(1);
+    assert.deepEqual(phone.app().appOnly.menu, menu);
+    await phone.app().invoke(offer, 'more', { url: 'https://example.org' },
+      value => events.push([phone === a ? 'a' : 'b', value]));
+  }
+  assert.deepEqual(events, []);
+  page.views = [{ ...offer, revision: 2, feedback }];
+  for (const version of [2,3]) {
+    page.revision = version;
+    await a.wake(version);
+    await b.wake(version);
+    assert.deepEqual(events, [['a', feedback]]);
+    for (const phone of [a,b]) {
+      assert.equal(phone.app().appOnly.feedback, undefined);
+      assert.doesNotMatch(phone.disk.get(bot.id), /Added|requestId|example.org/);
+    }
+  }
+  a.close();
+  const restored = client('a', () => page, bot, a.disk);
+  restored.focus();
+  await restored.wake(3);
+  assert.equal(restored.app().appOnly.feedback, undefined);
+  assert.deepEqual(events, [['a', feedback]]);
+});
+
+test('group responses require a live source, private recipient, matching identity and uninterrupted focus', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const feedback = { kind: 'error', text: 'Try again', requestId: '10000000-0000-4000-8000-000000000001' };
+  const reply = { ...tab, surface: 'message', id: 'reply', private: true, feedback };
+  for (const change of ['public', 'withdrawn', 'blocked', 'malformed', 'blur', 'late', 'valid']) {
+    const page = { ok: true, ack: 0, revision: 1, selected: tab.id, views: [tab] };
+    const a = client('a', () => page, group, new Map(), () => feedback.requestId);
+    const blur = a.focus();
+    await a.wake(1);
+    const events = [];
+    await a.app().invoke(tab, 'add', {}, result => events.push(result));
+    if (change === 'blur') { blur(); a.focus(); }
+    if (change === 'late') t.mock.timers.tick(60_000);
+    const item = change === 'public' ? { ...reply, private: false } :
+      change === 'malformed' ? { ...reply, feedback: { ...feedback, kind: 'html' } } : reply;
+    page.views = change === 'withdrawn' ? [item] : [tab, item];
+    await a.wake(++page.revision, change === 'blocked' ? [group, { ...bot, bot: { ...bot.bot, blocked: true } }] : undefined);
+    assert.deepEqual(events, change === 'valid' ? [feedback] : []);
+  }
+});
+
+test('menus cannot attach to messages, collide with root actions or escape a malformed view', async () => {
+  const menu = [{ label: 'Visit', actionId: 'go' }];
+  const page = { ok: true, ack: 0, revision: 1, selected: tab.id, views: [
+    { ...tab, menu: [{ label: 'Wrong', actionId: 'add' }] },
+    { ...tab, menu, id: 'message', surface: 'message' },
+    { ...tab, menu, id: 'broken', blocks: [{ type: 'script' }] },
+  ] };
+  const a = client('a', () => page);
+  await a.wake(1);
+  assert.equal(a.app().tabs.length, 2);
+  for (const view of [...a.app().tabs, ...a.app().messages]) assert.equal(view.menu, undefined);
+});
 
 test('offline selection survives restart, converges across paired clients without messages, and falls back after removal', async () => {
   const state = { ok: true, revision: 0, views: [tab], selected: null };

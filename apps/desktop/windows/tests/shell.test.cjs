@@ -239,7 +239,7 @@ test('pin, timestamp and news menus require an explicit choice in a trusted, in-
   assert.deepEqual(labels, ['Pin chat', 'Unpin chat', 'Show Times', 'Hide Times', 'Unsubscribe', 'Unsubscribe', 'Show in Chat', 'Show in Chat']);
 });
 
-test('search result menus expose only available actions and never act on dismissal', async () => {
+test('bot and search menus expose only validated choices and never act on dismissal', async () => {
   const page = { mainFrame: { url: appURL } };
   const win = { webContents: page, isDestroyed: () => false, getContentSize: () => [320, 500] };
   const event = { sender: page, senderFrame: page.mainFrame };
@@ -255,6 +255,18 @@ test('search result menus expose only available actions and never act on dismiss
       } };
     } },
   });
+  const menu = handlers['shell:bot-menu'];
+  const point = { x: 60, y: 42, labels: ['Read & save', 'Subscriptions'] };
+  assert.throws(() => menu({ ...event, senderFrame: null }, point), /Untrusted/);
+  for (const labels of [[], ['One\nTwo'], [{ role: 'quit' }], ['é'.repeat(129)], Array(9).fill('x')]) {
+    assert.equal(await menu(event, { ...point, labels }), null);
+  }
+  assert.equal(await menu(event, { ...point, x: 333 }), null);
+  assert.equal(rows, undefined);
+  assert.equal(await menu(event, point), null);
+  assert.deepEqual(rows, ['Read && save', 'Subscriptions']);
+  selected = 'Subscriptions';
+  assert.equal(await menu(event, point), 1);
   const open = handlers['shell:search-menu'];
   const request = { x: 12, y: 24, options: { copy: true, copyLink: true, reply: true,
     edit: 'yes', delete: true, select: true } };

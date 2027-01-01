@@ -1,9 +1,14 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { linkHost, type BotBlock } from '../../../mobile/botBlock';
-import { useBotChart, useBotBlocks, type BotBlocksProps, type BotForm } from '../../../mobile/useBotBlocks';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { botImageSize, linkHost, type BotBlock } from '../../../mobile/botBlock';
+import { useBotChart, useBotBlocks, useBotFormKey, type BotBlocksProps, type BotForm } from '../../../mobile/useBotBlocks';
 import './BotBlocks.css';
 
 export function BotBlocks(props: BotBlocksProps) {
+  const key = useBotFormKey(props.blocks);
+  return <Controls key={key} {...props} />;
+}
+
+function Controls(props: BotBlocksProps) {
   const form = useBotBlocks(props);
   return <div className="bot-blocks">
     {props.blocks.map((block, i) => <Block key={i} block={block} path={String(i)} form={form} />)}
@@ -12,6 +17,10 @@ export function BotBlocks(props: BotBlocksProps) {
 
 function Block({ block, path, form }: { block: BotBlock; path: string; form: BotForm }) {
   switch (block.type) {
+    case 'article':
+      return <Article block={block} path={path} form={form} />;
+    case 'image':
+      return <Picture raw={block.image} alt={block.alt} />;
     case 'section':
       return <Section block={block} path={path} form={form} />;
     case 'stack': case 'row': case 'grid':
@@ -60,7 +69,7 @@ function Block({ block, path, form }: { block: BotBlock; path: string; form: Bot
         </div>
       </div>;
     case 'button': case 'link': {
-      const confirming = form.confirming === path && block.type === 'button';
+      const confirming = block.type === 'button' && form.confirming(path, block);
       return <div className="bb-field">
         {confirming && <div role="alert">{block.confirm ?? block.label + '?'}</div>}
         <button type="button" role={block.type === 'link' ? 'link' : undefined} className="bb-control"
@@ -73,6 +82,41 @@ function Block({ block, path, form }: { block: BotBlock; path: string; form: Bot
       </div>;
     }
   }
+}
+
+function Picture({ raw, alt, layout }: { raw: string; alt?: string; layout?: 'lead' | 'thumb' }) {
+  const size = useMemo(() => botImageSize(raw), [raw]);
+  const [failed, setFailed] = useState<string>();
+  if (!size || failed === raw) return alt ? <span>{alt}</span> : null;
+  return <img alt={alt ?? ''} draggable={false} src={'data:image/jpeg;base64,' + raw}
+    className={'bb-' + (layout ?? 'image')} width={size.width} height={size.height}
+    onError={() => setFailed(raw)} />;
+}
+
+function Article({ block, path, form }: {
+  block: Extract<BotBlock, { type: 'article' }>; path: string; form: BotForm;
+}) {
+  const { title, description, image, source, url, featured } = block;
+  const host = linkHost(url);
+  const content = <>
+    {featured && image && <Picture raw={image} layout="lead" />}
+    <span className="bb-story-row">
+      <span className="bb-story-text">
+        <span dir="auto" className="bb-byline">{source}</span>
+        <strong dir="auto" className={featured ? 'bb-headline' : 'bb-story-title'}>{title}</strong>
+        {description && <span dir="auto" className="bb-summary">{description}</span>}
+        {host && <span dir="ltr" className="bb-domain">{host} ↗</span>}
+      </span>
+      {!featured && image && <Picture raw={image} layout="thumb" />}
+    </span>
+  </>;
+  return <div className="bb-story">
+    {host && url ? <button role="link" type="button" className="bb-story-link" disabled={form.blocked}
+      aria-busy={form.busy === path} onClick={() => void form.press(path, { type: 'link', label: title, url })}>
+      {content}
+    </button> : <div>{content}</div>}
+    {form.issue?.path === path && <div role="alert" className="bb-error">{form.issue.message}</div>}
+  </div>;
 }
 
 function Section({ block, path, form }: { block: Extract<BotBlock, { type: 'section' }>; path: string; form: BotForm }) {

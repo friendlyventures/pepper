@@ -1,5 +1,6 @@
 import { useChat } from '../../../mobile/chatContext';
 import type { Person } from '../../../mobile/model';
+import { AppMenu, AppError } from './BotMenu';
 import { useBotBack } from '../../shared/native/Bots';
 import { useAppPage, useAppSettings } from '../../shared/useBotApp';
 import type { ConversationProps } from './Conversation';
@@ -31,7 +32,7 @@ export function Surface({ bot, view }: Props & { view: BotView }) {
         if (host) openLink({ text: href, href, host, destination: href });
       }}
       pending={app.pending === view.id} disabled={!!app.pending || !!(app.appOnly && app.loading)}
-      onAction={(id, fields) => app.invoke(view, id, fields)} />}
+      onAction={view.surface === 'tab' ? bot.kit.invoke : (id, fields) => app.invoke(view, id, fields)} />}
   </>;
 }
 
@@ -97,6 +98,7 @@ function Tabs({ bot }: Props) {
           disabled={!!app.pending} onPress={() => app.alerts(panel, !panel.alerts)}>
           <Glyph name={panel.alerts ? 'bell' : 'bell.slash'} color={c.muted}/>
         </Button>}
+  {panel?.approved && <AppMenu bot={bot}/>}
   </View>;
 }
 
@@ -128,7 +130,7 @@ export function BotPanel({ bot, top }: Props & { top: number }) {
     backgroundColor: c.background, zIndex: 3 }}>
     <Tabs bot={bot}/>
     {panel && <Page key={panel.id} bot={bot} view={panel}/>}
-    {!!bot.app?.error && <Text accessibilityRole="alert" style={{ color: c.error, padding: 8 }}>{bot.app.error}</Text>}
+    <AppError bot={bot}/>
   </View>;
 }
 
@@ -238,6 +240,7 @@ export function AppPage({ peer, destination, active, focused, obscured, forwardi
         onPress={() => app.alerts(view, !view.alerts)}>
         <Glyph name={view.alerts ? 'bell' : 'bell.slash'} color={c.primary}/>
       </GlassButton>}
+      {!update && view && <AppMenu bot={bot} toolbar/>}
       <ToolbarActions sidebar={sidebar}/>
     </View>
     {!view ? <Text accessibilityRole="progressbar" style={{ color: c.muted, padding: 16 }}>Loading…</Text> : <>
@@ -252,7 +255,7 @@ export function AppPage({ peer, destination, active, focused, obscured, forwardi
         </View>}
         <View style={{ width: '100%', maxWidth: 410 }}><BotCard bot={bot} view={update}/></View>
       </ScrollView>}
-      {!!app?.error && <Text accessibilityRole="alert" style={{ color: c.error, padding: 8 }}>{app.error}</Text>}
+      <AppError bot={bot}/>
     </>}
   </View>;
 }

@@ -1,6 +1,6 @@
 import type { Person } from './model';
-import type { BotCommand, BotConversation, BotPreference, BotUI, BotView } from './botUi';
-import { isBotBlocks } from './botBlock';
+import type { BotCommand, BotConversation, BotFeedback, BotPreference, BotUI, BotView } from './botUi';
+import { isBotBlocks, isBotFeedback, isBotMenu } from './botBlock';
 
 type Snapshot = { ok: true; revision: number; ack: number; selected: string | null; views: BotView[] };
 type Local = { page?: Snapshot; edits: BotPreference[] };
@@ -18,6 +18,7 @@ type Peer = Local & {
   error?: string;
   retryAt: number;
   keyboard?: { bot: string; requestId: string; until: number };
+  receipts: Map<string, { bot: string; source: string; until: number; deliver: (result: BotFeedback) => void }>;
   open?: { id: string; revision: number; until: number };
   result?: BotConversation;
 };
@@ -37,7 +38,7 @@ function count(n: unknown): n is number {
   return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 }
 
-function snapshot(value: unknown): Snapshot | undefined {
+function snapshot(value: unknown, feedback?: Map<string, BotFeedback>): Snapshot | undefined {
   const page = value as Snapshot;
   if (page?.ok !== true || !count(page.ack) || !count(page.revision) ||
       !(page.selected === null || typeof page.selected === 'string') ||
@@ -56,9 +57,14 @@ function snapshot(value: unknown): Snapshot | undefined {
         ids.has(v.id) || !['tab', 'message', 'keyboard'].includes(v.surface) || !count(v.created) || !count(v.revision) ||
         ![v.private, v.open, v.approved, v.canApprove, v.unread, v.notify, v.alerts].every(b => typeof b === 'boolean')) continue;
     ids.add(v.id);
+    // Never expose an acknowledgement to persisted state or another window.
+    const { feedback: receipt, menu, ...view } = v as BotView & { feedback?: unknown };
+    if (feedback && isBotFeedback(receipt)) feedback.set(v.id, receipt);
     // A newer control unsupported on this installation is never actionable.
-    views.push({ ...v, contentVersion: v.revision,
-      blocks: isBotBlocks(v.blocks) ? v.blocks : [{ type: 'text', text: v.fallback }] });
+    const supported = isBotBlocks(v.blocks);
+    views.push({ ...view, contentVersion: v.revision,
+      ...(supported && v.surface === 'tab' && menu !== undefined && isBotMenu(menu, v.blocks) && { menu }),
+      blocks: supported ? v.blocks : [{ type: 'text', text: v.fallback }] });
   }
   if (views.filter(v => v.appOnly).length > 1) return;
   return { ok: true, revision: page.revision, ack: page.ack, selected: page.selected, views };
@@ -141,12 +147,14 @@ export function createBotUI(options: Options) {
 
   function focus(id: string) {
     const owner = {};
+    peers.get(id)?.receipts.clear();
     focused.set(id, owner);
     return () => {
       if (focused.get(id) !== owner) return;
       focused.delete(id);
       const p = peers.get(id);
       if (p && live(p)) {
+        p.receipts.clear();
         p.keyboard = undefined;
         p.open = undefined;
         p.result = undefined;
@@ -181,7 +189,7 @@ export function createBotUI(options: Options) {
           [...bots].every(([key, enabled]) => old.bots.get(key) === enabled)) continue;
       // Replace the session object to fence late responses under the old policy.
       const local = old ? { page: old.page, edits: old.edits } : restore(cached?.get(id));
-      const p: Peer = { ...local, id, bots, group, creator, fresh: false, seen: new Map(), retryAt: 0 };
+      const p: Peer = { ...local, id, bots, group, creator, fresh: false, seen: new Map(), receipts: new Map(), retryAt: 0 };
       if (local.page) {
         const size = local.page.views.length;
         restrict(p, { ...local.page });
@@ -234,10 +242,10 @@ export function createBotUI(options: Options) {
       },
       approve: (view, enabled) => submit(p, view, { peer: p.id, action: 'approve', id: view.id, enabled }),
       setAppOnly: (view, enabled) => submit(p, view, { peer: p.id, action: 'appOnly', id: view.id, enabled }),
-      invoke: (view, actionId, fields = {}) => submit(p, view, {
+      invoke: (view, actionId, fields = {}, onFeedback) => submit(p, view, {
         peer: p.id, action: 'invoke', id: view.id, revision: view.revision,
         actionId, fields, requestId: options.uuid().toLowerCase(),
-      }),
+      }, onFeedback),
     };
   }
 
@@ -256,7 +264,8 @@ export function createBotUI(options: Options) {
   }
 
   function apply(p: Peer, result: unknown, publishNow = true) {
-    const page = snapshot(result);
+    const feedback = new Map<string, BotFeedback>();
+    const page = snapshot(result, feedback);
     if (!page) throw new Error('Invalid bot response.');
     if (p.synced && p.page && (page.revision < p.page.revision || page.ack < p.page.ack)) return;
     p.synced = true;
@@ -272,6 +281,23 @@ export function createBotUI(options: Options) {
       }
     }
     restrict(p, page);
+    if (p.receipts.size) {
+      const active = options.active() && focused.has(p.id);
+      const app = page.views.find(v => v.appOnly);
+      for (const [id, request] of p.receipts) {
+        const source = page.views.find(v => v.id === request.source && v.botId === request.bot && v.approved);
+        if (!active || request.until <= Date.now() || !source ||
+            (app && source !== app && !(source.private && source.surface === 'message'))) p.receipts.delete(id);
+      }
+      for (const view of page.views) {
+        const receipt = feedback.get(view.id);
+        if (!receipt || !view.approved || (p.group ? !view.private : view.botId !== p.id)) continue;
+        const request = p.receipts.get(receipt.requestId);
+        if (!request || request.bot !== view.botId) continue;
+        p.receipts.delete(receipt.requestId);
+        request.deliver(receipt);
+      }
+    }
     // Do not release the transcript read gate on a first response that
     // predates a preference change already advertised on the mailbox.
     p.fresh = p.fresh || page.revision >= (revision ?? 0);
@@ -297,7 +323,7 @@ export function createBotUI(options: Options) {
     return offer;
   }
 
-  async function submit(p: Peer, view: BotView, command: BotCommand) {
+  async function submit(p: Peer, view: BotView, command: BotCommand, onFeedback?: (result: BotFeedback) => void) {
     const current = valid(p, view, command.action === 'approve' || command.action === 'appOnly');
     if (!live(p) || !options.active() || !current) {
       throw new Error('This view has changed. Try again.');
@@ -317,6 +343,11 @@ export function createBotUI(options: Options) {
     }
     p.pending = view.id;
     p.error = undefined;
+    if (command.action === 'invoke' && onFeedback && focused.has(p.id)) {
+      // Only in-memory callbacks from this visit can consume feedback.
+      if (p.receipts.size >= 32) p.receipts.delete(p.receipts.keys().next().value!);
+      p.receipts.set(command.requestId, { bot: view.botId, source: view.id, until: Date.now() + 60_000, deliver: onFeedback });
+    }
     if (command.action === 'invoke' && !appOnly && focused.has(p.id)) {
       p.keyboard = { bot: view.botId, requestId: command.requestId, until: Date.now() + 30_000 };
     }
@@ -354,6 +385,7 @@ export function createBotUI(options: Options) {
         : 'Couldn’t confirm the change. Check the latest update.';
       if (live(p)) {
         p.keyboard = undefined;
+        if (command.action === 'invoke') p.receipts.delete(command.requestId);
         p.fresh = false;
         p.error = message;
       }
@@ -402,6 +434,7 @@ export function createBotUI(options: Options) {
           const status = (error as { status?: number })?.status;
           if (status === 401 || status === 403 || status === 404) {
             p.page = undefined;
+            p.receipts.clear();
             p.edits = [];
             p.seen.clear();
             options.store.save(p.id);

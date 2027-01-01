@@ -42,6 +42,7 @@ import { BotApplication } from '../../screens/BotApplication';
 import { BotCards, BotPage, BotTabs, useBotDestination, useBotExposure } from '../../screens/BotConversation';
 import { BotKeyboard, useBotKeyboard } from '../../screens/BotKeyboard';
 import { applicationMode, archiveCard, botTimeline } from '../../botPlacement';
+import { useBotAppKit } from '../../botAppKit';
 import type { BotConversation } from '../../botUi';
 import { headerTravel, nextHeaderLift } from '../../headerMotion';
 import { useChat, useReactionReceipts } from '../../chatContext';
@@ -1426,7 +1427,12 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   const tabs = !searching && !picks && !!bot && !!(bot.tabs.length || bot.approvals.length || page);
   const resting = useSharedValue(0);
   const botFocus = chat.botUI?.focus;
-  useEffect(() => botPeer && focused && !covered ? botFocus?.(peer) : undefined, [botPeer, focused, covered, botFocus, peer]);
+  // Android dialogs take window focus. Keep the app session alive behind
+  // its own menu, while keyboard requests still require the focused chat.
+  const tab = page?.surface === 'tab' ? page : undefined;
+  const botActive = botPeer && !covered && (tab ? foreground : focused);
+  useEffect(() => botActive ? botFocus?.(peer) : undefined, [botActive, botFocus, peer]);
+  const kit = useBotAppKit(bot, tab, { scope: account.id + '/' + peer, active: botActive && !!tab, online: connection === 'online' });
   const margins = useChatHeaderMargins();
   const interactive = focused && !page && !searching && !picks && !member && !viewingPhoto && !forwarding && !point && !pickingLocation;
   const recording = file.pending?.kind === 'voice';
@@ -1913,7 +1919,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
       {tabs && bot && <View style={[protectedArea, { paddingTop: margins.marginTop + actionSize + 6 }]}>
         <ConversationHeader ref={header} peer={peer} contact={contact} beforeProfile={beforeProfile} search={openSearch}
           split={split} vertical={vertical} progress={resting} />
-        <BotTabs bot={bot} selected={page?.surface === 'tab' ? page : undefined} choose={choose}
+        <BotTabs bot={bot} selected={tab} choose={choose} kit={kit} scope={account.id + '/' + peer}
           chatUnread={!!chat.unreadByPeer?.[peer] || bot.messages.some(view => view.unread)} />
       </View>}
       <View style={s.viewport}>
@@ -2114,7 +2120,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
           newer={insertions.slice(index + 1).map(next => next.layout)} stage={stage} dock={dock} finish={finish} />)}
       </View>
       {bot && page && <View style={[StyleSheet.absoluteFill, protectedArea]}>
-        <BotPage key={page.id} view={page} bot={bot} scope={account.id + '/' + peer}
+        <BotPage key={page.id} view={page} bot={bot} scope={account.id + '/' + peer} kit={tab ? kit : undefined}
           active={focused && !covered} close={chatOnly} group={!!contact?.group} positions={positions} />
       </View>}
       </View>
