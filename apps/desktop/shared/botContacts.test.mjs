@@ -23,10 +23,14 @@ test('compose searches all eligible chats, while the directory lists people only
   assert.deepEqual(newChatContacts(contacts, '', true), [owner, human]);
 });
 
-test('a bot with the same name as a contact can never enter a normal invitation or new group', () => {
+test('a bot namesake never enters the human invitation list, even with group creation access', () => {
   assert.deepEqual(newChatContacts(chat.contacts, 'scout'), [human, bot]);
   const selected = [human.id, bot.id];
   assert.deepEqual(groupChoices(chat, undefined, selected).choices, [human]);
+  const eligible = { ...bot, bot: { ...bot.bot, groupCreation: 'allowed', groupCreationVersion: 1 } };
+  const draft = groupChoices({ ...chat, contacts: [human, eligible] }, undefined, selected);
+  assert.deepEqual(draft.choices, [human, eligible]);
+  assert.deepEqual(draft.members, [human.id]);
   const picker = groupChoices(chat, group, selected);
   assert.deepEqual(picker.choices, [human, bot]);
   assert.deepEqual(picker.members, [human.id]);

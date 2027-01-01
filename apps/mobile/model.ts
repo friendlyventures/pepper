@@ -5,6 +5,9 @@ export type BotProfile = {
   ownerPhotos?: boolean;
   ownerVoice?: boolean;
   profileVersion?: number;
+  // Eligible direct contacts, including non-hosts with existing group access.
+  groupCreation?: 'approve' | 'allowed';
+  groupCreationVersion?: number;
   posting?: GroupBotPosting;
   operator: string;
   description: string;
@@ -35,10 +38,19 @@ export class GroupAttachmentError extends Error {
     super('This group includes files or voice messages. Check that the new members’ nodes are online and up to date, then try again.');
   }
 }
+export type GroupBotChoice = {
+  id: string;
+  accessRevision: string;
+  profileVersion: number;
+  allowGroup: boolean;
+  allowUpdates: boolean;
+};
+export type GroupBotSelection = { requestId: string; bots: GroupBotChoice[] };
+export class GroupCreationError extends Error {}
 export type GroupActions = {
   invitations: GroupInvite[];
   canCreateGroupPhoto?: boolean;
-  create: (members: string[], title?: string, photo?: string) => Promise<Group>;
+  create: (members: string[], title?: string, photo?: string, selection?: GroupBotSelection) => Promise<Group>;
   respond: (group: string, accept: boolean) => Promise<void>;
   rename: (group: string, title: string) => Promise<void>;
   setPhoto: (group: string, photo: string | null) => Promise<void>;
