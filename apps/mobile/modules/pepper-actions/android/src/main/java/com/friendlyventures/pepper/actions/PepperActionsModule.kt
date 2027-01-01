@@ -36,7 +36,7 @@ class PepperActionsModule : Module() {
   }
   private val shares = IncomingShare
   private val selectionShare = SelectionShare()
-  private var browser: Promise? = null
+  private var browser: (() -> Unit)? = null
   private val context get() = requireNotNull(appContext.reactContext)
   private val pastes = mutableMapOf<Int, ImagePaste>()
 
@@ -95,10 +95,13 @@ class PepperActionsModule : Module() {
       if (activity == null || activity.isFinishing || activity.isDestroyed || browser != null ||
         (context as? ReactContext)?.lifecycleState != LifecycleState.RESUMED || !isBrowserLink(url)) {
         promise.reject("ERR_BROWSER", "Can’t open this link right now.", null)
-      } else if (openBrowserTab(activity, url)) {
-        browser = promise
       } else {
-        promise.resolve(false)
+        val menu = openBrowserTab(activity, url)
+        if (menu == null) promise.resolve(false)
+        else browser = {
+          menu.cancel()
+          promise.resolve(true)
+        }
       }
     }.runOnQueue(Queues.MAIN)
     // A tab runs in the browser's activity. Resume on return to Pepper even
@@ -106,7 +109,7 @@ class PepperActionsModule : Module() {
     OnActivityEntersForeground {
       val pending = browser
       browser = null
-      pending?.resolve(true)
+      pending?.invoke()
     }
     AsyncFunction("canPlayHdrVideo") Coroutine { width: Int, height: Int ->
       val display = withContext(Dispatchers.Main) { appContext.currentActivity?.window?.decorView?.display }

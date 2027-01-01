@@ -21,6 +21,8 @@
   </queries>
   <application android:appComponentFactory="com.friendlyventures.pepper.actions.DocumentComponentFactory"
     tools:replace="android:appComponentFactory">
+    <activity android:name=".OpenInBrowserActivity" android:exported="false"
+      android:noHistory="true" android:theme="@android:style/Theme.NoDisplay" />
     <service android:name=".DocumentRenderer" android:exported="false"
       android:process=":pdf" android:isolatedProcess="true" />
     <provider
