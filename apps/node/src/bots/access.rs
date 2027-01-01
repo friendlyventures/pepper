@@ -17,6 +17,8 @@ pub(crate) struct Access {
     revision: i64,
     pub direct_messages: bool,
     pub owner_alerts: bool,
+    #[serde(default)]
+    pub personal_apps: bool,
     pub group_mode: GroupMode,
     pub groups: Vec<String>,
 }
@@ -28,6 +30,7 @@ impl Default for Access {
             revision: 0,
             direct_messages: true,
             owner_alerts: true,
+            personal_apps: false,
             group_mode: GroupMode::All,
             groups: Vec::new(),
         }
@@ -36,25 +39,44 @@ impl Default for Access {
 
 impl Access {
     pub(super) fn read(db: &Connection, bot: EndpointId) -> Result<Self> {
-        let value: Option<String> = db
+        let value: Option<(String, Option<i64>)> = db
             .query_row(
-                "SELECT policy FROM bot_policies WHERE bot=?",
+                "SELECT policy, revision FROM bot_policies
+                 LEFT JOIN bot_personal_apps USING(bot) WHERE bot=?",
                 [bot.to_string()],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
         match value {
-            Some(raw) => Ok(serde_json::from_str(&raw)?),
+            Some((raw, grant)) => {
+                let mut access: Self = serde_json::from_str(&raw)?;
+                access.personal_apps = grant == Some(access.revision);
+                Ok(access)
+            }
             None => Ok(Self::default()),
         }
     }
 
     pub(super) fn write(&self, db: &Connection, bot: EndpointId) -> Result<()> {
+        // Earlier nodes reject unknown policy fields. Keep the opt-in separate
+        // and invalidate it on any policy edit made during a rollback.
         db.execute(
-            "INSERT INTO bot_policies(bot,policy) VALUES(?,?)
+            "INSERT INTO bot_policies(bot,policy) VALUES(?,json_remove(?, '$.personalApps'))
             ON CONFLICT(bot) DO UPDATE SET policy=excluded.policy WHERE policy<>excluded.policy",
             params![bot.to_string(), serde_json::to_string(self)?],
         )?;
+        if self.personal_apps {
+            db.execute(
+                "INSERT INTO bot_personal_apps(bot,revision) VALUES(?,?)
+                 ON CONFLICT(bot) DO UPDATE SET revision=excluded.revision",
+                params![bot.to_string(), self.revision],
+            )?;
+        } else {
+            db.execute(
+                "DELETE FROM bot_personal_apps WHERE bot=?",
+                [bot.to_string()],
+            )?;
+        }
         Ok(())
     }
 
@@ -81,6 +103,76 @@ impl Access {
 }
 
 impl Hub {
+    // The caller holds the person's archive lock and supplies its current,
+    // unblocked contact revision. A new assignment or block cycle must not
+    // let queued work use a target from an earlier grant.
+    fn personal_target_locked(
+        &self,
+        state: &State,
+        person: EndpointId,
+        bot: EndpointId,
+        revision: &str,
+    ) -> Result<Option<String>> {
+        if state.retired || revision.is_empty() {
+            return Ok(None);
+        }
+        let access = Access::read(&state.db, bot)?;
+        let enabled = if person == self.owner() {
+            access.owner_alerts
+        } else {
+            access.personal_apps
+        };
+        if !access.direct_messages || !enabled {
+            return Ok(None);
+        }
+        let epochs: Option<(i64, i64)> = state
+            .db
+            .query_row(
+                "SELECT b.epoch,a.epoch FROM bots b JOIN assignments a ON a.bot=b.id
+             WHERE b.id=? AND a.person=? AND b.external IS NULL AND NOT b.paused AND NOT b.removed",
+                params![bot.to_string(), person.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((epoch, assignment)) = epochs else {
+            return Ok(None);
+        };
+        let binding = format!("ui.personal.v1/{bot}/{person}/{epoch}/{assignment}/{revision}");
+        let key = digest(binding.as_bytes());
+        Ok(Some(format!(
+            "cnp_{:032x}",
+            u128::from_be_bytes(key[..16].try_into()?)
+        )))
+    }
+
+    pub(crate) fn personal_target(
+        &self,
+        person: EndpointId,
+        bot: EndpointId,
+        revision: &str,
+    ) -> Result<Option<String>> {
+        let state = self.state()?;
+        self.personal_target_locked(&state, person, bot, revision)
+    }
+
+    // Keep the registry grant through COMMIT in the recipient's archive.
+    pub(crate) fn personal_grant(
+        &self,
+        session: &Session,
+        person: EndpointId,
+        target: &str,
+        revision: &str,
+    ) -> Result<impl Drop + '_> {
+        let state = self.active_lease(session)?;
+        ensure!(
+            self.personal_target_locked(&state, person, session.id, revision)?
+                .as_deref()
+                == Some(target),
+            Denied::BotUnavailable
+        );
+        Ok(state)
+    }
+
     pub(crate) fn access(&self, bot: EndpointId) -> Result<Access> {
         Access::read(&self.state()?.db, bot)
     }
@@ -122,6 +214,9 @@ impl Hub {
 
     // Called inside the owner's store lock after validating group ownership.
     pub(crate) fn set_access(&self, bot: EndpointId, mut next: Access) -> Result<Access> {
+        if !next.direct_messages {
+            next.personal_apps = false;
+        }
         ensure!(
             next.group_mode == GroupMode::Selected || next.groups.is_empty(),
             Denied::Invalid
