@@ -136,7 +136,8 @@ export function AppMenu({ bot, toolbar }: Props & { toolbar?: boolean }) {
   }, [kit, panel]);
   if (!labels.length || !panel?.approved) return null;
   return <GlassButton ref={anchor} toolbarButton label="App menu" disabled={kit.menuDisabled}
-    style={toolbarCircle} onPress={() => ActionSheetIOS.showActionSheetWithOptions({
+    radius={toolbar ? toolbarCircle.borderRadius : 15}
+    style={toolbar ? toolbarCircle : { width: 30, height: 30 }} onPress={() => ActionSheetIOS.showActionSheetWithOptions({
       anchor: findNodeHandle(anchor.current) ?? undefined, options: labels,
     }, choose)}>
     <Glyph name="ellipsis" size={17} color={toolbar ? c.primary : c.muted}/>

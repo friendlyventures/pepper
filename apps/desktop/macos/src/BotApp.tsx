@@ -84,7 +84,7 @@ function Tabs({ bot }: Props) {
   }
   React.useLayoutEffect(() => reveal(panel?.id ?? ''), [panel?.id]);
   if (!app) return null;
-  return <View style={[s.line, { height: tabHeight, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.line, paddingLeft: 10 }]}>
+  return <View style={[s.line, { height: tabHeight, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.line, paddingHorizontal: 10 }]}>
   <MacPressable accessibilityRole="tab" accessibilityState={{ selected: !panel }} accessibilityLabel="Chat"
     focusable={!app.pending} disabled={!!app.pending} onPress={() => choose()}
     highlight={c.surface} style={[s.line, s.tab, !panel && { backgroundColor: c.selection }]}>
