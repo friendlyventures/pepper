@@ -100,6 +100,8 @@ Check `ready.capabilities` on every connection. It lists operations the node sup
 | `ui.activity.v1` | With both UI capabilities, add [read positions, local segments and tab notices](#tab-activity). |
 | `ui.personal.v1` | With all three UI capabilities, receive [account routes](#accounts) for private tabs and notices. |
 | `ui.direct.v1` | With `ui.personal.v1` and its prerequisites, update [live cards in a direct chat](#direct-cards) after someone messages the bot. |
+| `ui.group.v1` | With `ui.v1` and `ui.apps.v1`, declare a [shared group app](#shared-group-apps) and receive approved tab addresses. |
+| `ui.instances.v1` | With `ui.v1` and `ui.apps.v1`, publish related tabs, [local search and entry](#local-search-and-entry), and private selection feedback. |
 | `ui.tiles.v1` | With `ui.activity.v1`, `ui.apps.v1` and `ui.v1`, publish [illustrated buttons and searchable grids](#tile-buttons). |
 | `photo` | [Send a JPEG](#owner-photos) to the owner. |
 | `photoPng` | With `photo`, send a [transparent PNG](#owner-photos) to the owner. |
@@ -203,6 +205,75 @@ Use `notify:true` for milestones. Mute and preview preferences apply. A preview 
 
 Cards are [bounded views](#keep-a-message-in-history). This capability grants no archived messages, keyboards, group posts or raw notifications. Moving the conversation to App only retires its direct cards. After reverting to Chat or regaining access, wait for another eligible DM. Discard work for any retired route and acknowledge in-flight events without applying them.
 
+## Shared group apps
+
+A group creator can approve a shared workspace when adding an app, or from the member profile later. Only the creator who hosts the worker can do this. The worker gets a route for shared tabs. It can’t use that permission to post chat messages, send notifications or hide Chat. Joining a group does not grant personal app access.
+
+### Declare an app
+
+Request `ui.group.v1` with `ui.v1` and `ui.apps.v1`. Also request `ui.instances.v1` if members should be able to create several lists. Check the echoed capabilities in `ready` on each connection. A node that omits `ui.group.v1` cannot accept a declaration. Use your existing chat flow there.
+
+```json
+{"type":"auth","token":"pepper_demo_only_1","capabilities":["ui.v1","ui.apps.v1","ui.group.v1","ui.instances.v1"]}
+```
+
+When the node accepts `ui.group.v1`, the next worker frame must be one `groupApp` within ten seconds. If you also negotiated personal apps, expect the initial `accounts` frame before the group snapshot. The declaration advertises the app without authorizing any group.
+
+```json
+{"type":"groupApp","viewId":"shopping","name":"Lists","description":"Shop together in a shared grocery list.","instances":true,"creation":{"label":"List name","placeholder":"Groceries","submit":"Create shared list"}}
+```
+
+Use a stable tab ID. The name takes 1–80 UTF-8 bytes and the description takes 1–512. Trim both and exclude control characters. For one fixed tab omit `instances` and `creation`. For multiple tabs, check for `ui.instances.v1` before sending `instances:true`. The optional `creation` object offers to name the first tab during setup. Supply all three strings, each 1–80 trimmed UTF-8 bytes. The placeholder is a suggestion. Confirming a blank name accepts it. Skipping naming sends no name.
+
+### Read the route snapshot
+
+The answer is a complete `groupApps` frame. It may start with an empty `destinations` array. Expect a new snapshot when approvals change, even while processing another event. Do not acknowledge snapshots.
+
+```json
+{"type":"groupApps","destinations":["cga_0123456789abcdef0123456789abcdef"],"initialNames":{"cga_0123456789abcdef0123456789abcdef":"Groceries"}}
+```
+
+- Use only current `cga_` addresses. Keep them private to the worker. Each belongs to one app installation in one group. Cancel queued changes and stop publishing when its address disappears.
+- Consume an optional `initialNames` entry once when initializing that installation. Save the result durably. Reconnection can replay the entry after someone has renamed a list.
+- The optional `previous` map links a new `cga_` address to a still-authorized `cng_` address. On explicit approval the node can move a matching tab in place, including a pending tab. The prior tab must belong to the same bot, membership and view ID. For a single fixed tab, its title must also match. Turn off an active App only mode before migration. Migrate the existing data exactly once before repainting. Keep its name. Stopping posting permission retires the old address independently.
+- After reconnecting, send the identical declaration and wait for the current snapshot. Disconnecting alone preserves approval. A changed declaration, a session without this capability, removal of the bot or revoked access can invalidate existing grants. A later approval gets a fresh address.
+
+### Publish and rename tabs
+
+A single fixed tab must use the declared ID and exact title. With `instances:true`, the first tab keeps the declared ID while its title can change. Give each additional tab a stable, distinct ID and set `instanceOf` to the first ID. Keep the first ID reserved even if its tab is archived. Send `notify:false` and omit `appOnly`. The creator already approved the workspace, so members can open a published tab without a second review.
+
+```json
+{"type":"ui","target":"cga_0123456789abcdef0123456789abcdef","requestId":"1111111111111111111111111111111111111111111111111111111111111111","notify":false,"view":{"surface":"tab","id":"shopping","title":"Groceries","fallback":"Add a grocery item","blocks":[{"type":"quickAdd","id":"find","field":"item","actionId":"add","placeholder":"Search or add","allowCustom":true,"options":[{"label":"Milk","aliases":["dairy"],"detail":"One bottle"}],"recent":["Oats"]}]}}
+```
+
+```json
+{"type":"ui","target":"cga_0123456789abcdef0123456789abcdef","requestId":"2222222222222222222222222222222222222222222222222222222222222222","notify":false,"view":{"surface":"tab","id":"list.2","instanceOf":"shopping","title":"Picnic","fallback":"Pack fruit","blocks":[{"type":"text","text":"Pack fruit"}]}}
+```
+
+Use `withdraw` with the actual `viewId`. Withdrawing any instance, even the first, removes just that tab. The group creator can uninstall the workspace separately. Withdrawing the only tab of a fixed single-tab declaration also retires its address. Never repurpose one list’s ID for another. Personal apps can also use `instanceOf` with `ui.instances.v1` on an existing personal route, independently of group access.
+
+### Handle a shared action
+
+Both `target` and `destinationId` identify the shared address. Require equality and match it to your latest snapshot. `viewId` identifies the specific tab or keyboard. All shared callbacks have `owner:false`. Keep actions scoped to the current list and deduplicate by `eventId`.
+
+```json
+{"type":"event","kind":"action","eventId":"97779347-d660-4145-97b6-b5291f56a693","requestId":"af687cbf-a9f3-49ba-8a65-5dfce68975a0","owner":false,"senderId":"shopper1","chatId":"group1","target":"cga_0123456789abcdef0123456789abcdef","destinationId":"cga_0123456789abcdef0123456789abcdef","actorGrant":"cua_0123456789012345678901234567890123456789012","viewId":"shopping","surface":"tab","revision":1,"actionId":"add","fields":{"item":"2 pears"}}
+```
+
+Use the action’s temporary `actorGrant` only for a quiet private keyboard. With `ui.instances.v1`, include `feedbackOnly:true` to show a temporary result without a lasting keyboard. Use one text block, omit `open` and `menu`, and echo the action’s request ID in `feedback` within 60 seconds.
+
+```json
+{"type":"ui","target":"cua_0123456789012345678901234567890123456789012","requestId":"3333333333333333333333333333333333333333333333333333333333333333","notify":false,"view":{"surface":"keyboard","id":"result","title":"Lists","fallback":"Pears added","feedbackOnly":true,"blocks":[{"type":"text","text":"Pears added"}],"feedback":{"kind":"toast","text":"Pears added","requestId":"af687cbf-a9f3-49ba-8a65-5dfce68975a0"}}}
+```
+
+After creating a tab, publish it first. Then include its exact `selectViewId` in private `feedback` for the same bot and address. Only the device awaiting that request should switch. For a personal app, attach feedback to the personal tab instead. Acknowledge the original action as usual.
+
+### Local search and entry
+
+With `ui.instances.v1`, use `quickAdd` as the first top-level block of a tab. The example above includes every required field. Supply `allowCustom:true`, an array of recent strings and an array of options. Each option has a `label` and optional `aliases`, `detail` and `value`. The device filters locally. Selecting an option submits its value or label. Choosing a recent item submits that string. Entering a custom line submits it only after confirmation. The action carries only the declared field. Other buttons never submit the search text. Use trimmed lines up to 4,096 UTF-8 bytes without control characters. Labels, aliases, details and placeholders allow 256 bytes each. The normal view size limit applies. Older group peers receive the tab fallback in place of this control.
+
+For naming, a top-level tab input can specify `submitActionId` to trigger an ordinary enabled button on Return. The button must appear directly in the tab and cannot require confirmation or be destructive. A blank optional input may be absent from `fields`. A menu prompt with a placeholder can specify `allowEmpty:true` to receive an explicit empty string after confirmation. Keep suggestions in placeholders so the user can start typing without clearing text.
+
 ## Publishing an interface
 
 Opt in with `"capabilities":["ui.v1"]` in `auth`. Wait for `ui.v1` in `ready` on every connection. Keep plain commands for people on older clients. Without negotiation, skip interface frames. Never turn a failed personal delivery into a group post.
@@ -242,7 +313,7 @@ For example, a shopping bot can publish this list to a group. In this example a 
 
 The node returns `{"type":"published","requestId":"…","revision":1}`. It accepted the view. A participant might still need to approve it. For a refresh, keep the target, surface and view ID. Send the complete next view with a fresh request ID. To remove it send `withdraw` with `requestId`, `target`, `surface` and `viewId`. For both operations use a unique request ID of **64 lowercase hexadecimal characters**. Persist the request before sending. Replay its exact body and key after a lost receipt.
 
-A `rejected` response includes the request ID and a code of `invalid` or `forbidden`. Check your content or permission before retrying. Never guess another target. Treat a malformed frame separately under [Errors](#errors).
+A `rejected` response includes the request ID and a code of `invalid` or `forbidden`. Workers negotiating `ui.instances.v1` receive `capacity` when exceeding the eight-control or 150 KiB combined limit for that audience. Check your content or permission before retrying. Never guess another target. Treat a malformed frame separately under [Errors](#errors).
 
 ### Actions and audience
 
@@ -331,7 +402,7 @@ For a group destination the same flag offers a choice. Only the group creator ca
 
 In app-only mode the page fills the conversation. There is no separate inbox or stream. Keep essential information and controls in the app. Use [tab notices](#tab-activity) for alerts and private confirmations. Ordinary Chat still shows personal messages when available.
 
-Each bot can offer one app per destination. Keep the declaration on updates and withdraw the view to remove it. Personal grants cannot set the mode. Shared dashboard data is visible to the group. Send individual results using the participant's grant.
+Each bot can offer one App only page per destination. Keep the declaration on updates and withdraw the view to remove it. Personal grants cannot set the mode. Shared dashboard data is visible to the group. Send individual results using the participant's grant.
 
 ### Menus, prompts and feedback
 
@@ -374,14 +445,14 @@ Omit `feedback` on the initial page. A tab menu has one to eight items with dist
 | Menu item | On the device | What reaches the worker |
 | --- | --- | --- |
 | `label`, `blocks` | Opens a sheet titled with the label. | A button inside submits only that sheet’s fields. |
-| `label`, `actionId`, `prompt` | Asks for one value. | Submit sends only the named field, trimmed and nonempty, up to 4,096 UTF-8 bytes. |
+| `label`, `actionId`, `prompt` | Asks for one value. | Submit sends only the named field, trimmed and nonempty by default, up to 4,096 UTF-8 bytes. See [optional empty prompts](#local-search-and-entry). |
 | `label`, `actionId` | Optionally asks for `confirm` first. | The action arrives with empty `fields`. |
 
 Opening a sheet or prompt and canceling it sends nothing. An action item can set `destructive:true`. Use either a prompt or a confirmation. Each sheet, prompt and the main page has its own form. Keep each action ID in one form, even when the button is disabled. Field names may repeat between forms. The serialized `fields` object must fit in 32 KiB.
 
 With both capabilities the action event also carries a lowercase UUID in `requestId`. Copy it unchanged into `view.feedback.requestId` for a single result. The outer publication still needs its own 64-character request ID. Keep deduplicating by `eventId`.
 
-Use `toast` for confirmation, `error` to explain a problem while preserving the prompt for retry, or `alert` for a result that needs acknowledgment. For a personal app, use the action’s current `target`. For an owner action without a personal target, use `owner`. For one group participant, use the exact `actorGrant`. Group destinations reject feedback. A group bot can use a private message or keyboard for the result.
+Use `toast` for confirmation, `error` to explain a problem while preserving the prompt for retry, or `alert` for a result that needs acknowledgment. For a personal app, use the action’s current `target`. For an owner action without a personal target, use `owner`. For one group participant, use the exact `actorGrant`. Group destinations reject feedback. For a shared app action, only a quiet private keyboard is available. Other group actions can use a private message or keyboard.
 
 The node accepts one result within 60 seconds of the action. The latest result can survive a silent refresh of that view until the original deadline, provided it fits the view limit. Leave room for the result on refresh. Paired devices can receive the same view, but only the initiating device displays feedback once while focused and waiting. A result is temporary. Reflect lasting changes in the page itself. After a lost publication receipt, retry the exact original request. If the deadline has passed and the node rejects the result, publish the current state without feedback under a new request ID. Avoid repeating the underlying operation.
 
@@ -504,7 +575,7 @@ Read `kind` first. Only message events carry `text`. Workers have no access to c
 | `chatId`, `senderId` | Opaque references scoped to this bot. Nodes can remap them when crossing between homes. |
 | `messageId` | The incoming message, or the bot message that received a reaction. For edits and deletions, use the UUID returned by `posted`. |
 | `requestId` | A worker-generated key for one operation. Use 1–128 ASCII letters, digits, periods, underscores or hyphens. Reuse the key only for an identical retry. |
-| `destinationId` | A group posting permission issued to the bot. It starts with `cng_` followed by 32 lowercase hexadecimal characters. |
+| `destinationId` | A `cng_` group posting permission, or a `cga_` tab address on shared app actions only. Both have 32 lowercase hexadecimal characters after the prefix. |
 
 ### Owner event times
 
@@ -522,7 +593,7 @@ For a **single group**, accept only `mention` or `reply` with a `destinationId` 
 {"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d913","kind":"mention","destinationId":"cng_0123456789abcdef0123456789abcdef","chatId":"group1","senderId":"user1","messageId":"msg13","text":"Which aisle has milk?"}
 ```
 
-A group event includes `destinationId` only when the same posting permission was active at both queueing and delivery. Granting permission later doesn't label earlier events. A regular group reply uses only `eventId` for routing and works without a posting destination.
+A mention or reply includes `destinationId` only when the same posting permission was active at both queueing and delivery. Granting permission later doesn't label earlier events. A regular group reply uses only `eventId` for routing and works without a posting destination.
 
 ## Delivery and typing
 
