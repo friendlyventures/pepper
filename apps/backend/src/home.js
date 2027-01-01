@@ -94,10 +94,10 @@ export const home = linux => /* HTML */ `
     <div class="discover in" id="discover">
       <section aria-labelledby="app-story">
         <h2 id="app-story"><em>Apps</em> you open</h2>
-        <p>Open a shared list right in Pepper. <span class="tap-example">Tap an item in Bushel to check it off for everyone.</span><noscript>Everyone in your household sees the same list in Bushel.</noscript></p>
+        <p>Each app gets a full screen of its own in Pepper. It can be private or shared with a group, and it can include chat.</p>
         <div class="market-stage">
           <div class="groceries">
-            <div class="identity"><img src="/site/bot-bushel.webp" loading="lazy" width="36" height="36" alt="">Bushel <span>Household</span></div>
+            <div class="identity"><img src="/site/bot-bushel.webp" loading="lazy" width="36" height="36" alt="">Bushel <span>Example app</span></div>
             <div role="status" id="in-basket">6 to get · 0 in basket</div>
             <progress max="6" value="0" aria-labelledby="in-basket"></progress>
             <div class="products" role="group" aria-label="Try checking off ingredients">
@@ -111,10 +111,10 @@ export const home = linux => /* HTML */ `
       </section>
       <section aria-labelledby="bot-story">
         <h2 id="bot-story"><em>Bots</em> you message</h2>
-        <p>Send Parcel a tracking number. Its reply updates as your package makes its way to you.</p>
+        <p>Bots reply with live cards and buttons right in chat. A card can update for everyone while the bot replies privately to you.</p>
         <div class="delivery-stage">
           <div class="delivery" data-stop="0">
-            <div class="identity"><img src="/site/bot-parcel.webp" loading="lazy" width="36" height="36" alt="">Parcel <span>Sample chat</span></div>
+            <div class="identity"><img src="/site/bot-parcel.webp" loading="lazy" width="36" height="36" alt="">Parcel <span>Example bot</span></div>
             <div class="sample-number">1Z8A3V620349273456</div>
             <div class="parcel-reply">${deliveryCard}</div>
             <button type="button" hidden>Next update →</button>

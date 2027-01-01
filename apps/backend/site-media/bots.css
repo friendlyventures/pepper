@@ -14,14 +14,12 @@
 [hidden], .pw-theme, [data-copy] { display: none }
 .symbols { position: absolute }
 body {
-  --ink: #272522;
-  --quiet: #645e55;
-  --paper: #fffcf5;
-  --line: #dad6ca;
-  --accent: #b7371e;
-  --soft: #f2eee4;
-  --cool: #1a6157;
-  --mint: #e0eee4;
+  --ink: var(--p-text);
+  --quiet: var(--p-muted);
+  --paper: var(--p-background);
+  --line: var(--p-line);
+  --accent: var(--p-primary);
+  --soft: var(--p-surface);
   background: var(--paper);
   color: var(--ink);
   font: 17px/1.6 'Helvetica Neue', Helvetica, Arial, sans-serif;
@@ -29,21 +27,11 @@ body {
   margin: 0;
   -webkit-font-smoothing: antialiased;
 }
-body[data-theme=ember] {
-  --ink: #fff6e8;
-  --quiet: #cfc5b7;
-  --paper: #211f20;
-  --line: #4f4946;
-  --accent: #ff976d;
-  --soft: #342f2e;
-  --cool: #9addc0;
-  --mint: #223931;
-}
 button, input { color: inherit; font: inherit; letter-spacing: inherit }
 button { cursor: pointer; background: none; border: 0; padding: 0 }
 a { color: inherit; text-decoration: none }
 a:hover, .pw-theme:hover, nav [aria-current] { color: var(--accent) }
-:focus-visible { outline: 3px solid #1384cc; outline-offset: 3px; border-radius: 4px }
+:focus-visible { outline: 3px solid var(--p-primary); outline-offset: 3px; border-radius: 4px }
 .skip { position: fixed; top: -100px; left: 12px; z-index: 5; padding: 8px; background: var(--paper) }
 .skip:focus { top: 8px }
 .wrap { width: min(89%, 1160px); margin-inline: auto }
@@ -75,8 +63,8 @@ h2 { font-size: clamp(36px, 3.5vw, 48px) }
 .hero p { font-size: clamp(17px, 1.46vw, 20px); color: var(--quiet); max-width: 445px; line-height: 1.47; text-wrap: pretty; margin: 20px 24px 28px 0 }
 .actions { gap: clamp(16px, 2vw, 30px); font-size: 16px; font-weight: 580 }
 .actions span { margin-left: .25em }
-.cta { display: inline-flex; align-items: center; gap: 6px; border-radius: 100px; background: #c4381d; color: white; padding: 13px 23px }
-.cta:hover { background: #a52e15; color: white }
+.cta { display: inline-flex; align-items: center; gap: 6px; border-radius: 100px; background: var(--accent); color: var(--p-onPrimary); padding: 13px 23px }
+.cta:hover { background: var(--p-primaryHover); color: var(--p-onPrimary) }
 .pager { justify-content: space-between; gap: 16px }
 .bot-icon, .demo-index img { border-radius: 50%; vertical-align: middle }
 .demo-index { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 260px); justify-content: center; align-items: center; border-top: 1px solid var(--line); padding-block: 16px }
@@ -101,7 +89,8 @@ h2 { font-size: clamp(36px, 3.5vw, 48px) }
 .how a, .pager a { color: var(--accent); font-weight: 550; white-space: nowrap }
 .how a:hover, .pager a:hover { text-decoration: underline; text-underline-offset: 3px }
 .how { border-top: 1px solid var(--line); padding-top: 54px; margin-bottom: 74px }
-.ha-about a { color: var(--accent); display: inline-block; font-weight: 550; margin-top: 20px }
+.ha-about > a { color: var(--accent); display: inline-block; font-weight: 550; margin-top: 20px }
+.ha-about p a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px }
 .ha-about a:hover { text-decoration: underline; text-underline-offset: 4px }
 .route { display: grid; grid-template-columns: repeat(3,1fr); gap: 5%; margin-top: 38px }
 .route section { position: relative; display: flex; flex-direction: column }
@@ -117,15 +106,15 @@ footer a:first-child { margin-right: auto; font-weight: bold; color: var(--ink) 
 code,pre,kbd,.format { font: .91em/1.6 ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace; letter-spacing: -.02em }
 code,kbd { background: var(--soft); border-radius: 5px; padding: .12em .28em }
 pre code { font: inherit; padding: 0; background: none }
-.snippet { background: #202328; color: #f1efe5; border-radius: 15px; margin: 20px 0; position: relative; overflow: hidden }
-pre { font-size: 14px; tab-size: 2; margin: 0; padding: 17px 22px 22px; overflow: auto; scrollbar-color: #72757a transparent }
-pre:focus-visible { outline-offset: -4px; outline-color: #93d6fb }
+.snippet { background: var(--p-panel); color: var(--p-text); border-radius: 15px; margin: 20px 0; position: relative; overflow: hidden }
+pre { font-size: 14px; tab-size: 2; margin: 0; padding: 17px 22px 22px; overflow: auto; scrollbar-color: var(--p-muted) transparent }
+pre:focus-visible { outline-offset: -4px; outline-color: var(--p-primary) }
 .language-json { white-space: pre-wrap; overflow-wrap: anywhere }
 .language-json .token { word-break: break-all }
-.str { color: #b5dfa5 }
-.key { color: #f7c69f }
-.lit { color: #a5d2ff }
-.format { padding: 14px 22px; font-size: 13px; border-bottom: 1px solid #ffffff20; color: #d3d3cd }
+.str { color: var(--p-outgoingNote) }
+.key { color: var(--p-primary) }
+.lit { color: var(--p-warning) }
+.format { padding: 14px 22px; font-size: 13px; border-bottom: 1px solid #ffffff20; color: var(--p-muted) }
 .format { text-transform: uppercase; letter-spacing: .05em }
 [data-js] [data-copy] { position: absolute; top: 5px; right: 9px; display: flex; gap: 7px; padding: 8px; align-items: center; font-size: 14px; border-radius: 7px }
 [data-copy] svg { width: 16px; height: 16px }
@@ -138,7 +127,7 @@ pre:focus-visible { outline-offset: -4px; outline-color: #93d6fb }
 .toc strong { margin: 0 12px 14px; font-size: 16px }
 .toc a { padding: 6px 12px; font-size: 15px; color: var(--quiet); border-radius: 8px }
 .toc a:hover, .toc [aria-current] { background: var(--soft); color: var(--accent) }
-.toc a:last-child { margin-top: 12px; color: var(--cool) }
+.toc a:last-child { margin-top: 12px; color: var(--accent) }
 article { overflow-wrap: anywhere; min-width: 0 }
 article h1 { font-size: clamp(50px, 5.2vw, 74px) }
 article .intro { color: var(--quiet); font-size: 21px; line-height: 1.46; text-wrap: pretty }
@@ -152,7 +141,7 @@ article a:hover { text-decoration-thickness: 2px }
 article li + li { margin-top: 10px }
 article ol, article ul { padding-left: 1.3em }
 article li::marker { font-weight: bold; color: var(--accent) }
-article aside { margin: 22px 0; padding: 18px 22px; font-size: 16px; color: var(--cool); background: var(--mint); border-radius: 14px }
+article aside { margin: 22px 0; padding: 18px 22px; font-size: 16px; color: var(--p-outgoingNote); background: var(--p-selection); border-radius: 14px }
 article aside a { color: inherit }
 article aside code { background: transparent; padding: 0 }
 article dt { font-weight: 650; margin-top: 20px }

@@ -10,11 +10,11 @@ import { reference, referenceLinks } from './botReference.js';
 const pages = [
   {
     path: '/apps', label: 'Apps', title: 'Apps',
-    intro: 'Open a shopping list or a personal news reader inside Pepper. An app can fill the whole screen or share the space with a chat.',
+    intro: 'Build full screens with Pepper’s native controls. Give each person a private view or let a group work together in real time, with or without chat.',
   },
   {
     path: '/bots', label: 'Bots', title: 'Bots',
-    intro: 'Send a message to track a delivery, run a poll or set the temperature. Bots can reply with live cards, buttons and private controls right in the chat.',
+    intro: 'Build a bot that updates a message as things change. Add buttons, ask for confirmation or reply privately to one person in a group.',
   },
   {
     path: '/bots/start', label: 'Quickstart', title: 'Your first Pepper app',
@@ -94,34 +94,34 @@ function snippets(html) {
 
 // Small landmarks along the path from worker to device.
 const landmark = drawing => `<svg class="landmark" viewBox="0 0 120 84" aria-hidden="true">
-  <ellipse cx="60" cy="74" rx="55" ry="6" fill="#477960" opacity=".24"/>
+  <ellipse cx="60" cy="74" rx="55" ry="6" fill="var(--p-outgoingNote)" opacity=".24"/>
   ${drawing}
 </svg>`;
 const terminal = landmark(`
   <circle cx="90" cy="33" r="27" fill="#ffbc43"/>
-  <g fill="#34695a"><path d="M4 68 22 24 40 68Z"/><path d="M82 69 98 33 115 69Z"/></g>
+  <g fill="var(--front)"><path d="M4 68 22 24 40 68Z"/><path d="M82 69 98 33 115 69Z"/></g>
   <path d="M22 72V57m76 0v15" stroke="#593928" stroke-width="4"/>
   <rect x="25" y="21" width="69" height="49" rx="6" fill="#eb5b33"/>
-  <rect x="31" y="27" width="57" height="37" rx="2" fill="#292735"/>
+  <rect x="31" y="27" width="57" height="37" rx="2" fill="#291f23"/>
   <path d="m40 37 8 7-8 7m13 0h14" fill="none" stroke="#fbf4ce" stroke-width="4"/>
   <path d="M15 69h89l-6 7H21Z" fill="#ce3b1c"/>`);
 const cabin = landmark(`
-  <path d="M4 64 23 16 40 64Z" fill="#438161"/><path d="M16 67 38 3 58 67Z" fill="#286552"/>
+  <path d="M4 64 23 16 40 64Z" fill="var(--hill)"/><path d="M16 67 38 3 58 67Z" fill="var(--front)"/>
   <path d="M23 73V60m15 0v12" stroke="#593928" stroke-width="4"/>
   <path d="M33 42 56 13 83 43V73H33Z" fill="#ffce6c"/>
   <path d="M79 42h29v31H79Z" fill="#db8539"/><path d="M83 17V6h8v18" fill="#8d4e32"/>
   <path d="M55 13h37l23 31H78Z" fill="#e54323"/><path d="M26 46 55 13 83 46" fill="none" stroke="#9b351c" stroke-width="6"/>
   <path d="M44 73V52h23v21" fill="#453533"/>
-  <path d="M48 58h15m-15 7h15" stroke="#b2e1c3" stroke-width="3" stroke-dasharray="8 3 4"/>
+  <path d="M48 58h15m-15 7h15" stroke="#ffd3af" stroke-width="3" stroke-dasharray="8 3 4"/>
   <circle cx="55" cy="36" r="5" fill="#a2482e"/>`);
 const phone = landmark(`
   <circle cx="39" cy="35" r="29" fill="#ffbe48"/>
-  <path d="M12 68 32 20 49 68Z" fill="#438161"/><path d="M68 69 89 13 110 69Z" fill="#2a604c"/>
+  <path d="M12 68 32 20 49 68Z" fill="var(--hill)"/><path d="M68 69 89 13 110 69Z" fill="var(--front)"/>
   <g transform="rotate(8 60 40)">
-    <rect x="39" y="4" width="44" height="73" rx="8" fill="#252334"/>
+    <rect x="39" y="4" width="44" height="73" rx="8" fill="#301c22"/>
     <rect x="43" y="9" width="36" height="63" rx="5" fill="#fff4ca"/>
-    <rect x="55" y="9" width="12" height="4" rx="2" fill="#252334"/>
-    <path d="M48 31 56 19 62 26 66 22 74 31Z" fill="#477aa9"/>
+    <rect x="55" y="9" width="12" height="4" rx="2" fill="#301c22"/>
+    <path d="M48 31 56 19 62 26 66 22 74 31Z" fill="#ce472d"/>
     <path d="M48 38h24m-24 6h16" stroke="#65534c" stroke-width="3"/>
     <rect x="48" y="52" width="26" height="10" rx="4" fill="#e34423"/>
   </g>`);
@@ -142,7 +142,7 @@ function gallery(page) {
   return `<div class="hero">
     <div><h1>Pepper <em>${page.title}</em></h1>
       <p>${page.intro}</p>
-      <div class="actions"><a class="cta" href="#${first.id}">Try ${first.title} <span aria-hidden="true">↓</span></a>
+      <div class="actions"><a class="cta" href="#${first.id}">Try an example <span aria-hidden="true">↓</span></a>
         <a href="${isApps ? '/bots/apps' : '/bots/reference#messages'}">${isApps ? 'Build an app' : 'Explore the API'} ${arrow}</a></div>
     </div>
     ${isApps ? '<div class="bushel-art" role="img" aria-label="A market tote filled with tomatoes, basil, pasta and bread."></div>' : parcelArt}

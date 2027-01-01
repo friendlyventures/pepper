@@ -242,10 +242,6 @@ header .in {
   text-align: left;
   font: 15px/1.35 system-ui, sans-serif;
 }
-.delivery-stage {
-  background: radial-gradient(#76645c38 1px, transparent 1px) 0 0/15px 15px,
-    color-mix(in srgb, var(--p-avatarSky) 46%, var(--p-background));
-}
 .groceries, .delivery {
   width: min(100%, 375px);
   min-width: 0;
@@ -285,9 +281,6 @@ header .in {
 .groceries button:disabled {
   cursor: default;
   pointer-events: none;
-}
-body:not([data-js]) .tap-example {
-  display: none;
 }
 .delivery {
   --soft: var(--p-surface);
@@ -770,17 +763,19 @@ h1 {
   font-size: 10px;
   font-weight: 700;
   color: var(--p-text);
-  background: var(--p-avatarBlue);
+  background: var(--p-avatarPeach);
 }
 .receipt {
-  /* The app's muted label sits on a solid canvas. Here it sits on the lake. */
-  margin: 4px 5px 0 auto;
+  /* Keep small text legible over both the lake and the cliffs. */
+  margin: 4px 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--p-background) 80%, transparent);
   width: fit-content;
   font-size: 12px;
   line-height: 15px;
   font-variant-numeric: tabular-nums;
-  color: #fff;
-  text-shadow: 0 1px 3px black, 0 0 5px black;
+  color: var(--p-text);
 }
 .receipt strong {
   font-weight: 600;

@@ -98,7 +98,7 @@ export const reader = `<section id="rss" class="reader-demo" aria-labelledby="re
       <pre><code class="language-bash">git clone ${rssSource}.git
 cd pepper-rss</code></pre>
     </details>
-    <a href="${rssSource}">View source on GitHub ↗</a>
+    <a href="${rssSource}">View or fork on GitHub ↗</a>
     <a href="/bots/reference#accounts">Route private apps →</a>
   </div>
   <figure>

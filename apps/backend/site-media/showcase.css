@@ -20,10 +20,10 @@
 .clone-rss pre { white-space:pre-wrap; overflow-wrap:anywhere }
 .clone-rss .snippet { margin-top:0 }
 .inspect,.install-rss { border-block:1px solid var(--line) }
-.inspect summary,.install-rss summary,.clone-rss summary { cursor:pointer; padding:14px 0; color:var(--cool); font-weight:550 }
+.inspect summary,.install-rss summary,.clone-rss summary { cursor:pointer; padding:14px 0; color:var(--p-outgoingNote); font-weight:550 }
 .inspect pre { min-height:0; font-size:14px; margin:0; max-height:255px; white-space:pre-wrap; overflow-wrap:anywhere }
-.inspect>div { position:relative; color:#fff4df; background:#262626; border-radius:16px; padding:14px 18px; margin-bottom:16px }
-.inspect b { display:block; padding-right:54px; font-size:14px; color:#ffbf8c }
+.inspect>div { position:relative; color:var(--p-text); background:var(--p-panel); border-radius:16px; padding:14px 18px; margin-bottom:16px }
+.inspect b { display:block; padding-right:54px; font-size:14px; color:var(--p-outgoingNote) }
 body:not([data-js]) :is(.market-choices,.market-example,.market-device,.m-palette,.market-stage>button,.market-stage>span,.reader-description) { display:none }
 .market-stage { position:relative; color:var(--p-text); display:grid; place-items:center; border-radius:26px; padding:22px 24px 46px }
 .market-stage>span,#market-reset { position:absolute; bottom:0; font-size:14px; right:24px; padding:11px 0; font-weight:550 }
@@ -62,10 +62,10 @@ body:not([data-js]) :is(.market-choices,.market-example,.market-device,.m-palett
 [data-scene=chat] input { width:100%; min-width:0; padding:11px; border-radius:10px; border:1px solid var(--p-line); color:var(--p-text); background:var(--p-panel); font-size:16px }
 .reader-demo { grid-template-columns:52% 41%; grid-template-areas:'shot copy' }
 .reader-copy { grid-area:copy }
-.reader-demo figure { grid-area:shot; margin:0; padding:38px 18px 15px; text-align:center; background:var(--mint); border-radius:26px }
-.reader-demo figure img { display:block; width:min(100%,340px); height:auto; border-radius:18px; margin:auto; box-shadow:0 12px 26px #17261b22 }
+.reader-demo figure { grid-area:shot; margin:0; padding:38px 18px 15px; text-align:center; background:var(--p-selection); border-radius:26px }
+.reader-demo figure img { display:block; width:min(100%,340px); height:auto; border-radius:18px; margin:auto; box-shadow:0 12px 26px #351b2422 }
 .reader-demo figure [hidden] { display:none }
-.reader-demo figcaption { color:var(--cool); font-weight:550; font-size:14px; margin-top:15px }
+.reader-demo figcaption { color:var(--p-outgoingNote); font-weight:550; font-size:14px; margin-top:15px }
 .install-rss p { color:var(--quiet); font-size:16px }
 .install-rss blockquote { margin:10px 0; font-size:15px; line-height:1.45; overflow-wrap:anywhere; padding:14px; background:var(--soft); border-radius:10px }
 .install-rss button { margin:10px 0 20px }
