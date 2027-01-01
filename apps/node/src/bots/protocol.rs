@@ -1139,6 +1139,7 @@ mod tests {
             owner: EndpointId,
             token: &str,
             owner_photos: bool,
+            capabilities: &[&str],
         ) -> anyhow::Result<Self> {
             let conn = endpoint
                 .connect(relays.address(owner), b"pepper/bot/1")
@@ -1147,7 +1148,7 @@ mod tests {
             let (mut send, recv) = conn.open_bi().await?;
             let auth = format!(
                 "{}\n",
-                json!({"type":"auth","token":token,"ownerPhotos":owner_photos})
+                json!({"type":"auth","token":token,"ownerPhotos":owner_photos,"capabilities":capabilities})
             );
             send.write_all(&auth.as_bytes()[..3]).await?;
             send.write_all(&auth.as_bytes()[3..]).await?;
@@ -1344,18 +1345,42 @@ mod tests {
                     .await
                     .is_err()
             );
-            let dial =
-                async |token: String| Client::dial(&worker, &relays, owner, &token, false).await;
+            let dial = async |token: String| {
+                Client::dial(&worker, &relays, owner, &token, false, &[]).await
+            };
             let unauthorized = json!({"type":"error","code":"unauthorized"});
             let ready = json!({"type":"ready","botId":bot,"capabilities":["reply","ack","notify","post","photo","photoPng","reactions","delivery","typing"]});
             assert_eq!(dial("invalid".into()).await?.receive().await?, unauthorized);
-            let mut first = Client::dial(&worker, &relays, owner, &token, true).await?;
+            // Without ui.activity.v1 the worker cannot discover or use a
+            // personal address, even if it already knows a current target.
+            let mut first = Client::dial(
+                &worker,
+                &relays,
+                owner,
+                &token,
+                true,
+                &["ui.v1", "ui.apps.v1", "ui.personal.v1"],
+            )
+            .await?;
             let mut photo_ready = ready.clone();
-            photo_ready["capabilities"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!("ownerPhotos"));
+            photo_ready["capabilities"].as_array_mut().unwrap().extend([
+                json!("ownerPhotos"),
+                json!("ui.v1"),
+                json!("ui.apps.v1"),
+            ]);
             assert_eq!(first.receive().await?, photo_ready);
+            let (_, target) = db.run(move |s| s.personal_ui_account(bot)).await?.unwrap();
+            let request = "a".repeat(64);
+            first
+                .send(
+                    &json!({"type":"withdraw","target":target,"requestId":request,
+                "surface":"tab","viewId":"trails"}),
+                )
+                .await?;
+            assert_eq!(
+                first.receive().await?,
+                json!({"type":"rejected","requestId":request,"code":"forbidden"})
+            );
             assert_eq!(
                 dial(token.clone()).await?.receive().await?,
                 json!({"type":"error","code":"busy"})
