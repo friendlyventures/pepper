@@ -1,6 +1,21 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-01', id: 'copy-message-links',
+    builds: { ios: '1.1.21 · Internal TestFlight build 40', android: '1.1.21 · Google Play internal build 30', mac: '1.1.51', windows: '1.1.45', linux: '1.1.22' },
+    changes: [
+      'Press and hold or right-click a link or its preview and choose Copy link. If a message has two links, you can copy either address without opening it.',
+      'For messages with a link and other text, choose Copy text to copy the whole message.',
+      'Bots can reply with a card right in your chat. Bot apps can show illustrated buttons and a search field.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'direct-bot-cards', builds: { node: '1.1.17' },
+    changes: [
+      'After you message a bot, it can keep a private card up to date in your chat. Bot apps can also show illustrated items you can search on your device.',
+    ],
+  },
+  {
     date: '2027-01-01', id: 'personal-apps',
     builds: { ios: 'App update · Internal TestFlight 1.1.20 (39)', android: 'App update · Google Play internal 1.1.20 (29)', mac: '1.1.50', windows: '1.1.44', linux: '1.1.21' },
     changes: [
