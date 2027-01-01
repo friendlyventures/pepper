@@ -34,6 +34,18 @@ export function botMediaError(peer: Person, { text, images, attachment, botPhoto
   }
 }
 
+// A bot voice message cannot have a caption. Keep the editor mounted for
+// keyboard focus and the send animation without reserving a full line.
+export const botVoiceEditorSize = { minHeight: 6, maxHeight: 6 };
+
+export function botVoiceComposer(peer: Person, draft: Draft, recording: boolean, editing: boolean) {
+  const voice = !editing && draft.attachment?.kind === 'voice';
+  return {
+    botRecording: !!peer.bot && !editing && !draft.text && (recording || voice),
+    invalidVoice: voice && !!botMediaError(peer, draft),
+  };
+}
+
 export function botAudience(peer: Person, draft: Draft) {
   const { reply, mentions } = draft;
   if ((peer.bot || draft.botVoiceRevision) && draft.attachment?.kind === 'voice') {

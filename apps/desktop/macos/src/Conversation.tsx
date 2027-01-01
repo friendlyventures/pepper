@@ -1,5 +1,5 @@
 import { useSearchActions, type PublishSearchActions } from '../../shared/searchActions';
-import { botAudience, botMediaError, deliveryCaption } from '../../shared/botContacts';
+import { botAudience, botMediaError, botVoiceComposer, botVoiceEditorSize, deliveryCaption } from '../../shared/botContacts';
 import { closeGap, DeletionMotion } from '../../shared/deletionMotion';
 import { BotIntro, BotNotice } from '../../shared/native/Bots';
 import { botSendError, canReactToMessage, canSendBotPhoto, canSendBotVoice } from '../../../mobile/bots';
@@ -1216,7 +1216,7 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
   }, [drafts, focused, peer.id, peer.bot?.accessRevision, update]);
   const attachment = useAttachmentComposer(active && supportsVoice && !picked.active, focused, !!chat.canSendLargeFiles,
     stageAttachment, setError, peer.bot?.accessRevision);
-  const botRecording = !!peer.bot && !editing && !value && (!!attachment.phase || draft.attachment?.kind === 'voice');
+  const { botRecording, invalidVoice } = botVoiceComposer(peer, draft, !!attachment.phase, !!editing);
   const photosEnabled = supportsPhotos && !picked.active && !editing && !draft.attachment && !attachment.phase && !media.preparing;
   const command = !peer.bot && !editing && !draft.attachment && !attachment.phase && gifQuery(value) !== null;
   const allowGif = !peer.bot && !!chat.canSendVideos && photosEnabled && !draft.images?.length;
@@ -1747,7 +1747,7 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
     if (gif && (!gifs.active || current?.text !== value || current.images?.length || file)) return;
     if (!peer.bot && !gif && !file && gifQuery(current?.text ?? '') !== null) return;
     const outgoing = gif ? { text: '', images: [gif], reply: current?.reply } : current;
-    if (!outgoing || !hasContent(outgoing) || peer.deleted || busy) return;
+    if (!outgoing || !hasContent(outgoing) || peer.deleted || busy || invalidVoice) return;
     const mediaError = botMediaError(peer, outgoing);
     if (mediaError) return setError(mediaError);
     if (outgoing.attachment?.localFileId && !chat.canSendLargeFiles) return setError('Update your node to send larger files.');
@@ -2120,6 +2120,7 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
                 maxWidth: limitCaption ? captionWidth : undefined,
                 paddingVertical: 8, paddingHorizontal: bubbleInsets.paddingHorizontal,
                 // NSTextView has symmetric insets. Reserve the keyboard button outside the editor.
+                ...(botRecording && { ...botVoiceEditorSize, paddingVertical: 0 }),
                 ...(keys.available && { marginRight: 40 - bubbleInsets.paddingHorizontal }) }} />
             <KeyboardButton keys={keys} close={closeKeys}/>
           </Glass>
@@ -2133,7 +2134,7 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
               <GlassButton label="Record Voice Message" onPress={attachment.record} style={circle}>
                 <Glyph name="mic.fill" size={17} color={c.primary} />
               </GlassButton> : <Button label={editing ? 'Save edit' : 'Send'} primary onPress={() => submit()} style={circle}
-              disabled={editing ? !canSave : busy || !media.available || !hasContent(draft)}>
+              disabled={editing ? !canSave : busy || invalidVoice || !media.available || !hasContent(draft)}>
               <Glyph name={editing ? 'checkmark' : 'arrow.up'} size={18} color={c.onPrimary} />
             </Button>}
           </Animated.View>

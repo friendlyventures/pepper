@@ -6,7 +6,7 @@ import { Glass } from './Glass';
 import { useBotKeyboard, type BotApp } from '../../shared/useBotApp';
 import { KeyboardButton, BotKeys } from './BotApp';
 import { canSendBotPhoto, canSendBotVoice } from '../../../mobile/bots';
-import { botAudience, botMediaError } from '../../shared/botContacts';
+import { botAudience, botMediaError, botVoiceComposer, botVoiceEditorSize } from '../../shared/botContacts';
 import { isDocumentDrop } from '../../shared/documentDrop';
 import { useChat } from '../../../mobile/chatContext';
 import { messagePreview } from '../../../mobile/chatPreview';
@@ -145,7 +145,8 @@ export function Composer({ bot, drafts, peer, focused, obscured, pending, presen
     setUpdateBusy(hasUpdateDraft(drafts), changed || preparing || saving || recording || gifs.sending);
   }, [drafts, draft, revision, changed, preparing, saving, recording, gifs.sending]);
   useLayoutEffect(() => () => setUpdateBusy(hasUpdateDraft(drafts), false), [drafts]);
-  const enabled = !peer.deleted && !command && !recording && !saving && !preparing && !quality &&
+  const { botRecording, invalidVoice } = botVoiceComposer(peer, draft, recording, !!editing);
+  const enabled = !invalidVoice && !peer.deleted && !command && !recording && !saving && !preparing && !quality &&
     (editing ? !!editMessage && changed : media.available && hasContent(draft));
 
   const { change: typingChanged, stop } = useComposerTyping(peer, !peer.bot && focused && !editing, setTyping);
@@ -253,7 +254,6 @@ export function Composer({ bot, drafts, peer, focused, obscured, pending, presen
   });
 
   const supportsVoice = !!sendAttachment && (!peer.bot || canSendBotVoice(peer));
-  const botRecording = !!peer.bot && !editing && !value && (recording || attachment?.kind === 'voice');
   useLayoutEffect(() => {
     if (recording && (!supportsVoice || recordingRevision.current !== peer.bot?.accessRevision)) setRecording(false);
   }, [recording, supportsVoice, peer.bot?.accessRevision]);
@@ -501,6 +501,7 @@ export function Composer({ bot, drafts, peer, focused, obscured, pending, presen
         <textarea ref={input} rows={1} autoFocus={!bot.panel}
           onPointerDown={() => keys.pick(undefined)} aria-label={editing ? editLabel : 'Message'} data-media-paste=""
           readOnly={saving || media.preparing || gifs.sending || botRecording} value={value}
+          style={botRecording ? { ...botVoiceEditorSize, paddingBlock: 0 } : undefined}
           placeholder={botRecording ? '' : caption || attachment || recording || (peer.bot && images?.length) ? 'Caption' : 'Message'}
           {...suggestions.field} onBlur={() => { flush(); suggestions.field.onBlur(); stop(); }}
           onInput={e => {

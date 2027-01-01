@@ -7,7 +7,7 @@ registerHooks({
     return next(specifier.endsWith('/mobile/bots') ? specifier + '.ts' : specifier, context);
   },
 });
-const { botAudience, botMediaError, groupChoices, newChatContacts, reviewPair, sameReview, deliveryCaption } = await import('./botContacts.ts');
+const { botAudience, botMediaError, botVoiceComposer, groupChoices, newChatContacts, reviewPair, sameReview, deliveryCaption } = await import('./botContacts.ts');
 const owner = { id: 'owner', name: 'Sam' };
 const human = { id: 'human', name: 'Scout' };
 const bot = { id: 'bot', name: 'Scout', bot: { operator: 'Trails', status: 'connected', assigned: true, accessRevision: 'first' } };
@@ -76,9 +76,12 @@ test('a bot voice draft stays bound to its original owner grant', () => {
   const home = { ...bot, name: 'Pepper Home', bot: { ...bot.bot, ownerVoice: true } };
   const draft = { text: '', attachment: { kind: 'voice' }, botVoiceRevision: 'first' };
   assert.equal(botMediaError(home, draft), undefined);
+  assert.equal(botVoiceComposer(home, draft, false, false).invalidVoice, false);
   assert.match(botAudience(home, draft), /Pepper Home receives this recording/);
   for (const change of [{ ownerVoice: false, ownerPhotos: true }, { accessRevision: 'new' }, { blocked: true }, { assigned: false }]) {
-    assert.ok(botMediaError({ ...home, bot: { ...home.bot, ...change } }, draft));
+    const updated = { ...home, bot: { ...home.bot, ...change } };
+    assert.ok(botMediaError(updated, draft));
+    assert.ok(botVoiceComposer(updated, draft, false, false).invalidVoice);
   }
   for (const recipient of [human, group, { ...home, saved: true }]) assert.ok(botMediaError(recipient, draft));
   assert.ok(botMediaError(home, { ...draft, text: 'Caption' }));
