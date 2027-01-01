@@ -97,10 +97,11 @@ export function useAppPage(chat: ChatsProps, peer: Person, destination: BotDesti
 export function useAppSettings(chat: ChatsProps, peer: Person, active = true) {
   const app = chat.botUI?.forPeer(peer.id);
   const [confirm, setConfirm] = useState<string>();
+  const [submitting, setSubmitting] = useState<string>();
   const [failure, setFailure] = useState<{ id: string; message: string }>();
   const choices = managedApps(chat, peer);
   const restore = !!app?.appOnly;
-  const disabled = !!app?.pending || chat.connection === 'offline' || !!app?.loading;
+  const disabled = !!submitting || !!app?.pending || chat.connection === 'offline' || !!app?.loading;
   const reviewKey = (view: BotView) => JSON.stringify([
     chat.account.id, peer.id, view.id, view.botId, view.revision, view.approved, view.directAppOnly, restore,
   ]);
@@ -127,13 +128,15 @@ export function useAppSettings(chat: ChatsProps, peer: Person, active = true) {
         setFailure(undefined);
         if (!review) return setConfirm(key);
         setConfirm(undefined);
+        setSubmitting(view.id);
         void app.setAppOnly(view, !restore).catch(error => {
           setFailure({ id: view.id, message: error instanceof Error ? error.message : 'Couldn’t update the group.' });
-        });
+        }).finally(() => setSubmitting(undefined));
       },
     };
   });
-  const pending = active && app?.pending && choices.some(view => view.id === app.pending);
+  // app.pending can also refer to a dashboard action on the same tab.
+  const pending = active && submitting && choices.some(view => view.id === submitting);
   const back = pending ? () => {} : rows.find(row => row.review)?.cancel;
   return { rows, back };
 }
