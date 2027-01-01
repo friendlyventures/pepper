@@ -1,6 +1,21 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-01', id: 'personal-apps',
+    builds: { ios: 'App update · Internal TestFlight 1.1.20 (39)', android: 'App update · Google Play internal 1.1.20 (29)', mac: '1.1.50', windows: '1.1.44', linux: '1.1.21' },
+    changes: [
+      'Each person can use the same Pepper RSS bot with their own feeds, reading history and alerts on Pepper Node 1.1.16 or later.',
+      'When bot access changes, Pepper clears the old app page and any unsent changes as soon as the device syncs.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'personal-app-access', builds: { node: '1.1.16' },
+    changes: [
+      'To offer a bot’s app to more people on your node, review its contacts and turn on Personal apps in Edit access.',
+      'Each person’s app and notifications stay separate and sync across their paired devices.',
+    ],
+  },
+  {
     date: '2027-01-01', id: 'ios-draft-height', builds: { ios: 'App update · Internal TestFlight 1.1.20 (39)' },
     changes: [
       'When you cancel an edit, the message field resizes to fit your draft and keeps the cursor in view.',

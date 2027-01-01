@@ -27,7 +27,7 @@ python3 -m venv .venv &amp;&amp;
 <ol>
   <li>Sign in as the owner at <code>/admin</code> on your node’s private setup address.</li>
   <li>In <strong>Manage node → Bots → New bot</strong>, name the bot <strong>Scout</strong> and choose <strong>Create bot</strong>.</li>
-  <li>For this private test, choose <strong>Edit access</strong>. Keep <strong>Direct messages</strong> on, turn <strong>Owner alerts</strong> off and select <strong>No groups</strong>. Choose <strong>Save access</strong>.</li>
+  <li>For this private test, choose <strong>Edit access</strong>. Keep <strong>Direct messages</strong> on, leave <strong>Personal apps</strong> off, turn <strong>Owner alerts</strong> off and select <strong>No groups</strong>. Choose <strong>Save access</strong>.</li>
   <li>Under <strong>Contacts</strong>, choose <strong>Add to contacts</strong>. Select just your account and confirm with <strong>Add</strong>.</li>
 </ol>
 
