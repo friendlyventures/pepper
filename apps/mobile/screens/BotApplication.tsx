@@ -40,10 +40,11 @@ export function AppOnlySetting({ bot }: { bot: BotConversation }) {
   }
   return <View style={s.settings}>{options.map(view => (
     <Pressable key={view.id} accessibilityRole="button" disabled={disabled} accessibilityState={{ disabled }}
+      accessibilityLabel={[view.title, view.botName, label].join(', ')}
       onPress={() => review(view)} style={({ pressed }) => [s.setting, (pressed || disabled) && base.pressed]}>
       <View style={s.label}>
-        <Text style={base.title} numberOfLines={2}>{view.title}</Text>
-        <Text style={base.note} numberOfLines={2}>{view.botName}</Text>
+        <Text style={base.title} numberOfLines={3}>{view.title}</Text>
+        <Text style={base.note} numberOfLines={3}>{view.botName}</Text>
       </View>
       <Text style={[base.title, { color: color.primary, flexShrink: 1 }]}>{label}</Text>
     </Pressable>
@@ -147,7 +148,8 @@ export function BotApplication({ contact, split, vertical, bot }: {
 const useStyles = themedStyles(({ color }) => StyleSheet.create({
   settings: { gap: 12, marginBottom: 12 },
   setting: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', padding: 16, gap: 10, backgroundColor: color.surface, borderRadius: 16 },
-  label: { flexGrow: 1, flexBasis: '50%' },
+  // Use the natural text width to wrap the action below long identities.
+  label: { flexGrow: 1, maxWidth: '100%' },
   inbox: { padding: 10, width: '100%', alignSelf: 'center', maxWidth: 508 },
   dot: { position: 'absolute', top: 2, right: 1, width: 11, height: 11, borderRadius: 6, backgroundColor: color.primary,
     borderColor: color.background, borderWidth: 2 },
