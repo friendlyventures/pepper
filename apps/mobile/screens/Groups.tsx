@@ -1,15 +1,17 @@
 import { useRouter } from 'expo-router';
 import { type ReactNode, useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { showAlert } from '../showAlert';
 
-import { botStatus, canAddBot, groupBotAccess } from '../bots';
+import { botStatus, canAddBot, canSelectGroupBot, groupBotAccess } from '../bots';
 import { useChat } from '../chatContext';
 import { draftGroupAvatar, groupAuthor } from '../groups';
 import { MemberPresence } from '../MemberPresence';
-import type { GroupActions, GroupInvite, Person } from '../model';
+import { GroupCreationError, type GroupActions, type GroupInvite, type Person } from '../model';
 import { NodeError } from '../nodeApi';
 import { joinAudience } from '../profileBio';
+import { useGroupBots } from '../useGroupBots';
+import { SettingsSwitch } from './AppearancePicker';
 import { useAvatarPicker } from './AvatarCrop';
 import { BotGroupSheet } from './Bots';
 import { SymbolView } from './symbols';
@@ -28,7 +30,7 @@ function useAction() {
         ? [403, 409, 410].includes(error.status) ? 'The group changed. Check the member list and try again.'
           : 'Check your connection and try again.'
         : error instanceof Error ? error.message : 'Try again.';
-      showAlert('Couldn’t update group', reason);
+      showAlert(error instanceof GroupCreationError ? 'Couldn’t create group' : 'Couldn’t update group', reason);
     } finally {
       setPending(false);
     }
@@ -120,11 +122,42 @@ type EditorProps = { close: () => void; back?: () => void; page?: { title: strin
   | { existing: Person; creating?: never; open?: never; children?: never }
 );
 
+function CreationReview({ review }: { review: NonNullable<ReturnType<typeof useGroupBots>['review']> }) {
+  const { base, s } = useStyles();
+  return <ScrollView {...noScrollIndicators} contentContainerStyle={s.content}>
+    <View style={s.review}>
+      <Avatar person={review.person} size={64} />
+      <Text accessibilityRole="header" style={[base.title, s.center]}>{review.title}</Text>
+      <Text accessibilityRole={review.stale ? 'alert' : undefined} style={review.stale ? s.danger : base.copy}>
+        {review.explanation}
+      </Text>
+      {review.canAllowUpdates && !review.stale && <View style={s.row}>
+        <View style={s.flex}>
+          <Text style={base.title}>Allow updates</Text>
+          <Text style={base.note}>{review.updatesHint}</Text>
+        </View>
+        <SettingsSwitch accessibilityLabel="Allow updates" accessibilityHint={review.updatesHint}
+          testID="group-bot-updates" value={review.allowUpdates} onValueChange={review.setUpdates} />
+      </View>}
+      {!review.stale && <Pressable accessibilityRole="button" testID="group-bot-confirm" onPress={review.confirm}
+        style={({ pressed }) => [s.primary, s.full, pressed && base.pressed]}>
+        <Text style={[s.confirm, s.center]}>{review.confirmLabel}</Text>
+      </Pressable>}
+      <Pressable accessibilityRole="button" onPress={review.cancel}
+        style={({ pressed }) => [s.secondary, s.full, pressed && base.pressed]}>
+        <Text style={s.link}>Cancel</Text>
+      </Pressable>
+    </View>
+  </ScrollView>;
+}
+
 // Keep one native sheet mounted while moving from New message into the picker.
 // Presenting a second modal while the first is dismissing drops it on iOS.
 export function GroupEditor({ children, creating, existing, close, open, back, page }: EditorProps) {
   const { base, color, s } = useStyles();
-  const { groups, bots, account, contacts, setBusy } = useChat();
+  const chat = useChat();
+  const { groups, bots, account, contacts, setBusy } = chat;
+  const picks = useGroupBots(chat, !!creating);
   const [choice, setChoice] = useState<{ bot: Person; group: Person }>();
   const { pending: saving, run } = useAction();
   const [draft, setDraft] = useState<string>();
@@ -143,21 +176,27 @@ export function GroupEditor({ children, creating, existing, close, open, back, p
   const owner = group?.creator === account.id;
   const roster = [...(group?.members ?? []), ...(group?.pending ?? [])];
   const available = !editing ? [] : contacts.filter(p => p.bot
-    ? adding && bots && existing && canAddBot(p, existing, account.id)
+    ? bots && (creating ? canSelectGroupBot(p) : adding && existing && canAddBot(p, existing, account.id))
     : !p.deleted && !p.saved && !p.group && p.id !== account.id && !roster.some(m => m.id === p.id))
     .sort((a, b) => a.name.localeCompare(b.name));
+  const section = picks.section(available, query);
+  const sections = creating && available.some(person => person.bot);
+  const { width, fontScale } = useWindowDimensions();
+  const compact = sections && width / fontScale < 300;
+  const searchLabel = sections ? 'Search contacts, bots and apps' : 'Search contacts';
   const capacity = 10 - (group ? roster.length : 1);
   const picking = creating || adding;
   const botsOnly = adding && available.length > 0 && available.every(person => !!person.bot);
   const chosen = selected.filter(id => available.some(p => !p.bot && p.id === id));
-  const preview = creating ? draftGroupAvatar(account, available, chosen, draft, title) : existing;
+  const members = creating ? [...chosen, ...picks.ids] : chosen;
+  const preview = creating ? draftGroupAvatar(account, available, members, draft, title) : existing;
   const photo = useGroupPhoto(preview, 48, saving, creating && groups?.canCreateGroupPhoto ? setDraft : undefined);
   const pending = saving || photo.pending;
   const value = title ?? group?.title ?? '';
   const name = value.trim();
   const tooLong = new TextEncoder().encode(name).length > 100;
-  const canSubmit = !pending && (adding ? chosen.length > 0 :
-    !tooLong && (creating ? !!name || chosen.length > 0 : !!name && name !== group?.title)) && chosen.length <= capacity;
+  const canSubmit = !pending && !picks.error && !picks.review && (adding ? chosen.length > 0 :
+    !tooLong && (creating ? !!name || chosen.length > 0 : !!name && name !== group?.title)) && members.length <= capacity;
 
   function finishAdding() {
     setAdding(false);
@@ -170,7 +209,7 @@ export function GroupEditor({ children, creating, existing, close, open, back, p
     Keyboard.dismiss();
     void run(async () => {
       if (creating) {
-        open(await groups.create(chosen, name || undefined, draft));
+        open(await picks.create(groups, chosen, name || undefined, draft));
       } else if (existing && adding) {
         await groups.add(existing.id, chosen);
         finishAdding();
@@ -203,13 +242,15 @@ export function GroupEditor({ children, creating, existing, close, open, back, p
     ]);
   }
 
-  const rows = picking ? available.filter(p => p.name.toLowerCase().includes(query.trim().toLowerCase())) : roster;
+  const rows = !picking ? roster : section.visible && section.expanded
+    ? [...section.bots, ...section.people] : section.people;
   const showSave = picking || title !== undefined && name !== (group?.title ?? '');
   return (
     <BotGroupSheet title={!editing ? page?.title ?? 'New message' : creating ? 'New group' : adding ? 'Add members' : 'Group details'}
-      close={close} back={adding ? finishAdding : back} pending={pending || page?.pending} choice={choice} cancel={() => setChoice(undefined)}
+      close={close} back={picks.review?.cancel ?? (adding ? finishAdding : back)} pending={pending || page?.pending} choice={choice} cancel={() => setChoice(undefined)}
       done={() => { setChoice(undefined); finishAdding(); }}>
       {!editing ? children : !groups ? <Text style={s.note}>Group controls unavailable.</Text> :
+      picks.review ? <CreationReview review={picks.review} /> :
       <FlatList {...noScrollIndicators} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag" data={rows} contentContainerStyle={s.content} keyExtractor={item => item.id}
         ListHeaderComponent={<View style={s.header}>
@@ -221,6 +262,14 @@ export function GroupEditor({ children, creating, existing, close, open, back, p
               placeholderTextColor={color.muted} returnKeyType="done" />
           </View>}
           {!adding && tooLong && <Text style={s.danger}>Choose a shorter name.</Text>}
+          {creating && !name && !chosen.length && !!picks.ids.length && !picks.error &&
+            <Text style={base.note}>Name your group or add a contact.</Text>}
+          {!!picks.error && <View>
+            <Text style={s.danger} accessibilityRole="alert">{picks.error}</Text>
+            <Pressable accessibilityRole="button" disabled={pending} style={s.action} onPress={picks.removeStale}>
+              <Text style={s.link}>Remove unavailable bots and apps</Text>
+            </Pressable>
+          </View>}
           {adding && <Text style={base.copy}>{botsOnly
             ? groupBotAccess
             : available.some(p => p.bot)
@@ -236,24 +285,39 @@ export function GroupEditor({ children, creating, existing, close, open, back, p
             </Pressable>
           </View>}
           <View style={s.row}>
-            <Text style={[base.title, s.flex]}>{picking ? 'Contacts' : 'Members'}</Text>
+            <Text style={[base.title, s.flex]}>{picking && !sections ? 'Contacts' : 'Members'}</Text>
             {botsOnly ? <Pressable accessibilityRole="button" style={s.action} onPress={finishAdding}>
               <Text style={s.link}>Cancel</Text>
-            </Pressable> : picking ? <Text style={base.note}>{chosen.length} of {capacity} selected</Text> :
+            </Pressable> : picking ? <Text style={base.note}>{members.length} of {capacity} selected</Text> :
               owner && capacity > 0 && <Pressable accessibilityRole="button" disabled={pending} style={s.action} onPress={() => setAdding(true)}>
                 <SymbolView name="person.badge.plus" size={19} tintColor={color.primary} />
                 <Text style={s.link}>Add members</Text>
               </Pressable>}
           </View>
-          {picking && available.length > 0 && <TextInput accessibilityLabel="Search contacts" style={s.field}
-            value={query} onChangeText={search} placeholder="Search contacts" placeholderTextColor={color.muted}
+          {picking && available.length > 0 && <TextInput accessibilityLabel={searchLabel} style={s.field}
+            value={query} onChangeText={search} placeholder={compact ? 'Search' : searchLabel} placeholderTextColor={color.muted}
             autoCorrect={false} autoCapitalize="none" returnKeyType="search" />}
+          {section.visible && <Pressable accessibilityRole="button" testID="group-bots"
+            accessibilityState={{ expanded: section.expanded, disabled: pending }}
+            style={({ pressed }) => [s.row, s.disclosure, pressed && base.pressed]} disabled={pending}
+            onPress={() => { Keyboard.dismiss(); section.toggle(); }}>
+            <Text style={[base.title, s.flex]}>{section.label}</Text>
+            {section.count ? <Text style={base.note} accessibilityLabel={section.count + ' selected'}>
+              {compact ? section.count : section.count + ' selected'}
+            </Text> :
+              !section.expanded && <View style={s.peeks} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                {section.bots.slice(0, 3).map(person => <View key={person.id} style={s.peek}>
+                  <Avatar person={person} size={24} />
+                </View>)}
+              </View>}
+            <SymbolView name={section.expanded ? 'chevron.down' : 'chevron.right'} size={14} tintColor={color.muted} />
+          </Pressable>}
         </View>}
-        ListEmptyComponent={<Text style={s.note}>{query ? 'No matches' : creating
+        ListEmptyComponent={section.visible ? undefined : <Text style={s.note}>{query ? 'No matches' : creating
           ? 'Name the group to start with just you.' : 'No other contacts to invite.'}</Text>}
-        renderItem={({ item }) => {
-          const checked = chosen.includes(item.id);
-          const disabled = pending || (!checked && chosen.length >= capacity);
+        renderItem={({ item, index }) => {
+          const checked = members.includes(item.id);
+          const disabled = pending || (!checked && members.length >= capacity);
           const invited = !!group?.pending?.some(p => p.id === item.id);
           const me = item.id === account.id;
           const member = existing && !picking && !invited ? groupAuthor(existing, item.id) : item;
@@ -264,12 +328,13 @@ export function GroupEditor({ children, creating, existing, close, open, back, p
                 {me ? 'You' : member.name}
               </Text>
               {invited && <Text style={base.note}>Invited</Text>}
-              {item.bot ? <Text style={base.note}>{picking ? 'Bot · ' + item.bot.operator : botStatus(item)}</Text>
+              {item.bot ? <Text style={base.note}>{creating ? picks.label(item.id) ?? item.bot.operator :
+                picking ? 'Bot · ' + item.bot.operator : botStatus(item)}</Text>
                 : !picking && !invited && <MemberPresence person={item} colors={color} />}
               {(picking || invited) && rows.some(p => p.id !== item.id && p.name === item.name) && <Text style={base.note}>{item.id.slice(0, 10)}…</Text>}
             </View>
           </>;
-          if (picking && item.bot) return (
+          if (adding && item.bot) return (
             <Pressable accessibilityRole="button" disabled={disabled || !!chosen.length}
               style={({ pressed }) => [s.person, (disabled || !!chosen.length) && s.disabled, pressed && base.pressed]}
               onPress={() => { Keyboard.dismiss(); if (existing) setChoice({ bot: item, group: existing }); }}>
@@ -277,16 +342,23 @@ export function GroupEditor({ children, creating, existing, close, open, back, p
               <Text style={s.link}>Add</Text>
             </Pressable>
           );
-          if (picking) return (
+          if (picking) return <>
+            {sections && !item.bot && (!index || rows[index - 1].bot) &&
+              <Text accessibilityRole="header" style={s.section}>Contacts</Text>}
             <Pressable accessibilityRole="checkbox" accessibilityState={{ checked, disabled }} disabled={disabled}
               style={({ pressed }) => [s.person, disabled && s.disabled, pressed && base.pressed]}
-              onPress={() => select(checked ? chosen.filter(id => id !== item.id) : [...chosen, item.id])}>
+              onPress={() => {
+                if (item.bot) {
+                  Keyboard.dismiss();
+                  picks.toggle(item);
+                } else select(checked ? chosen.filter(id => id !== item.id) : [...chosen, item.id]);
+              }}>
               {identity}
               <View style={[s.check, checked && s.checked]}>
                 {checked && <SymbolView name="checkmark" weight="bold" size={16} tintColor={color.onPrimary} />}
               </View>
             </Pressable>
-          );
+          </>;
           return <View style={s.person}>
             {identity}
             {item.id === group?.creator && <Text style={base.note}>Creator</Text>}
@@ -313,6 +385,13 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   compactPortrait: { paddingRight: 7, paddingVertical: 7 },
   compactCamera: { bottom: 0, right: 0, width: 21, height: 21 },
   content: { padding: 18, paddingBottom: 36 },
+  review: { backgroundColor: color.surface, padding: 18, borderRadius: 18, alignItems: 'center', gap: 14 },
+  center: { textAlign: 'center' },
+  full: { alignSelf: 'stretch' },
+  disclosure: { minHeight: 48, paddingHorizontal: 14, backgroundColor: color.surface, borderRadius: 16 },
+  peeks: { flexDirection: 'row', marginLeft: 6 },
+  peek: { marginLeft: -6, borderRadius: 14, borderColor: color.surface, borderWidth: 2 },
+  section: { ...base.note, fontWeight: '600', marginTop: 8, marginBottom: 4 },
   card: { backgroundColor: color.surface, padding: 16, borderRadius: 18, marginHorizontal: 20, marginVertical: 5, gap: 9 },
   header: { gap: 12, marginBottom: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },

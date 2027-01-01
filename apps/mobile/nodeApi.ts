@@ -12,7 +12,7 @@ import { isLargeVideo, pairedRequest } from './mediaSupport';
 import { maxVideoBytes, outgoingMediaInfo } from './model';
 import type { Inbox, ReactionAlert } from './pushInbox';
 import { isGroupId } from './groups';
-import type { BotProfileEdit, ChatAttachment, ChatImage, ContactChange, DeleteScope, Device, Group, GroupBotPosting, GroupInvite, LinkPreview, MediaInfo, Person, Mention, Message, MessageRef, PersonInvite } from './model';
+import type { BotProfileEdit, ChatAttachment, ChatImage, ContactChange, DeleteScope, Device, Group, GroupBotPosting, GroupBotSelection, GroupInvite, LinkPreview, MediaInfo, Person, Mention, Message, MessageRef, PersonInvite } from './model';
 import { accountDevice, irohId, validDisplayName } from './pairing';
 import { createPasskey, expectedAccountId, getPasskey, PasskeyError } from './passkeys';
 import type { ObserveTransfer } from './transfers';
@@ -243,7 +243,7 @@ async function dispatch<T>(id: string, path: string, token?: string, body?: obje
     (path === '/v1/messages/image' && body && 'largeFile' in body) ||
     (path === '/v1/groups' && body && 'action' in body &&
       (body.action === 'sync' || body.action === 'photo' || body.action === 'read' || body.action === 'delivered' ||
-        body.action === 'reaction' || body.action === 'preview' || (body.action === 'send' && !('image' in body && body.image))));
+        body.action === 'createWithBots' || body.action === 'reaction' || body.action === 'preview' || (body.action === 'send' && !('image' in body && body.image))));
   // Call sync has its own serial queue. Use the same bridge grace period
   // after the native deadline so a missing callback cannot block later rings.
   // Never infer failure of an answer, hangup or other decision from this timer.
@@ -419,8 +419,13 @@ export function getGroupPhoto(device: Device, group: string) {
     device.url, '/v1/groups', device.token, { action: 'photo', group });
 }
 
-export async function createGroup(device: Device, members: string[], title?: string, photo?: string) {
-  const group = await request<Group>(device.url, '/v1/groups', device.token, { action: 'create', members, title, photo });
+export async function createGroup(device: Device, members: string[], title?: string, photo?: string, selection?: GroupBotSelection) {
+  // A distinct action prevents older nodes from ignoring the reviews and
+  // creating a group without its requested bots.
+  const body = selection
+    ? { action: 'createWithBots', members, title, photo, requestId: selection.requestId, bots: selection.bots }
+    : { action: 'create', members, title, photo };
+  const group = await request<Group>(device.url, '/v1/groups', device.token, body);
   if (!group?.group || !isGroupId(group.id) || group.group.creator !== device.account.id) {
     throw new Error('Group creation was not confirmed.');
   }

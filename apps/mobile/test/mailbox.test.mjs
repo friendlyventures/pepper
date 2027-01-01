@@ -1987,7 +1987,7 @@ test('bot profile edits require a current owner revision and preserve the portra
   const profile = () => mail.snapshot().contacts.find(p => p.id === scout.id);
   await assert.rejects(bots.editProfile(scout.id, edit), /can’t be edited/);
   assert.equal(requests.length, 0);
-  const owner = { ...scout, bot: { ...scout.bot, profileVersion: 1 } };
+  const owner = { ...scout, bot: { ...scout.bot, profileVersion: 1, groupCreation: 'approve', groupCreationVersion: 1 } };
   mail.applyPage(device, { ...botPage, contacts: [owner] });
   mail.savePhoto(scout.id, { version: 1, photo: 'original' });
   response = { status: 409 };
@@ -2007,6 +2007,7 @@ test('bot profile edits require a current owner revision and preserve the portra
     assert.equal(requests.at(-1).body.photo, photo);
     assert.equal(profile().photo, photo ?? undefined);
     assert.equal(mail.missingPortraits({ [scout.id]: profileVersion + 1 }).length, 0);
+    assert.equal(mail.directContact(scout.id).bot.groupCreationVersion, profileVersion + 1);
   }
 });
 
@@ -2410,6 +2411,40 @@ test('posting follows the owned group seat across a lost response, sync without 
   await assert.rejects(chat.bots.setPosting(bot.id, room.id, allowed, false), /changed/);
   await assert.rejects(chat.bots.setPosting(bot.id, room.id, review, true), /changed/);
   assert.equal(requests.length, 2);
+});
+
+test('creating with bots retries the same reviewed operation and never falls back to a human invitation', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const bot = { ...scout, bot: { ...scout.bot, profileVersion: 4, groupCreation: 'approve', groupCreationVersion: 4 } };
+  const guest = { ...scout, id: 'guest', bot: { ...scout.bot, groupCreation: 'allowed', groupCreationVersion: 4 } };
+  mail.applyPage(device, { ...botPage, contacts: [peer, bot, guest] });
+  const created = { ...room, group: { ...room.group, members: [account, bot, guest] } };
+  const writes = [];
+  respond = ({ path, body }) => {
+    if (path.startsWith('/v1/sync?')) return new Promise(() => {});
+    if (path === '/v1/groups' && body.action === 'sync') return { status: 503 };
+    writes.push({ path, body });
+    if (writes.length === 1) throw new Error('Lost acknowledgement');
+    return { status: 200, body: created };
+  };
+  capabilities = true;
+  const { groups } = useMailbox(device, assert.fail, () => {}, {});
+  const approve = { id: bot.id, operator: bot.bot.operator, accessRevision: 'one', profileVersion: 4, allowGroup: true, allowUpdates: true };
+  const allowed = { ...approve, id: guest.id, allowGroup: false, allowUpdates: false };
+  const selection = { requestId: 'uuid', bots: [approve, allowed] };
+  await assert.rejects(groups.create([bot.id]), /Review/);
+  await assert.rejects(groups.create([], undefined, undefined, selection), /Name/);
+  await assert.rejects(groups.create([], 'Trip', undefined, selection), /confirm/);
+  assert.deepEqual(await groups.create([], 'Trip', undefined, selection), created);
+  assert.deepEqual(writes[0], { path: '/v1/groups', body: { action: 'createWithBots', members: [], title: 'Trip', ...selection } });
+  assert.deepEqual(writes[1], writes[0]);
+  for (const invalid of [{ ...allowed, allowUpdates: true }, { ...approve, allowGroup: false },
+    { ...approve, operator: 'Old operator' }, { ...approve, accessRevision: 'old' }, { ...approve, profileVersion: 3 }]) {
+    await assert.rejects(groups.create([], 'Trip', undefined, { ...selection, bots: [invalid] }), /review/);
+  }
+  mail.applyPage(device, botPage);
+  await assert.rejects(groups.create([], 'Trip', undefined, selection), /review/);
+  assert.equal(writes.length, 2);
 });
 
 test('only confirmed group grants use the bot route, retries reuse the request and a stale sync cannot undo a block', async t => {

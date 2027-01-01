@@ -1,4 +1,4 @@
-import { botDelivery, botVoiceNotice, canAddBot, canSendBotPhoto, canSendBotVoice } from '../../mobile/bots';
+import { botDelivery, botVoiceNotice, canAddBot, canSelectGroupBot, canSendBotPhoto, canSendBotVoice } from '../../mobile/bots';
 import type { ChatsProps, Message, Person } from '../../mobile/model';
 import type { Draft } from './composer';
 
@@ -8,7 +8,7 @@ export function groupChoices(chat: ChatsProps, target: Person | undefined, selec
   const { members = [], pending = [] } = target?.group ?? {};
   const taken = new Set([chat.account.id, ...members.map(p => p.id), ...pending.map(p => p.id)]);
   const choices = chat.contacts.filter(p => !p.saved && !p.group && !p.deleted && !taken.has(p.id) &&
-    (!p.bot || (chat.bots && target && canAddBot(p, target, chat.account.id))));
+    (!p.bot || (chat.bots && (target ? canAddBot(p, target, chat.account.id) : canSelectGroupBot(p)))));
   // Only human IDs can reach the normal invitation and creation APIs,
   // even when a paired device edits the roster during selection.
   const people = selected.filter(id => choices.some(p => !p.bot && p.id === id));

@@ -1,4 +1,4 @@
-import type { BotProfile, ChatsProps, Message, Person } from './model';
+import type { BotProfile, GroupBotChoice, ChatsProps, Message, Person } from './model';
 
 const statuses: Record<BotProfile['status'], string> = {
   new: 'Not connected yet',
@@ -61,6 +61,23 @@ export function botDelivery(person: Person, message?: Pick<Message, 'status' | '
   if (message.status === 'saved' || message.status === 'sent') return 'Sent';
   if (message.status === 'failed') return message.submissionId ? 'Not sent' : 'Delivery expired or cancelled';
   if (message.status === 'delivered' || message.status === 'read') return 'Delivered';
+}
+
+// Never infer access from a DM, group seat, or owner status alone.
+export function canSelectGroupBot(person: Person) {
+  const { bot } = person;
+  return !!bot?.assigned && !bot.blocked && !bot.pilot && !person.deleted && !person.saved && !person.group &&
+    ['new', 'connected', 'offline'].includes(bot.status) &&
+    typeof bot.operator === 'string' && !!bot.accessRevision && !!bot.groupCreationVersion && Number.isSafeInteger(bot.groupCreationVersion) && bot.groupCreationVersion > 0 &&
+    (bot.profileVersion === undefined || bot.profileVersion === bot.groupCreationVersion) &&
+    (bot.groupCreation === 'allowed' || (bot.groupCreation === 'approve' && !!editableBotVersion(person)));
+}
+
+export function currentGroupBotChoice(person: Person | undefined, choice: GroupBotChoice) {
+  return !!person && canSelectGroupBot(person) && choice.id === person.id &&
+    choice.operator === person.bot?.operator && choice.allowGroup === (person.bot?.groupCreation === 'approve') &&
+    choice.profileVersion === person.bot?.groupCreationVersion && choice.accessRevision === person.bot?.accessRevision &&
+    (choice.allowUpdates === false || (choice.allowUpdates === true && !!editableBotVersion(person)));
 }
 
 // Only a saved contact can grant a new, independent group authorization.

@@ -2513,6 +2513,7 @@ export function saveBotProfile(device: Device, id: string, edit: BotProfileEdit,
   person.name = edit.name;
   person.bot.description = edit.description;
   person.bot.profileVersion = version;
+  if (person.bot.groupCreationVersion === edit.profileVersion) person.bot.groupCreationVersion = version;
   db.withTransactionSync(() => {
     db.runSync('UPDATE device SET contacts=? WHERE slot=1', JSON.stringify(contacts));
     if (edit.photo !== undefined) savePhoto(id, { version, photo: edit.photo });

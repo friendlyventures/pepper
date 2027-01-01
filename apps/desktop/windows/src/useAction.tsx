@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { GroupAttachmentError } from '../../../mobile/model';
+import { GroupAttachmentError, GroupCreationError } from '../../../mobile/model';
 
 export function useAction() {
   const [working, setWorking] = useState(false);
@@ -10,7 +10,7 @@ export function useAction() {
     setWorking(true);
     clearFeedback();
     try { setStatus(await fn()); }
-    catch (cause) { setError(cause instanceof GroupAttachmentError ? cause.message : failure); }
+    catch (cause) { setError(cause instanceof GroupAttachmentError || cause instanceof GroupCreationError ? cause.message : failure); }
     finally { setWorking(false); }
   }
   function clearFeedback() {

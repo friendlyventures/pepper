@@ -32,7 +32,7 @@ import { botBadges } from './botBadges';
 import { isGroupId, peerId } from './groups';
 import { describeRequest, type PendingContact } from './groupContact';
 import { staticLocationBody } from './location';
-import { botProfileConflict, canAddBot, canReactToMessage, canSendBotPhoto, canSendBotVoice, editableBotVersion, groupBotPosting } from './bots';
+import { botProfileConflict, canAddBot, canReactToMessage, canSendBotPhoto, canSendBotVoice, currentGroupBotChoice, editableBotVersion, groupBotPosting } from './bots';
 import { createForwarder, ForwardRejected, type ForwardRequest } from './forwarding';
 import { clearGifCache } from './inlineGif';
 import { clearShareTargets, donateShare } from './shares';
@@ -51,7 +51,7 @@ import { createPhotoSources } from './photoSources';
 import { createGalleryPrefetch, galleryKey } from './mediaGallery';
 import { createTypingRoster, createTypingWriter } from './typingTransport';
 import { createLastSeen } from './useProfilePresence';
-import { editBody, GroupAttachmentError, maxVideoBytes } from './model';
+import { editBody, GroupAttachmentError, GroupCreationError, maxVideoBytes } from './model';
 import type { ChatAttachment, ChatImage, ChatsProps, ComposerDraft, ContactActions, DeleteScope, Device, GroupActions, Mention, Message, MessageRef, Person, SessionAction } from './model';
 
 // Give direct recovery time to work before surfacing a persistent relay.
@@ -2285,13 +2285,32 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     return {
       invitations: data.invitations,
       canCreateGroupPhoto,
-      async create(members, title, photo) {
-        if (members.some(id => mail.directContact(id)?.bot)) throw new Error('Add bots separately after creating the group.');
+      async create(members, title, photo, selection) {
+        if (members.some(id => mail.directContact(id)?.bot)) throw new GroupCreationError('Review each bot or app before adding it.');
         const name = title?.trim();
         if (!members.length && !name) throw new Error('Name your group.');
         if (name && !validDisplayName(name)) throw new Error('Choose a shorter group name.');
         if (photo && !canCreateGroupPhoto) throw new Error('Update your node to create a group with a photo.');
-        return commit(() => createGroup(device, members, name || undefined, photo));
+        if (!selection) return commit(() => createGroup(device, members, name || undefined, photo));
+        const { bots, requestId } = selection;
+        if (!requestId || !bots.length || bots.length + members.length > 9 ||
+            new Set([...members, ...bots.map(b => b.id)]).size !== members.length + bots.length ||
+            bots.some(b => botWrites.current.has(b.id) || !currentGroupBotChoice(mail.directContact(b.id), b))) {
+          throw new GroupCreationError('Check the selected members and review their access again.');
+        }
+        for (const { id } of bots) botWrites.current.add(id);
+        try {
+          return await commit(() => createGroup(device, members, name || undefined, photo, selection));
+        } catch (error) {
+          if (rejected(error)) {
+            throw new GroupCreationError(error.status === 409
+              ? 'Check member access and make sure everyone’s node supports group bots.'
+              : 'Check that your node is up to date and review access for each bot or app.');
+          }
+          throw new GroupCreationError('Couldn’t confirm creation. Check your chats or retry without changing the group.');
+        } finally {
+          for (const { id } of bots) botWrites.current.delete(id);
+        }
       },
       respond: (group, accept) => commit(() => changeGroup(device, group, { action: 'respond', accept })),
       setPhoto: (group, photo) => commit(() => changeGroup(device, group, { action: 'setPhoto', photo })),
