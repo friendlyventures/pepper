@@ -1,6 +1,13 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-02', id: 'app-tab-keyboard',
+    builds: { ios: 'App update · Internal TestFlight 1.1.22 (41)', android: 'App update · Google Play internal 1.1.22 (31)' },
+    changes: [
+      'When you search a list in a chat tab, the field stays just above the keyboard. You can see and tap matches as you type.',
+    ],
+  },
+  {
     date: '2027-01-01', id: 'node-app-actions', builds: { node: '1.1.24' },
     changes: [
       'Adding an item to a shared list or checking one off moves the group up in Chats on your devices. Other members keep their own chat order.',
