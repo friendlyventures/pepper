@@ -202,13 +202,13 @@ header .in {
   border-top: 1px solid var(--p-line);
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: clamp(20px, 3vw, 48px);
+  column-gap: clamp(20px, 3vw, 48px);
   padding-block: clamp(48px, 6vw, 96px);
 }
 .discover-intro {
   grid-column: 1 / -1;
   text-align: center;
-  margin: 0 auto 12px;
+  margin: 0 auto clamp(36px, 4vw, 60px);
 }
 .discover-intro h2 {
   font-size: clamp(48px, 6.6vw, 96px);
@@ -220,9 +220,11 @@ header .in {
   font-size: clamp(18px, 1.65vw, 24px);
 }
 .discover section {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 5;
+  justify-items: center;
+  align-items: start;
   text-align: center;
   min-width: 0;
 }
@@ -246,9 +248,66 @@ header .in {
   text-decoration: underline;
   text-underline-offset: .25em;
 }
-.discover .try-view { margin-top: auto }
+/* The two simulations share the real gallery controls and inherit the site theme. */
+.discover .market-stage,
+.discover #ha {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  border: none;
+  padding: 0;
+  border-radius: 24px;
+  font: 15px/1.35 system-ui, sans-serif;
+  text-align: left;
+}
+.discover #ha {
+  --paper: var(--p-background);
+  --line: var(--p-line);
+  --soft: var(--p-surface);
+  --accent: var(--p-primary);
+  --quiet: var(--p-muted);
+  align-items: stretch;
+}
+.discover #ha .ha-stage { display: grid }
+.discover .market-stage, .discover #ha .ha-stage {
+  justify-items: center;
+  align-content: center;
+  gap: 14px;
+  padding: clamp(16px, 2.2vw, 32px) clamp(10px, 2vw, 28px) 16px;
+}
+.discover .g-board, .discover .g-ideas { height: 272px }
+.discover :is(.g-active, .g-recent) { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+@media (max-width: 380px), (min-width: 781px) and (max-width: 835px) {
+  .discover :is(.g-active, .g-recent) .g-tile { padding-inline: 3px; font-size: 14px }
+}
+.discover #ha .ha-device {
+  width: min(100%, 375px);
+  min-height: 388px;
+}
+.discover #ha .ha-switch { margin: 0 }
+.discover #market-reset {
+  min-height: 50px;
+  border-radius: 25px;
+  background: var(--p-background);
+  color: var(--p-primary);
+  padding-inline: 20px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.discover #market-reset:hover { text-decoration: underline; text-underline-offset: 3px }
+.discover #market-reset:focus-visible { outline-color: var(--p-text); outline-offset: 1px }
+.discover section > small {
+  margin-top: 14px;
+  color: var(--p-muted);
+  font-size: 15px;
+  text-wrap: balance;
+}
+.discover #ha noscript, .discover .market-stage noscript { text-align: center; text-decoration: underline }
+body:not([data-js]) .discover :is(.ha-stage, #market-reset, section > small) { display: none }
 .discover > small {
   grid-column: 1 / -1;
+  margin-top: 22px;
   text-align: center;
   font-size: 15px;
   color: var(--p-muted);
@@ -256,8 +315,10 @@ header .in {
 @media (max-width: 780px) {
   .discover {
     grid-template-columns: 1fr;
-    gap: 42px;
     max-width: 540px;
+  }
+  .discover section + section {
+    margin-top: 44px;
   }
   .discover section > p {
     margin: 14px 0 22px;
