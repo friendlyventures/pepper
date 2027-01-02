@@ -26,6 +26,7 @@ import { colorsById, isDarkTheme, useAppearance } from '../../../mobile/appearan
 import { pinBoxShadow } from '../../../mobile/pinShadow';
 import { pinTint } from '../../shared/avatar';
 import type { ReceiptInfo } from '../../../mobile/receipt';
+import { receiptChecks } from '../../../mobile/receiptChecks';
 import { useChatTimestamp } from '../../../mobile/useChatTimestamp';
 import { useMediaSource } from '../../../mobile/useMediaSource';
 import { searchFilters, searchLabel, useChatSearch, type SearchFilter, type SearchResult } from '../../../mobile/useChatSearch';
@@ -83,22 +84,16 @@ function PinnedPhoto({ message, size }: { message: Message; size: number }) {
   </span>;
 }
 
-function ReceiptCheck({ underneath = false }: { underneath?: boolean }) {
-  // The overlapping circle covers the right six points of the first glyph.
-  // Center its check in the remaining crescent so both ticks stay legible.
-  return <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" aria-hidden>
-    <circle cx="7" cy="7" r="5.65" strokeWidth="1.2" />
-    <path d={underneath ? 'M3 7.1 4.85 9.1 7.65 5' : 'M4.1 7.1 6.25 9.3 9.95 4.85'}
-      strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>;
-}
-
 function Receipt({ status, label, doubleCheck }: ReceiptInfo) {
   if (status === 'received') return null;
   if (status === 'queued') return <SendingClock />;
+  const { width, height, stroke, single, double } = receiptChecks;
   return <span role="img" aria-label={label} className={'win-state ' + status}>
-    {status === 'failed' ? <CircleAlert size={14} /> : <ReceiptCheck underneath={doubleCheck} />}
-    {doubleCheck && <ReceiptCheck />}
+    {status === 'failed' ? <CircleAlert size={14} /> :
+      <svg width={width} height={height} stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" aria-hidden>
+        {(doubleCheck ? double : single).map(([x1, y1, x2, y2], i) =>
+          <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} />)}
+      </svg>}
   </span>;
 }
 
@@ -188,6 +183,7 @@ function ChatRow({ person, last, active, rail, select, tile, shadow, searching }
         {person.group && <UsersRound size={14} aria-hidden />}
         <bdi className="win-truncate">{person.name}</bdi>
         {quiet}
+        {!unread && outgoing && <Receipt {...outgoing} />}
         {time && <time>{time}</time>}
       </span>
       <span className={'win-row-line' + (writing ? ' typing' : '')}>
@@ -196,7 +192,7 @@ function ChatRow({ person, last, active, rail, select, tile, shadow, searching }
           {draft && <span style={{ color: 'var(--primary)', fontWeight: 600 }}>Draft: </span>}
           {writing ? 'typing' : preview}
         </span>
-        {unread > 0 ? <Badge count={unread} /> : outgoing && <Receipt {...outgoing} />}
+        {unread > 0 && <Badge count={unread} />}
         {pinnedRow && !unread && <Pin size={12} fill="currentColor" aria-hidden />}
       </span>
     </span>}

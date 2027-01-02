@@ -24,6 +24,7 @@ import { PinnedPreview, pinnedPreviewLabel } from '../PinnedPreview';
 import { pinnedPreview, splitPinned } from '../pins';
 import { pinBoxShadow, pinDiameter } from '../pinShadow';
 import { inboxReceipt, type ReceiptInfo } from '../receipt';
+import { ReceiptGlyph } from '../ReceiptGlyph';
 import { TypingPreview } from '../TypingPreview';
 import { useChatTimestamp } from '../useChatTimestamp';
 import { useConnectionTitle } from '../useConnectionTitle';
@@ -109,19 +110,11 @@ function Delivery({ status, label, doubleCheck, background }: ReceiptInfo & { ba
   const { color, s } = useStyles();
   if (status === 'received') return null;
   if (status === 'queued') return <SendingClock />;
-  const failed = status === 'failed';
-  const filled = status === 'read' || failed;
-  const ink = failed ? color.error : color.muted;
-  const check = (
-    <View style={[s.circle, { borderColor: ink, backgroundColor: filled ? ink : background }]}>
-      <SymbolView name={failed ? 'xmark' : 'checkmark'} size={10} weight="bold" tintColor={filled ? background : ink} />
-    </View>
-  );
   return (
-    <View style={s.checks} accessible accessibilityLabel={label}>
-      {check}
-      {doubleCheck &&
-        <View style={[s.overlap, { backgroundColor: background }]}>{check}</View>}
+    <View accessible accessibilityLabel={label}>
+      {status === 'failed' ? <View style={s.failure}>
+        <SymbolView name="xmark" size={10} weight="bold" tintColor={background} />
+      </View> : <ReceiptGlyph doubleCheck={doubleCheck} color={status === 'read' ? color.primary : color.muted} />}
     </View>
   );
 }
@@ -313,6 +306,7 @@ export function ChatsFrame({ selected, children }: {
     const draft = !app && !unread && !person.deleted ? draftPreview(composerDrafts?.[person.id]) : undefined;
     const receipt = !draft && inboxReceipt(person, last, account.id);
     const contentAt = app?.createdAt ?? inboxContentAt(chat, person.id, last);
+    const time = contentAt > 0 && !draft ? timestamp(contentAt) : undefined;
     const active = selected === person.id;
     const present = contactOnline(person, chat);
     const size = width ? 44 : 56;
@@ -340,12 +334,14 @@ export function ChatsFrame({ selected, children }: {
                 <Text numberOfLines={1} style={[base.title, s.chatName]} accessibilityLabel={person.bot ? person.name + ', bot' : undefined}>{person.name}</Text>
                 {mute?.muted && <SymbolView name="bell.slash" size={14} tintColor={color.muted} />}
               </View>
-              {contentAt > 0 && !draft && <Text numberOfLines={1} style={base.note}>{timestamp(contentAt)}</Text>}
+              {(receipt || time) && <View style={s.timestamp}>
+                {receipt && <Delivery {...receipt} background={pressed || active ? color.surface : background} />}
+                {time && <Text numberOfLines={1} style={base.note}>{time}</Text>}
+              </View>}
             </View>
             <View style={s.line}>
               {app ? <Text style={[s.previewSlot, s.preview]} numberOfLines={2}>{app.preview}</Text> :
                 <Preview person={person} last={last} draft={draft} typing={composing} reduced={reduced} />}
-              {receipt && <Delivery {...receipt} background={pressed || active ? color.surface : background} />}
               {rowPin && !unread && <View style={s.rowPin} aria-hidden>
                 <SymbolView name="pin.fill" size={14} tintColor={color.muted} />
               </View>}
@@ -744,9 +740,8 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   draft: { color: color.primary, fontWeight: '600' },
   typing: { position: 'absolute', top: 0, left: 0, right: 0, flexDirection: 'row' },
   line: { flexDirection: 'row', gap: 8, alignItems: 'flex-start' },
-  checks: { height: 18, flexDirection: 'row', alignItems: 'center' },
-  circle: { width: 14, height: 14, borderRadius: 7, borderWidth: 1.2, alignItems: 'center', justifyContent: 'center' },
-  overlap: { padding: 1, borderRadius: 8, marginLeft: -6, marginRight: -1 },
+  timestamp: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  failure: { width: 14, height: 14, borderRadius: 7, backgroundColor: color.error, alignItems: 'center', justifyContent: 'center' },
   unread: { backgroundColor: color.primary, borderRadius: 12, minWidth: 20, paddingHorizontal: 6, paddingVertical: 2 },
   count: { color: color.onPrimary, fontSize: 12, fontWeight: '600', lineHeight: 16, textAlign: 'center' },
   highlight: { backgroundColor: color.surface },
