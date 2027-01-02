@@ -5,6 +5,16 @@ export const glassLiftDelay = 40;
 const gatherDuration = 160;
 const receiptStart = glassDuration * 0.7;
 
+// A slow mount is not a sample of the display rate. Never borrow time
+// from it or a missed frame. Limit only the first longer interval, using
+// the actual previous delta so sustained refresh changes take effect.
+export function glassStep(previousDelta: number, delta: number) {
+  'worklet';
+  if (!previousDelta) return Math.min(delta, 1000 / 60);
+  const interval = Math.max(previousDelta, 1000 / 120);
+  return Math.min(delta, 1000 / 30, interval * 1.25);
+}
+
 function smooth(t: number) {
   'worklet';
   return t * t * (3 - 2 * t);
@@ -22,11 +32,15 @@ export function receiptOpacity(ms: number) {
 export function glassFrame(ms: number,
   from: { x: number; y: number; width: number; height: number },
   to: { x: number; y: number; width: number; height: number; footerHeight: number },
-  glass: { leading: boolean; space: number; insetDelta?: number; pivotHeight?: number }) {
+  glass: { leading: boolean; space: number; insetDelta?: number; pivotHeight?: number },
+  maxRecoil?: number) {
   'worklet';
   const gather = smooth(Math.min(1, ms / gatherDuration));
   const settle = smooth(Math.max(0, (ms - gatherDuration) / (glassDuration - gatherDuration)));
-  const scale = 1 - 0.24 * (gather - settle);
+  // Scaling from the trailing edge also shifts the first glyph. Bound the
+  // return trip on wide messages without changing their line breaks.
+  const shrink = maxRecoil === undefined ? 0.24 : Math.min(0.24, maxRecoil / Math.max(1, to.width));
+  const scale = 1 - shrink * (gather - settle);
   const width = to.width + (from.width + glass.space - to.width) * (1 - gather);
   const finalHeight = to.height + to.footerHeight;
   const right = from.x + from.width + (glass.leading ? 0 : glass.space);
