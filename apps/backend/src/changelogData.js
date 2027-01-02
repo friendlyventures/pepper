@@ -1,6 +1,15 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-02', id: 'voice-button',
+    builds: { ios: '1.1.23 · Internal TestFlight build 42', android: '1.1.23 · Google Play internal build 32', mac: '1.1.61', windows: '1.1.54', linux: '1.1.31' },
+    changes: [
+      'Public Reddit post links copied from the Share menu can show the title and author when Reddit provides them.',
+      'The voice message button now shows a five-bar waveform when the message field is empty.',
+      'Deleting tall photos with captions is smoother on iPhone and iPad.',
+    ],
+  },
+  {
     date: '2027-01-02', id: 'instant-tiles',
     builds: { ios: 'App update · Internal TestFlight 1.1.22 (41)', android: 'App update · Google Play internal 1.1.22 (31)', mac: '1.1.60', windows: '1.1.53', linux: '1.1.30' },
     changes: [
