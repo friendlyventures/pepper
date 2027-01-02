@@ -10,11 +10,11 @@ import { reference, referenceLinks } from './botReference.js';
 const pages = [
   {
     path: '/apps', label: 'Apps', title: 'Apps',
-    intro: 'Give a group a full-screen tool right beside Chat. Let friends claim tasks for a trip, share a list, or open a private view of their own.',
+    intro: 'Build a full-screen app that opens in a tab alongside your group chat. Planning a camping trip? Let everyone sign up for what they’ll bring, so you can see who’s got the tent.',
   },
   {
     path: '/bots', label: 'Bots', title: 'Bots',
-    intro: 'Turn a reply into something people can use. A bot can answer in text, add buttons to a live card, or collect votes without leaving the conversation.',
+    intro: 'Put buttons right in a bot’s reply. Ask when the ferry leaves, then tap “Next ferry” to see the next sailing in the same message.',
   },
   {
     path: '/bots/start', label: 'Quickstart', title: 'Your first Pepper app',
@@ -23,7 +23,7 @@ const pages = [
   },
   {
     path: '/bots/apps', label: 'Build an app', title: 'Build a Pepper app',
-    intro: 'Run a private app for two people on one node. Then follow a tap from the app to your worker and back, and send a separate alert.',
+    intro: 'Run the same app for two people on your node. See how Pepper keeps their lists separate and how your code handles a tap.',
     body: apps, links: appLinks,
   },
   {
@@ -142,7 +142,7 @@ function gallery(page) {
   ${build(isApps, [terminal, cabin, phone], arrow)}
   <div class="showcase-heading" id="showcase">
     <h2>${isApps ? 'App' : 'Bot'} <em>showcase</em></h2>
-    <p>Explore what we built with the same API. Watch a walkthrough or try a demo with sample data. ${isApps ? 'Fork <a href="https://github.com/friendlyventures/pepper-rss">Pepper RSS</a> or adapt the <a href="/bots/start">Python starter</a> for your own node.' : 'Run <a href="https://github.com/friendlyventures/pepper-parcel">Parcel</a> or <a href="https://github.com/friendlyventures/pepper-home-assistant">Pepper Home</a> on your node, or fork either project.'}</p>
+    <p>Try these examples with sample data, or watch them in action. ${isApps ? 'Fork <a href="https://github.com/friendlyventures/pepper-rss">Pepper RSS</a> or adapt the <a href="/bots/start">Python starter</a> for your own node.' : 'Run <a href="https://github.com/friendlyventures/pepper-parcel">Parcel</a> or <a href="https://github.com/friendlyventures/pepper-home-assistant">Pepper Home</a> on your node, or fork either project.'}</p>
   </div>
   <nav id="playground" class="demo-index" aria-label="${isApps ? 'App' : 'Bot'} demos">
     ${examples.map(({id, icon, title, label}) => `<a href="#${id}" aria-label="Try ${title} · ${label}"><img src="/site/bot-${icon}.webp" width="46" height="46" alt="">
