@@ -61,6 +61,7 @@ import { useConversationHistory } from '../../useConversationHistory';
 import { maxColumn, pageInset, railGutter, sendHitSlop, transcriptLayout } from '../../conversationLayout';
 import { useComposerTyping } from '../../useComposerTyping';
 import { useDraftWriter } from '../../useDraftWriter';
+import { sentInput } from '../../sentInput';
 import { PhotoPresentation, photoQuoteCorners, photoSize } from '../../MessagePhoto';
 import { ClipVisibility, shortVideo, TranscriptMedia } from '../../screens/MessageClip';
 import { MentionPicker, MentionProfile } from '../../screens/MentionPicker';
@@ -1398,6 +1399,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   if (nativeText !== undefined && nativeText !== text) setNativeText(undefined);
   const measureReplacement = Platform.OS === 'ios' && !!text && text !== nativeText;
   const selectionBeforeEdit = useRef<MentionSelection | undefined>(undefined);
+  const submitted = useRef<ReturnType<typeof sentInput> | undefined>(undefined);
+  useLayoutEffect(() => { submitted.current = undefined; }, [composer]);
   const emoticon = useRef<{ undo?: EmoticonUndo; rawCaret?: number } | undefined>(undefined);
   const [caret, setCaret] = useState<number>();
   const dismissSuggestions = useCallback(() => setCaret(undefined), []);
@@ -1713,7 +1716,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
       if (!editing.saving) setEditing({ ...editing, body: value, mentions: ranges, error: undefined });
       return;
     }
-    const next = { body: value, mentions: ranges, reply: reply && target };
+    const next = { body: value, mentions: ranges, reply: submitted.current ? undefined : reply && target };
     setComposer(next);
     // GIF queries belong to the open picker, never to another device.
     writer.edit(allowMedia && !file.active && gifQuery(value) !== null ? { body: '', reply: next.reply } : next);
@@ -1721,6 +1724,14 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   }
 
   function changeText(value: string, selection?: MentionSelection) {
+    if (submitted.current && !editing) {
+      const next = submitted.current.change(value, selection);
+      if (next !== undefined) {
+        edit(next, []);
+        updateSelection(next === value && selection ? selection : { start: next.length, end: next.length });
+      }
+      return;
+    }
     if (Platform.OS === 'ios') setNativeText(value);
     const previous = selectionBeforeEdit.current;
     const undo = emoticon.current?.undo;
@@ -1810,6 +1821,10 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
 
   const prepareHaptic = useDeferredSendHaptic();
   function afterSend(tap = sendHaptic) {
+    if (Platform.OS === 'ios' && text && !hasMedia && !gifMode) {
+      submitted.current = sentInput(text, selectionBeforeEdit.current);
+      selectionBeforeEdit.current = undefined;
+    }
     tap();
     file.queued();
     setComposer({ body: '' });
@@ -1836,7 +1851,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   const canSend = writable && !gifMode && !file.pending &&
     (file.ready ? (file.ready.kind === 'voice' ? allowVoice : allowMedia) && !!chat.sendAttachment : photos.length ? allowPhotos && !stalePhoto : text.trim().length > 0);
   async function submit() {
-    if (exportTask.current || !canSend || !draft.canSubmit()) return;
+    if (submitted.current || exportTask.current || !canSend || !draft.canSubmit()) return;
     // Capture pending typed shortcuts before any asynchronous media export.
     const body = emoticonSend(text, emoticon.current?.undo);
     stopTyping();
@@ -2112,10 +2127,11 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                           style={[message.type, message.input, s.hidden]}>{attributed ?? text}</Text>}
                         <TextInput ref={input} testID="composer" accessibilityLabel={editing ? 'Edit message' : gifMode ? 'Search GIFs' : 'Message'}
                           multiline submitBehavior={gifMode ? 'submit' : 'newline'}
-                          onKeyPress={dismissCall ? event => {
-                            if (event.nativeEvent.key === 'Escape') dismissCall();
-                          } : !viewingPhoto && (gifMode || menu || emojis) ? event => {
-                            if (event.nativeEvent.key === 'Escape') {
+                          onKeyPress={Platform.OS === 'ios' || dismissCall || (!viewingPhoto && (gifMode || menu || emojis)) ? ({ nativeEvent: { key } }) => {
+                            submitted.current?.press(key);
+                            if (key !== 'Escape') return;
+                            if (dismissCall) dismissCall();
+                            else if (!viewingPhoto && (gifMode || menu || emojis)) {
                               if (gifMode) edit('');
                               else setCaret(undefined);
                             }
@@ -2130,7 +2146,10 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                             if (showPanel) botPanel.typing();
                             draft.focus();
                           }}
-                          onSelectionChange={covered ? undefined : ({ nativeEvent }) => updateSelection(nativeEvent.selection)}
+                          onSelectionChange={covered ? undefined : ({ nativeEvent }) => {
+                            // During send, changeText already mapped this native range into the new draft.
+                            if (!submitted.current) updateSelection(nativeEvent.selection);
+                          }}
                           scrollEnabled={Platform.OS !== 'ios' || scrollDraft}
                           onScroll={Platform.OS === 'ios' ? event => { draftScroll.current = event.nativeEvent.contentOffset.y; } : undefined}
                           value={attributed ? undefined : text}

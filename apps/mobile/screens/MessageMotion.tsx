@@ -17,7 +17,7 @@ import { MessageText, messageMatch, messageRuns, useMessageContent } from '../li
 import { SymbolView } from './symbols';
 import { linkCaption } from '../links/linkCard';
 import { captionFlight, linkFlight } from './linkFlight';
-import { glassDuration, glassFrame } from './glassFlight';
+import { glassDuration, glassFrame, glassStep } from './glassFlight';
 
 const round = 18;
 const tail = 6;
@@ -219,6 +219,8 @@ export function FlyingMessage({ item, stage, newer, dock, finish }: {
   const { key: id, layout, row, flight, target, footer } = item;
   const { progress, destination, elapsed } = layout;
   const lifetime = flight?.from.glass && !flight.preview ? glassDuration : duration;
+  const glassText = !!flight?.from.glass && !flight.preview && !largeEmoji(flight.message);
+  const previousDelta = useSharedValue(0);
   useLayoutEffect(() => {
     if (flight) return;
     const height = row.current?.getBoundingClientRect().height;
@@ -230,17 +232,19 @@ export function FlyingMessage({ item, stage, newer, dock, finish }: {
   // consume the beginning of the flight even during keyboard layout.
   useFrameCallback(useCallback(({ timeSincePreviousFrame: delta }: FrameInfo) => {
     'worklet';
-    if (!destination.value.row || !delta || elapsed.value >= lifetime) return;
+    if (!destination.value.row || !delta || delta < 0 || elapsed.value >= lifetime) return;
     // Limit the launch to a single 60 Hz step. Subsequent frames also
     // accommodate displays running at 30 Hz without halving their speed.
-    const step = Math.min(delta, elapsed.value === 0 ? 1000 / 60 : 1000 / 30);
+    const step = glassText ? glassStep(previousDelta.value, delta)
+      : Math.min(delta, elapsed.value === 0 ? 1000 / 60 : 1000 / 30);
+    if (glassText) previousDelta.set(delta);
     const ms = Math.min(lifetime, elapsed.value + step);
     elapsed.set(ms);
     // The transcript still settles on its original clock. Only the glass
     // overlay needs the extra frames to finish expanding.
     progress.set(travel(Math.min(1, ms / duration)));
     if (ms >= lifetime) scheduleOnRN(finish, id);
-  }, [destination, elapsed, finish, id, lifetime, progress]));
+  }, [destination, elapsed, finish, glassText, id, lifetime, previousDelta, progress]));
 
   return flight && target ? <SendOverlay id={id} flight={flight} layout={layout} insertedRow={row}
     target={target} caption={item.caption} quote={item.quote} footer={footer} stage={stage} dock={dock} newer={newer} finish={finish} /> : null;
@@ -325,7 +329,8 @@ function SendOverlay({ id, flight, layout, stage, target, caption, quote, footer
     }
     return shift;
   });
-  const glass = useDerivedValue(() => from.glass && !emoji && !preview ? glassFrame(elapsed.value, from, end.value, from.glass) : null);
+  const glass = useDerivedValue(() => from.glass && !emoji && !preview
+    ? glassFrame(elapsed.value, from, end.value, from.glass, textInset) : null);
   const bar = flight.quote?.frame;
   // Let a single photo lift out of the field before it finishes opening.
   // Its top and trailing edge lead. Keep the caption on the moving seam

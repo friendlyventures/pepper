@@ -1,6 +1,47 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { glassDuration, glassFrame, receiptOpacity } from '../screens/glassFlight.ts';
+import { glassDuration, glassFrame, glassStep, receiptOpacity } from '../screens/glassFlight.ts';
+
+test('a late launch cannot accelerate subsequent frames or shorten the flight', () => {
+  const frames = [36.13, 13.87, ...Array(21).fill(1000 / 60)];
+  let elapsed = 0;
+  for (const [i, delta] of frames.entries()) {
+    const step = glassStep(i ? frames[i - 1] : 0, delta);
+    assert.ok(step > 0 && step <= delta);
+    if (i === 0) assert.equal(step, 1000 / 60);
+    if (i === 1) assert.equal(step, 13.87);
+    assert.ok(elapsed < glassDuration);
+    elapsed += step;
+  }
+  assert.ok(elapsed >= glassDuration);
+});
+
+test('a delayed text frame keeps the lift close to the display cadence without slowing steady refresh', () => {
+  const from = { x: 66, y: 318, width: 276, height: 39 };
+  const to = { x: 147, y: 248, width: 221, height: 35, footerHeight: 0 };
+  const at = ms => glassFrame(ms, from, to, { leading: false, space: 38 }, 13);
+  for (const hz of [30, 60, 120]) {
+    const tick = 1000 / hz;
+    assert.equal(glassStep(0, tick), Math.min(tick, 1000 / 60));
+    assert.equal(glassStep(tick, tick), tick);
+    const distance = step => at(150).textY - at(150 + step).textY;
+    const interval = glassStep(tick, 1000 / 15);
+    assert.ok(distance(interval) > 0 && distance(interval) < 1.3 * distance(tick));
+    assert.equal(glassStep(1000 / 15, tick), tick);
+  }
+});
+
+test('wide iOS messages return by at most one text inset and land exactly on either rail', () => {
+  const from = { x: 66, y: 318, width: 276, height: 39 };
+  const to = { x: 147, y: 248, width: 221, height: 35, footerHeight: 0 };
+  for (const leading of [true, false]) {
+    const at = ms => glassFrame(ms, from, to, { leading, space: 38 }, 13);
+    assert.equal(at(0).textX, from.x);
+    for (let ms = 0; ms <= glassDuration; ms++) assert.ok(at(ms).textX <= to.x + 13);
+    const end = at(glassDuration);
+    assert.deepEqual([end.textX, end.textY, end.scale], [to.x, to.y, 1]);
+  }
+});
 
 test('a text send gathers along the trailing edge, then settles without moving the landing point', () => {
   // Positions measured in a 350pt-wide rendering of the reference send.
