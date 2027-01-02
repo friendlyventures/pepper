@@ -1468,6 +1468,7 @@ export function Inbox({ focused, invitation, dismiss }: {
           searchMatch={visible ? searchMatch : undefined} inlineSearch={visible && inline} closeSearch={stopSearch}
           forward={visible && chat.forward ? openForward : undefined} forwarding={!!forwarding || switching || !!quality}
           openQuality={setQuality}
+          onComposerInput={() => { chatsFocus.current = false; }}
           find={() => find(current.id)} searchActive={searching || (layout === 'split' && hasSearch)}
           jump={visible && jump?.peer === current.id ? jump : undefined}
           onJump={found => {

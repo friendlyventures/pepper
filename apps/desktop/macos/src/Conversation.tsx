@@ -1079,12 +1079,13 @@ export type ConversationProps = {
   initialPosition?: ReadingPosition;
   destination?: BotDestination;
   notificationVisit: number;
+  onComposerInput: () => void;
   find: () => void; searchActive: boolean; jump?: { message: Message; media?: boolean }; onJump: (found: boolean) => void;
   narrow: boolean; initialWidth: number; back?: () => void; details: () => void; sidebar?: SidebarAction; ref: React.Ref<ConversationHandle>;
 };
 
 function Transcript({ peer, destination, active: visible, focused: windowFocused, obscured, drafts, initialPosition, notificationVisit, narrow, initialWidth, back, backToSearch, backLabel, underMenu, details, sidebar, ref,
-  find, searchActive, jump, onJump, forward, forwarding, preview, openQuality, searchMatch, inlineSearch, publishSearch, closeSearch }: ConversationProps) {
+  onComposerInput, find, searchActive, jump, onJump, forward, forwarding, preview, openQuality, searchMatch, inlineSearch, publishSearch, closeSearch }: ConversationProps) {
   const c = useColors();
   const chat = useChat();
   const dark = isDarkTheme(useAppearance().active);
@@ -1697,6 +1698,7 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
     const change = textChanged(emoticon.current, value, text,
       !command && selection.current?.start === selection.current?.end);
     if (!change) return;
+    onComposerInput();
     const next = change.replacement;
     if (next) complete({ ...next, mentions: editMentions(value, next.text, mentions) });
     else edit(text);
