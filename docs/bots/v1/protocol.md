@@ -292,6 +292,14 @@ To build a collection, follow the entry field with a title and a `grid` of tile 
 
 For example, give each active tile a completion action and each recent tile a restore action. Move the item between grids in the worker and send the new view to the same audience. Rotate the action ID when the item changes and deduplicate retries by request ID. Keep the checked state and accessible label meaningful without color.
 
+#### Instant tile moves
+
+A two-grid collection can show the result of a tap while the worker processes it. Give every tile a unique action ID with a destination prefix. For example, `move.v1.secondary.done.42` moves a primary tile to the front of the secondary grid. `move.v1.primary.restore.57` moves it back to the end of the primary grid. The whole ID, including the prefix, must fit the 80-character limit. Workers receive the full ID on every client, including older versions that wait for the new view.
+
+After `quickAdd`, publish the primary grid, then the secondary grid. Each may have a preceding caption. Omit empty grids and their captions. If the secondary grid uses the “Recently used” caption, start each completion ID with `move.v1.secondary.recent.` so Pepper can show the caption on the first move. A caption already present takes precedence. If both are empty, you can supply one hint caption. Optional sections follow the grids, each with one grid of unstyled tiles that move to primary. Use enabled tile buttons only, without confirmation, destructive actions or grid search. Other layouts use the usual request and response flow.
+
+Keep IDs stable on unrelated repaints. Replace the ID when the item moves or changes meaning. Publish the updated view after every move and return error feedback for a rejected action. Pepper disables the moving tile while other taps queue against the latest confirmed view. Only the tapping device previews changes. A failed request or timeout clears unconfirmed previews without retrying. The worker still validates each request and determines the final content and order for everyone.
+
 For naming, a top-level tab input can specify `submitActionId` to trigger an ordinary enabled button on Return. The button must appear directly in the tab and cannot require confirmation or be destructive. A blank optional input may be absent from `fields`. A menu prompt with a placeholder can specify `allowEmpty:true` to receive an explicit empty string after confirmation. Keep suggestions in placeholders so the user can start typing without clearing text.
 
 ## Publishing an interface

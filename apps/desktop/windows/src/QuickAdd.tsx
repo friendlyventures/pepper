@@ -20,12 +20,14 @@ function Entry({ bot, view, block }: Props & { block: Catalog }) {
   const [focused, setFocused] = useState(false);
   const entry = useQuickAdd(bot, view, block, online);
   const hasText = !!entry.text.trim();
+  const results = hasText ? entry.suggestions : entry.ideas;
+  const open = focused && !entry.error && results.length > 0;
   function send(value?: string) {
     if (!entry.send(value)) return;
     field.current?.focus();
     setFocused(false);
   }
-  return <div className="bot-entry"
+  return <div className="bot-entry" data-search={open ? true : undefined}
     onKeyDown={e => {
       if (e.key === 'Escape' && focused) {
         e.preventDefault();
@@ -35,10 +37,10 @@ function Entry({ bot, view, block }: Props & { block: Catalog }) {
       }
     }}
     onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}>
-    {focused && !entry.error && !!entry.suggestions.length &&
-      <div className="bot-suggestions" key={entry.text}>
-        {!hasText && <small>{block.recent.length ? 'Recently used' : 'Suggestions'}</small>}
-        {entry.suggestions.map(item => <button key={item.value} type="button"
+    {open &&
+      <div className="bot-suggestions" data-ideas={!hasText || undefined} key={entry.text}>
+        {!hasText && <small>Suggestions</small>}
+        {results.map(item => <button key={item.value} type="button"
           aria-label={['Add ' + item.label, item.amount, item.detail].filter(Boolean).join(', ')}
           disabled={entry.disabled} onMouseDown={e => e.preventDefault()} onClick={() => send(item.value)}>
           {item.mask ? <span className="entry-art" aria-hidden
@@ -47,7 +49,7 @@ function Entry({ bot, view, block }: Props & { block: Catalog }) {
               style={{ width: 34, height: 34, borderRadius: 7, objectFit: 'cover' }} /> :
             <span className="entry-initial" aria-hidden>{item.icon}</span>}
           <bdi>{item.label}</bdi>
-          {(item.amount || item.detail) && <small>{item.amount || item.detail}</small>}
+          {hasText && (item.amount || item.detail) && <small>{item.amount || item.detail}</small>}
         </button>)}
       </div>}
     <form onSubmit={e => { e.preventDefault(); if (hasText) send(); }}>
@@ -56,6 +58,7 @@ function Entry({ bot, view, block }: Props & { block: Catalog }) {
           autoComplete="off" spellCheck={false} value={entry.text} onFocus={() => setFocused(true)} onClick={() => setFocused(true)}
           onChange={e => { setFocused(true); entry.setText(e.target.value); }}/>
       </label>
+      {focused && !hasText && <button type="button" onClick={() => { field.current?.blur(); setFocused(false); }}>Done</button>}
       {hasText && <button type="submit" aria-label="Add item" disabled={entry.disabled}><Plus size={19}/></button>}
     </form>
     {entry.error ? <div role="alert">{entry.error}

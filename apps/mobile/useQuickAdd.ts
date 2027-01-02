@@ -81,6 +81,30 @@ export function quickSuggestions(block: QuickAdd, text: string, art = new Map<st
   return result;
 }
 
+// The idle board already offers its own shortcuts. Search starts with
+// other catalog entries, keeping history available for explicit queries.
+function discovery(block: QuickAdd, blocks: BotBlock[], art: Map<string, Art>) {
+  const occupied = new Set<string>();
+  const name = (s: string) => normalized(s.replace(amount, '').split(':')[0]);
+  for (const line of block.recent) occupied.add(name(line));
+  for (const row of blocks) {
+    if (row.type !== 'grid') continue;
+    for (const cell of row.blocks) {
+      if (cell.type === 'button' && cell.tile) occupied.add(name(cell.label));
+    }
+  }
+  const options = block.options.filter(item => {
+    const keys = [item.label, item.value ?? item.label, ...item.aliases ?? []].map(name);
+    if (keys.some(k => occupied.has(k))) return false;
+    keys.forEach(k => occupied.add(k));
+    return true;
+  });
+  // Prefer entries the app illustrated. Keep its ordering within each set.
+  const drawn = (item: typeof options[number]) => Number(art.has(normalized(item.label)));
+  options.sort((a, b) => drawn(b) - drawn(a));
+  return quickSuggestions({ ...block, options, recent: [] }, '', art);
+}
+
 export function useQuickAdd(bot: BotConversation, view: BotView, block: QuickAdd, online: boolean) {
   // Drafts are strictly local to this input. A revision repaint, as opposed
   // to replacing the instance or its control, leaves the keyboard intact.
@@ -95,10 +119,11 @@ export function useQuickAdd(bot: BotConversation, view: BotView, block: QuickAdd
   };
   const art = useMemo(() => illustrations(view.blocks ?? []), [view.blocks]);
   const suggestions = useMemo(() => quickSuggestions(block, text, art), [block, text, art]);
+  const ideas = useMemo(() => discovery(block, view.blocks ?? [], art), [block, view.blocks, art]);
   const pending = queue?.pending ?? 0;
   const disabled = !online || !queue || !view.approved || bot.loading || !!queue.error;
   return {
-    text, setText, suggestions, disabled, pending, error: queue?.error ?? '',
+    text, setText, suggestions, ideas, disabled, pending, error: queue?.error ?? '',
     retry() { if (online) queue?.retry(); },
     discard() { queue?.discard(); },
     send(value = text) {

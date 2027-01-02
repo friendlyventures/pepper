@@ -2,6 +2,18 @@
 // stays edge to edge so a scroll can start in either margin.
 export const maxColumn = 760;
 export const pageInset = 14;
+// Make use of the gap beside the Duo rail without putting controls under it.
+export const railGutter = 2;
+
+// Only use the empty space around Send. Never steal touches from the
+// editor, the preview above the button or the Duo rail.
+export function sendHitSlop(rail: 'left' | 'right' | undefined, padding: number, preview: boolean) {
+  return {
+    left: rail === 'left' ? railGutter : 0,
+    right: rail === 'left' ? 0 : rail ? railGutter : pageInset,
+    top: preview ? 0 : padding, bottom: padding,
+  };
+}
 
 export function transcriptLayout(width: number, sideRail: boolean) {
   const column = sideRail ? width : Math.min(width, maxColumn);

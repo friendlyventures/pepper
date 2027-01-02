@@ -1,7 +1,13 @@
 import type { Person } from './model';
 import type { BotCommand, BotConversation, BotFeedback, BotPreference, BotUI, BotView } from './botUi';
 import { isBotBlocks, isBotFeedback, isBotMenu } from './botBlock';
+import { moveTile, previewMoves, sameTile } from './tileMoves';
 
+type Move = {
+  key: string; source: BotView; button: NonNullable<ReturnType<typeof moveTile>>;
+  onFeedback?: (result: BotFeedback) => void;
+  timer?: ReturnType<typeof setTimeout>;
+};
 type Snapshot = { ok: true; revision: number; ack: number; selected: string | null; views: BotView[] };
 type Local = { page?: Snapshot; edits: BotPreference[]; accessRevision?: string };
 type Addition = {
@@ -10,6 +16,8 @@ type Addition = {
 };
 type Peer = Local & {
   additions: Addition[];
+  moves: Move[];
+  submittingMove?: boolean;
   drafts: Map<string, string>;
   sending?: boolean;
   id: string;
@@ -281,6 +289,7 @@ export function createBotUI(options: Options) {
     let changed = false;
     for (const id of peers.keys()) {
       if (!allowed.has(id)) {
+        dropMoves(peers.get(id)!);
         peers.delete(id);
         options.store.save(id);
         changed = true;
@@ -294,9 +303,10 @@ export function createBotUI(options: Options) {
           old.bots.size === bots.size && [...bots].every(([key, enabled]) => old.bots.get(key) === enabled)) continue;
       // A bot can be revoked and reassigned between two mailbox wakes. Fence
       // in-flight responses and discard prior reads, edits and cached views.
+      if (old) dropMoves(old);
       const local = old ?? restore(cached?.get(id));
       const p: Peer = { id, bots, groupApps, groupOffers, group, creator, accessRevision, edits: [], fresh: false,
-        drafts: new Map(), additions: [], seen: new Map(), receipts: new Map(), retryAt: 0 };
+        drafts: new Map(), additions: [], moves: [], seen: new Map(), receipts: new Map(), retryAt: 0 };
       if (local.accessRevision !== undefined && local.accessRevision !== accessRevision) {
         options.store.save(id);
       } else if (local.page) {
@@ -320,7 +330,9 @@ export function createBotUI(options: Options) {
     const visible = p.page?.views ?? [];
     const views = visible.filter(v => v.approved).map(v => {
       const alert = p.edits.find(e => e.action === 'alerts' && e.id === v.id);
-      return { ...v, alerts: alert?.action === 'alerts' ? alert.enabled : v.alerts,
+      const key = p.moves.length && inputKey(v);
+      const moves = key ? p.moves.filter(m => m.key === key).map(m => m.button) : [];
+      return { ...v, blocks: previewMoves(v.blocks, moves), alerts: alert?.action === 'alerts' ? alert.enabled : v.alerts,
         open: p.open?.id === v.id && p.open.revision === v.revision };
     });
     const appOnly = views.find(v => v.appOnly);
@@ -347,7 +359,7 @@ export function createBotUI(options: Options) {
         p.visit = undefined;
         return visit.owner === focused.get(p.id) && options.active() && visit.until > Date.now();
       } } : undefined,
-      pending: p.pending, loading: !p.fresh, error: p.error,
+      pending: p.submittingMove ? undefined : p.pending, loading: !p.fresh, error: p.error,
       select(tab, local) {
         if (!live(p) || !p.page || p.page.views.some(v => v.appOnly) ||
             (tab && (tab.surface !== 'tab' || !valid(p, tab)))) return;
@@ -393,10 +405,23 @@ export function createBotUI(options: Options) {
       quickAdd: view => quickAdd(p, view),
       approve: (view, enabled) => submit(p, view, { peer: p.id, action: 'approve', id: view.id, enabled }),
       setAppOnly: (view, enabled) => submit(p, view, { peer: p.id, action: 'appOnly', id: view.id, enabled }),
-      invoke: (view, actionId, fields = {}, onFeedback) => submit(p, view, {
-        peer: p.id, action: 'invoke', id: view.id, revision: view.revision,
-        actionId, fields, requestId: options.uuid().toLowerCase(),
-      }, onFeedback),
+      async invoke(view, actionId, fields = {}, onFeedback) {
+        const current = valid(p, view);
+        const key = current && inputKey(current);
+        const button = current && key && !Object.keys(fields).length && moveTile(current.blocks, actionId);
+        if (button && key && current) {
+          if (!live(p) || !p.fresh || !options.active() || p.page?.views.some(v => v.appOnly && v !== current) ||
+              (p.pending && !p.submittingMove)) throw new Error('This action is unavailable.');
+          if (p.moves.some(m => m.key === key && m.button.actionId === actionId)) return;
+          if (p.moves.length >= 32) throw new Error('Wait for the other changes to finish.');
+          p.moves.push({ key, source: current, button, onFeedback });
+          if (p.moves.length === 1 && !p.pending) void sendMove(p);
+          else publish(p);
+          return;
+        }
+        await submit(p, view, { peer: p.id, action: 'invoke', id: view.id, revision: view.revision,
+          actionId, fields, requestId: options.uuid().toLowerCase() }, onFeedback);
+      },
     };
   }
 
@@ -448,6 +473,55 @@ export function createBotUI(options: Options) {
         return true;
       },
     };
+  }
+
+  // An invoke ACK means queued, not applied. Keep projecting until the
+  // worker replaces that exact action, even across unrelated syncs.
+  function moveTarget(p: Peer, move: Move) {
+    const target = p.page?.views.find(v => inputKey(v) === move.key);
+    if (target && sameActivityScope(move.source, target) && !p.page?.views.some(v => v.appOnly && v !== target) &&
+        sameTile(move.button, moveTile(target.blocks, move.button.actionId))) return target;
+  }
+
+  function dropMoves(p: Peer) {
+    for (const move of p.moves) clearTimeout(move.timer);
+    p.moves = [];
+  }
+
+  // Serialize against authoritative revisions. Other tiles remain tappable
+  // while we wait. A disconnected client never replays speculative taps.
+  async function sendMove(p: Peer) {
+    const move = p.moves[0];
+    if (!move || move.timer !== undefined || !live(p) || p.pending) return;
+    const target = moveTarget(p, move);
+    if (!target || !options.active() || !p.fresh) {
+      dropMoves(p);
+      p.error = 'Couldn’t send changes. Check the latest update.';
+      publish(p);
+      return;
+    }
+    const requestId = options.uuid().toLowerCase();
+    move.timer = setTimeout(() => {
+      if (!live(p) || p.moves[0] !== move) return;
+      dropMoves(p);
+      p.receipts.delete(requestId);
+      p.error = 'Couldn’t confirm changes. Check the latest update.';
+      publish(p);
+    }, 10_000);
+    try {
+      await submit(p, target, { peer: p.id, action: 'invoke', id: target.id, revision: target.revision,
+        actionId: move.button.actionId, fields: {}, requestId }, feedback => {
+        if (feedback.kind === 'error' && p.moves[0] === move) {
+          clearTimeout(move.timer);
+          p.moves.shift();
+        }
+        move.onFeedback?.(feedback);
+      }, true);
+    } catch {
+      if (!live(p)) return;
+      dropMoves(p);
+      publish(p);
+    }
   }
 
   async function sendNext(p: Peer) {
@@ -540,6 +614,14 @@ export function createBotUI(options: Options) {
         request.deliver(receipt);
       }
     }
+    if (p.moves.length) {
+      p.moves = p.moves.filter(move => {
+        if (moveTarget(p, move)) return true;
+        clearTimeout(move.timer);
+        return false;
+      });
+      if (p.moves.length && !p.pending) queueMicrotask(() => { void sendMove(p); });
+    }
     // Do not release the transcript read gate on a first response that
     // predates a preference change already advertised on the mailbox.
     p.fresh = p.fresh || page.revision >= (revision ?? 0);
@@ -566,7 +648,7 @@ export function createBotUI(options: Options) {
     return offer;
   }
 
-  async function submit(p: Peer, view: BotView, command: BotCommand, onFeedback?: (result: BotFeedback) => void) {
+  async function submit(p: Peer, view: BotView, command: BotCommand, onFeedback?: (result: BotFeedback) => void, moving = false) {
     const current = valid(p, view, command.action === 'approve' || command.action === 'appOnly');
     if (!live(p) || !options.active() || !current) {
       throw new Error('This view has changed. Try again.');
@@ -586,6 +668,7 @@ export function createBotUI(options: Options) {
     }
     const owner = focused.get(p.id);
     p.pending = view.id;
+    p.submittingMove = moving;
     p.error = undefined;
     if (command.action === 'invoke' && onFeedback && focused.has(p.id)) {
       // Only in-memory callbacks from this visit can consume feedback.
@@ -647,7 +730,10 @@ export function createBotUI(options: Options) {
     } finally {
       if (live(p)) {
         p.pending = undefined;
+        p.submittingMove = false;
+        if (!p.fresh) dropMoves(p);
         publish(p);
+        void sendMove(p);
         void sendNext(p);
         void drain();
       }
@@ -702,6 +788,7 @@ export function createBotUI(options: Options) {
           }
           p.retryAt = Date.now() + 2000;
           p.fresh = false;
+          dropMoves(p);
           p.error = 'Couldn’t refresh this bot.';
           publish(p);
         }
@@ -718,7 +805,10 @@ export function createBotUI(options: Options) {
       // The home node can restore a backup with an earlier revision. A late
       // pre-restore response must not revive a retired view or mark it read.
       if (revision !== undefined && count(version) && version < revision) {
-        for (const p of peers.values()) options.store.save(p.id);
+        for (const p of peers.values()) {
+          options.store.save(p.id);
+          dropMoves(p);
+        }
         peers.clear();
         publish();
       }

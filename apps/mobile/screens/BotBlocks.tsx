@@ -1,4 +1,5 @@
 import React from 'react';
+import { isMovingTile } from '../tileMoves';
 import { tileMaskUri } from '../tileMask';
 import { ActivityIndicator, DeviceEventEmitter, findNodeHandle, Image, NativeModules, Platform, Pressable, StyleSheet, Switch, Text, TextInput, type TextProps, type TextStyle, UIManager, useWindowDimensions, View } from 'react-native';
 
@@ -201,7 +202,8 @@ function Tile({ block, path, form, c, list }: Context & {
   const [pencilFocus, setPencilFocus] = React.useState(false);
   const showPencil = hover || focused || pencilFocus;
   const disabled = form.blocked || !!block.disabled;
-  const busy = form.busy === path;
+  const moving = isMovingTile(block);
+  const busy = moving || form.busy === path;
   const waiting = busy && form.slowTile === block.actionId;
   const primary = block.style === 'primary';
   const danger = block.style === 'destructive';
@@ -244,7 +246,7 @@ function Tile({ block, path, form, c, list }: Context & {
         list && s.tileRow, list && edit && desktop && { paddingRight: 36 }, !disabled && s.hand, {
         backgroundColor: filled ? c.primary : soft ? c.selection : checked ? c.selection : c.panel,
         borderColor: filled || waiting ? c.primary : soft ? c.selection : checked ? c.primary : c.line,
-        opacity: block.disabled || (disabled && !form.updating) ? 0.55 : pressed ? 0.86 : 1 }]}>
+        opacity: moving ? 1 : block.disabled || (disabled && !form.updating) ? 0.55 : pressed ? 0.86 : 1 }]}>
       {/* Native macOS image views otherwise intercept clicks on the artwork. */}
       {(mask || image) ? <View collapsable={false} pointerEvents="none">{mask ? <TileInk mask={mask} tint={tint} size={list ? 30 : 40} /> :
         <Image accessible={false} fadeDuration={0} resizeMode="cover" source={{ uri: 'data:image/jpeg;base64,' + image }}

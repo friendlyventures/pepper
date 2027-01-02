@@ -1,7 +1,7 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
-  AccessibilityInfo, ActionSheetIOS, ActivityIndicator, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable,
-  ScrollView, StyleSheet, Text, TextInput, View, findNodeHandle,
+  AccessibilityInfo, ActivityIndicator, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable,
+  ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 
@@ -53,57 +53,59 @@ export function openBotLink(url: string, onDismiss?: () => void) {
 // choice with its own Pepper confirmation, even if a bot reuses its label.
 export function BotMenu({ kit, view, remove, tab }: Tools & { remove?: () => void; tab?: boolean }) {
   const { base, color, s } = useStyles();
-  const { bottom, paddingTop } = useScreen();
-  const open = kit.overlay === 'menu';
-  function dismiss() { kit.setOverlay(undefined); }
+  const { bottom, paddingTop, paddingLeft, paddingRight } = useScreen();
+  const { width, height, fontScale } = useWindowDimensions();
   const anchor = useRef<React.ComponentRef<typeof View>>(null);
+  const [edge, setEdge] = useState({ x: width, y: paddingTop });
   const { menu } = kit;
-  const current = useRef(kit);
-  useLayoutEffect(() => { current.current = kit; });
   if (!menu.length && !remove) return null;
-  const title = 'Bot · ' + view.botName;
   const label = remove ? 'Tab options' : 'App menu';
+  const available = width - paddingLeft - paddingRight - 24;
+  const size = Math.max(1, Math.min(available, 288 * Math.max(1, fontScale)));
+  const left = Math.max(paddingLeft + 12, Math.min(edge.x - size, width - paddingRight - size - 12));
+  const end = height - Math.max(12, bottom);
+  const top = Math.max(12, paddingTop, Math.min(edge.y + 4, end - 228));
+  function dismiss() { kit.setOverlay(undefined); }
   function show() {
     Keyboard.dismiss();
-    kit.setOverlay('menu');
-    if (Platform.OS !== 'ios') return;
-    const options = menu.map(item => item.label);
-    const destructive = menu.flatMap((item, i) => 'destructive' in item && item.destructive ? [i] : []);
-    if (remove) {
-      destructive.push(options.length);
-      options.push('Remove tab');
-    }
-    ActionSheetIOS.showActionSheetWithOptions({
-      title, options: [...options, 'Cancel'], cancelButtonIndex: options.length, destructiveButtonIndex: destructive,
-      tintColor: color.primary, anchor: findNodeHandle(anchor.current) ?? undefined,
-    }, index => {
-      // An open native menu can outlive a repaint. Never reinterpret the
-      // index against a new menu or dispatch after a navigation.
-      dismiss();
+    anchor.current?.measureInWindow((x, y, w, h) => {
       if (!anchor.current) return;
-      if (menu[index]) current.current.choose(menu[index]);
-      else if (index === menu.length) remove?.();
+      setEdge({ x: x + w, y: y + h });
+      kit.setOverlay('menu');
     });
   }
+  // The app supplies the order. Separate forms, pages and confirmed
+  // actions by their capabilities, without interpreting app text or IDs.
+  const group = (item: typeof menu[number]) => 'blocks' in item ? 'page'
+    : item.destructive || item.confirm ? 'confirm' : item.prompt ? 'prompt' : 'action';
   return <View ref={anchor} collapsable={false}>
     {tab ? <Pressable accessibilityRole="button" style={base.action} accessibilityLabel={label}
       testID="bot-menu" disabled={kit.menuDisabled} onPress={show}>
       <SymbolView name="ellipsis" size={20} tintColor={color.primary} />
     </Pressable> : <IconButton name="ellipsis" label={label} testID="bot-menu" disabled={kit.menuDisabled} onPress={show} />}
-    {open && Platform.OS !== 'ios' && <Modal transparent animationType="fade" onRequestClose={dismiss}>
-      <View style={[s.backdrop, s.bottom, { paddingTop }]}>
+    {kit.overlay === 'menu' && <Modal transparent animationType="none" onRequestClose={dismiss}>
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: colorsById.mocha.background + '40' }]} onAccessibilityEscape={dismiss}>
         <Pressable accessibilityLabel="Dismiss" accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={dismiss} />
-        <ScrollView {...noScrollIndicators} style={s.choices} contentContainerStyle={{ paddingBottom: Math.max(12, bottom) }}>
-          <Text style={s.publisher}>{title}</Text>
-          {menu.map((item, i) => <Pressable key={i} accessibilityRole="button" style={s.choice}
-            android_ripple={{ color: color.selection }} onPress={() => { dismiss(); kit.choose(item); }}>
-            <Text style={[base.title, 'destructive' in item && item.destructive && s.error]}>{item.label}</Text>
-          </Pressable>)}
-          {remove && <Pressable accessibilityRole="button" onPress={() => { dismiss(); remove(); }}
-            style={[s.choice, s.divider]} android_ripple={{ color: color.selection }}>
-            <Text style={[base.title, s.error]}>Remove tab</Text>
-          </Pressable>}
-        </ScrollView>
+        <View style={[s.choices, { top, left, width: size, maxHeight: Math.max(1, end - top) }]}>
+          <View style={s.publisher}>
+            <Text style={s.context} numberOfLines={1}>{view.title || view.botName}</Text>
+            {!!view.title && view.title !== view.botName && <Text style={s.source} numberOfLines={1}>{view.botName}</Text>}
+          </View>
+          <ScrollView keyboardShouldPersistTaps="handled" bounces={false} style={{ flexShrink: 1 }}>
+            {menu.map((item, i) => <Pressable key={JSON.stringify([i, item.label])} accessibilityRole="button"
+              style={({ pressed }) => [s.choice, (!i || group(item) !== group(menu[i - 1])) && s.divider,
+                pressed && { backgroundColor: color.selection }]}
+              onPress={() => { dismiss(); kit.choose(item); }}>
+              <Text style={[s.choiceText, 'destructive' in item && item.destructive && s.error]}>{item.label}</Text>
+              {'blocks' in item ? <SymbolView name="chevron.right" size={14} tintColor={color.muted} />
+                : item.prompt ? <SymbolView name="pencil" size={16} tintColor={color.muted} /> : null}
+            </Pressable>)}
+            {remove && <Pressable accessibilityRole="button" onPress={() => { dismiss(); remove(); }}
+              style={({ pressed }) => [s.choice, s.divider, pressed && { backgroundColor: color.selection }]}>
+              <Text style={[s.choiceText, s.error]}>Remove tab</Text>
+            </Pressable>}
+          </ScrollView>
+        </View>
       </View>
     </Modal>}
   </View>;
@@ -202,10 +204,14 @@ export function BotPanels({ kit, view }: Tools) {
 const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   page: { padding: 16, paddingBottom: 48, gap: 14, maxWidth: maxColumn, width: '100%', alignSelf: 'center' },
   backdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colorsById.mocha.background + '80' },
-  bottom: { justifyContent: 'flex-end' },
-  choices: { width: '100%', flexGrow: 0, maxWidth: 480, backgroundColor: color.surface, borderTopLeftRadius: 26, borderTopRightRadius: 26 },
-  publisher: { ...base.copy, paddingHorizontal: 22, paddingTop: 22, paddingBottom: 8 },
-  choice: { minHeight: 54, paddingHorizontal: 22, paddingVertical: 12, justifyContent: 'center' },
+  choices: { position: 'absolute', backgroundColor: color.background, borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: color.line, overflow: 'hidden' },
+  publisher: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 13, gap: 8 },
+  context: { flex: 1, color: color.text, fontSize: 16, fontWeight: '600' },
+  source: { maxWidth: '40%', color: color.muted, fontSize: 14 },
+  choice: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: Platform.OS === 'android' ? 48 : 44,
+    paddingHorizontal: 16, paddingVertical: 9 },
+  choiceText: { flex: 1, color: color.text, fontSize: 16 },
   divider: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: color.line },
   dialog: { width: '92%', maxWidth: 380, flexShrink: 1, backgroundColor: color.surface, borderRadius: 26, overflow: 'hidden' },
   form: { padding: 20, gap: 10 },

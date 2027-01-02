@@ -354,3 +354,18 @@ test('local suggestions prefer current exact art, and do not borrow another prod
   view.blocks = [block];
   assert.equal(render().suggestions[0].mask, initials.C);
 });
+
+test('opening search suggests other products and keeps the history searchable', () => {
+  const block = { type: 'quickAdd', id: 'q', actionId: 'add', field: 'item',
+    recent: ['2 kg Apples: Gala', 'Milk'], options: [{ label: 'Milk' }, { label: 'Apple', aliases: ['Apples'] },
+      { label: 'Spinach' }, { label: 'Bread' }, { label: 'bread' }, { label: 'Eggs' }] };
+  const view = { ...tab, blocks: [block, { type: 'grid', blocks: [
+    { type: 'button', label: 'SPINACH', tile: { icon: 'leaf' } },
+    { type: 'button', label: 'Milk', tile: { icon: 'milk' } },
+  ] }] };
+  const render = () => { cursor = 0; return quickAdd({}, view, block, true); };
+  assert.deepEqual(render().ideas.map(item => item.label), ['Bread', 'Eggs']);
+  render().setText('milk');
+  assert.deepEqual(render().suggestions.map(item => item.value), ['Milk']);
+  assert.equal(render().suggestions[0].icon, 'milk');
+});
