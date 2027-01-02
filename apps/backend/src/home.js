@@ -1,4 +1,5 @@
-import { preview } from './platform.js';
+import { groceries } from './bushel.js';
+import { homeStage } from './ha.js';
 
 const brand = `<a class="brand" href="#top" aria-label="Pepper home"><svg aria-hidden="true"><use href="#pepper-cayenne"/></svg><svg aria-hidden="true"><use href="#pepper-sans"/></svg></a>`;
 const go = `<svg viewBox="0 0 24 24" class="icon go" aria-hidden="true"><path d="M3 12h18m-8-8 8 8-8 8"/></svg>`;
@@ -94,18 +95,26 @@ export const home = linux => /* HTML */ `
     <div class="discover in" id="discover">
       <div class="discover-intro">
         <h2>What else can you do <em>in a chat?</em></h2>
-        <p>A bot can answer questions, send updates or put buttons right in a message. Add an app in a tab beside Chat and everyone in your group can use it together.</p>
+        <p>Give your conversations new features with apps and bots. Build your own or add ones other people have made.</p>
       </div>
       <section aria-labelledby="app-story">
         <h3 id="app-story">Shared <em>apps</em></h3>
-        <p>Your roommate adds milk to the grocery list. You check it off at the store. You both see the same list, even a hundred messages later.</p>
-        ${preview(true)}
+        <p>Add a full-screen app to your group and use it together. Everyone sees changes as they happen. Apps open in a tab beside Chat. Some can also fill the whole conversation.</p>
+        <div class="market-stage" role="group" aria-label="Bushel demo">
+          ${groceries}
+          <button type="button" id="market-reset">Reset list</button>
+        </div>
+        <small>Check off Tomatoes or add something to the list.</small>
         <a class="line" href="/apps">Explore Pepper Apps ${go}</a>
       </section>
       <section aria-labelledby="bot-story">
         <h3 id="bot-story">Interactive <em>bots</em></h3>
-        <p>Ask a bot how your photo backup is going. Its reply shows the progress and lets you pause or resume the backup right there.</p>
-        ${preview(false)}
+        <p>Bots can reply with charts, forms and buttons. Tap a button and the bot can remember your choice, show the result and offer new controls, all in the same message.</p>
+        <div id="ha" role="group" aria-label="Pepper Home demo">
+          ${homeStage(true)}
+          <noscript><a href="/site/tour-home.mp4">Watch the Pepper Home demo</a></noscript>
+        </div>
+        <small>Turn the fan off and back on, or try the voice memo.</small>
         <a class="line" href="/bots">Explore the Bot API ${go}</a>
       </section>
       <small>These examples run in your browser with sample data.</small>

@@ -180,12 +180,18 @@ test('capabilities and starter guides precede the showcase, with seekable local 
   assert.ok(home.indexOf('id="tour"') < home.indexOf('id="discover"'));
   assert.match(home, /Shared <em>apps<\/em>/);
   assert.match(home, /Interactive <em>bots<\/em>/);
-  assert.doesNotMatch(home, /Bushel|Parcel|Pepper RSS|Tally|Pepper Home/);
-  assert.equal((home.match(/class="try-view"/g) ?? []).length, 2);
+  assert.match(home, /class="groceries"/);
+  assert.match(home, /id="ha"/);
+  assert.match(home, /aria-pressed="true">Text message/);
+  assert.doesNotMatch(home, /class="try-view"|\/site\/(?:try|showcase|parcel|tally)\.js/);
+  for (const asset of ['ha.css', 'ha.js', 'bushel.js', 'examples.css']) {
+    assert.ok(home.includes('/site/' + asset), asset);
+  }
   for (const [path, names] of [['/apps', ['bushel', 'rss']], ['/bots', ['parcel', 'tally', 'home']]]) {
     const response = await page(path);
     assert.match(response.headers.get('content-security-policy'), /media-src 'self'/);
     const html = await response.text();
+    if (path === '/bots') assert.match(html, /aria-pressed="true">Voice memo/);
     const demo = html.match(/class="walk-pair">([\s\S]*?)<\/output>/)[1];
     const json = demo.match(/<code class="language-json">([\s\S]*?)<\/code>/)[1];
     const view = JSON.parse(json.replace(/<[^>]*>/g, ''));

@@ -101,7 +101,7 @@ function html(path, remote, downloads) {
   const [title, content, privateLink] = docs ?? page(path, remote, downloads);
   if (!content) return;
   const landing = path === '/';
-  const demos = path === '/apps' ? ['showcase'] : path === '/bots' ? ['parcel', 'tally', 'ha'] : [];
+  const demos = landing ? ['ha'] : path === '/apps' ? ['showcase'] : path === '/bots' ? ['parcel', 'tally', 'ha'] : [];
   const description = docs ? docs[3]
     : privateLink ? 'Open this private Pepper link on your own device.'
     : landing ? 'Pepper is an open source messaging app you can host yourself. Talk to friends on other servers, open apps and message bots.'
@@ -136,12 +136,12 @@ function html(path, remote, downloads) {
   <link rel="stylesheet" href="${docs ? '/site/bots.css' : landing ? '/site/home.css' : '/site.css'}">
   ${!docs && !landing && !privateLink ? '<link rel="stylesheet" href="/site/pages.css">' : ''}
   <script defer${privateLink ? '' : ' blocking="render"'} src="/site.js"></script>
-  ${landing || demos.length ? '<link rel="stylesheet" href="/site/try.css"><script defer src="/site/try.js"></script>' : ''}
+  ${!landing && demos.length ? '<link rel="stylesheet" href="/site/try.css"><script defer src="/site/try.js"></script>' : ''}
   ${demos.length ? '<link rel="stylesheet" href="/site/examples.css">' : ''}
   ${demos.map(name =>
     `<link rel="stylesheet" href="/site/${name}.css"><script defer src="/site/${name}.js"></script>`).join('')}
   ${docs ? '<script defer src="/site/bots.js"></script>' : ''}
-  ${path === '/apps' ? '<script defer src="/site/bushel.js"></script>' : ''}
+  ${landing || path === '/apps' ? '<script defer src="/site/bushel.js"></script>' : ''}
   ${landing ? '<script defer src="/site/home.js"></script>' : ''}
   ${privateLink ? '<script defer src="/contact.js"></script>' : ''}
 </head>
