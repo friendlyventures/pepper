@@ -2168,11 +2168,13 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
           active={focused && !browsing && !covered && !preview} close={chatOnly} group={!!contact?.group} positions={positions} />
       </View>}
       </View>
-      <Animated.View pointerEvents={draft.active || botPanel.active ? 'auto' : 'none'} style={[s.tray, draft.inset]}>
+      {/* App pages own keyboard avoidance. Keeping the hidden composer tray in
+          the flex layout would reserve the keyboard height a second time. */}
+      {!page && <Animated.View pointerEvents={draft.active || botPanel.active ? 'auto' : 'none'} style={[s.tray, draft.inset]}>
         {showPanel && bot ? <View style={protectedArea}>
           <BotKeyboard panel={botPanel} bot={bot} scope={account.id + '/' + peer} />
         </View> : draft.tray}
-      </Animated.View>
+      </Animated.View>}
       {member && <MentionProfile person={member} groupId={contact?.group ? peer : undefined}
         close={() => setProfileId(undefined)} beforeProfile={beforeProfile} />}
       {contact && ((pickingLocation && writable && canShareLocation(contact)) || (point && mapped)) &&
