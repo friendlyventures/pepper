@@ -44,8 +44,8 @@ function tileEdits(blocks: BotBlock[]): BotMenuItem[] {
 
 function quantityControl(view: BotView) {
   const input = view.blocks[0];
-  if (view.surface === 'tab' && input?.type === 'quickAdd' && supportsQuickQuantity(input.id)) {
-    return JSON.stringify([view.groupAppRevision, input.id, input.actionId, input.field]);
+  if (view.surface === 'tab' && input?.type === 'quickAdd' && supportsQuickQuantity(input)) {
+    return JSON.stringify([view.groupAppRevision, input.id, input.actionId, input.field, input.collection]);
   }
 }
 
@@ -75,13 +75,13 @@ function withoutPreviews(blocks: BotBlock[]) {
 // Track only a deliberate secondary-grid move. A shelf pick, an incoming
 // change from another shopper and a local preview must never open an editor.
 function startRestore(view: BotView, actionId: string): Restore | undefined {
-  if (!actionId.startsWith('move.v1.primary.')) return;
   const control = quantityControl(view);
   if (!control) return;
   const buttons = boardButtons(view);
   const blocks = buttons.some(isMovingTile) ? withoutPreviews(view.blocks) : view.blocks;
   const source = moveTile(blocks, actionId);
-  if (source?.style !== 'secondary' || buttons.some(b => b !== source && b.label === source.label)) return;
+  if (source?.style !== 'secondary' || source.tile?.move !== 'primary' ||
+      buttons.some(b => b !== source && b.label === source.label)) return;
   return { control, actionId, label: source.label, detail: source.tile?.detail, revision: view.revision };
 }
 
@@ -98,8 +98,9 @@ function resolveRestore(view: BotView, intent: Restore): Restore | undefined {
   const edit = cell?.tile?.edit;
   const input = view.blocks[0];
   if (matches.length !== 1 || cell.style !== 'primary' || cell.tile?.checked || cell.tile?.detail !== intent.detail ||
-      !moveTile(view.blocks, cell.actionId) || !edit || edit.prompt.field !== 'quantity' || input.type !== 'quickAdd') return;
-  const index = quickAddIndex(input, view.blocks);
+      !moveTile(view.blocks, cell.actionId) || !edit || input.type !== 'quickAdd' ||
+      edit.prompt.field !== input.collection?.quantity) return;
+  const index = quickAddIndex(input, view.blocks, undefined, view.packs?.get(input.collection?.pack ?? ''));
   const values = index.quantityChoices(edit.prompt.value);
   if (!values.length || index.activeLabel(cell.label) !== cell.label) return;
   return { ...intent, revision: view.revision, offer: { label: cell.label, edit, values } };
@@ -153,6 +154,9 @@ function useActivity(bot: BotConversation | undefined, view: BotView | undefined
 export function useBotAppKit(bot: BotConversation | undefined, view: BotView | undefined,
   { scope, active, online, covered }: Options) {
   const visible = !!bot && view?.approved && (!bot.appOnly || bot.appOnly.id === view.id);
+  useLayoutEffect(() => {
+    if (visible && view && active) bot?.loadPack?.(view);
+  }, [visible, active, bot, view, online]);
   const key = JSON.stringify([scope, visible && view?.botId, visible && view?.id, visible && view?.viewId]);
   const [state, set] = useState<Local>({ key, draft: '' });
   const local = key === state.key ? state : { key, draft: '' };
@@ -197,15 +201,15 @@ export function useBotAppKit(bot: BotConversation | undefined, view: BotView | u
   const queue = local.restore && view && bot?.quickAdd?.(view);
   const restore = local.restore && visible && active && online && !covered && !panel && !bot.loading && !bot.error &&
     local.feedback?.kind !== 'alert' && queue && !queue.pending && !queue.error ? resolveRestore(view, local.restore) : undefined;
+  // Settle the old intent in this render, before handlers see the next view.
+  if (restore !== local.restore) set({ ...local, restore });
   useLayoutEffect(() => {
-    if (restore !== local.restore) {
-      set(old => old.restore === local.restore ? { ...old, restore } : old);
-    } else if (restore && !restore.offer) {
+    if (restore && !restore.offer) {
       // The move queue abandons an unconfirmed tap after ten seconds.
       const timeout = setTimeout(() => set(old => old.restore === restore ? { ...old, restore: undefined } : old), 10_000);
       return () => clearTimeout(timeout);
     }
-  }, [restore, local.restore]);
+  }, [restore]);
   const ticket = useRef<object | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const slow = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -277,16 +281,17 @@ export function useBotAppKit(bot: BotConversation | undefined, view: BotView | u
     }
   }
   return {
-    menu, sheet, prompt, confirmation, draft: local.draft, pending, waiting, disabled, menuDisabled, seenCursor,
+    packs: view?.packs, menu, sheet, prompt, confirmation, draft: local.draft, pending, waiting, disabled, menuDisabled, seenCursor,
     quantity, restored: restore?.offer,
     dismissRestore() { if (local.restore) patch({ restore: undefined }); },
     quickQuantity(label: string, edit: TileEdit, value: string) {
       if (!bot || !view || !quantityScope || scopeRef.current !== quantityScope || lock.current ||
-          edit.prompt.field !== 'quantity' || value === edit.prompt.value) return false;
+          value === edit.prompt.value) return false;
       const input = view.blocks[0];
       const queue = bot.quickAdd?.(view);
-      if (!queue || queue.error || queue.pending || input?.type !== 'quickAdd' || !supportsQuickQuantity(input.id)) return false;
-      const index = quickAddIndex(input, view.blocks);
+      if (!queue || queue.error || queue.pending || input?.type !== 'quickAdd' || !supportsQuickQuantity(input) ||
+          input.collection?.quantity !== edit.prompt.field) return false;
+      const index = quickAddIndex(input, view.blocks, undefined, view.packs?.get(input.collection?.pack ?? ''));
       if (index.activeLabel(label) !== label || !index.quantityChoices(edit.prompt.value).includes(value)) return false;
       const matches = boardButtons(view).filter(b =>
         b.style === 'primary' && !b.disabled && !b.confirm && !b.tile?.checked &&
@@ -295,7 +300,7 @@ export function useBotAppKit(bot: BotConversation | undefined, view: BotView | u
       // Consume this render's permission even if invoke settles before the next render.
       scopeRef.current = undefined;
       patch({ quantity: { actionId: edit.actionId, value, revision: view.revision, groupAppRevision: view.groupAppRevision } });
-      void dispatch(edit.actionId, { quantity: value }, false, true);
+      void dispatch(edit.actionId, { [edit.prompt.field]: value }, false, true);
       return true;
     },
     error: local.error ?? (stale && !waiting ? 'This option has changed. Close and reopen it.'

@@ -1,4 +1,5 @@
 import type { BotBlock, BotFeedback, BotMenuItem } from './botBlock';
+import type { CollectionPack } from './collectionPack';
 
 export type { BotBlock, BotFeedback, BotMenuItem, BotPrompt } from './botBlock';
 
@@ -12,6 +13,8 @@ export type BotView = {
   title: string;
   fallback: string;
   blocks: BotBlock[];
+  /** Local, validated content for this approved view only. Never sent on the wire. */
+  packs?: ReadonlyMap<string, CollectionPack>;
   menu?: BotMenuItem[];
   /** Account progress on a public tab, independent of its revision or badge. */
   cursor?: number;
@@ -54,6 +57,7 @@ export type BotView = {
 };
 
 export type BotConversation = {
+  loadPack?(view: BotView): void;
   tabs: BotView[];
   selected?: BotView;
   /** Takes precedence over temporary Chat navigation and the saved selection. */
@@ -108,6 +112,7 @@ export type BotPreference =
 
 export type BotCommand = { peer: string } & (
   | BotPreference
+  | { action: 'pack'; id: string; revision: number; pack: string; offset: number }
   | { action: 'sync' }
   | { action: 'seen'; id: string; revision: number }
   | { action: 'approve' | 'appOnly'; id: string; enabled: boolean }

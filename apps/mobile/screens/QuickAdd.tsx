@@ -5,6 +5,7 @@ import type { TileEdit } from '../botBlock';
 import type { BotAppKit } from '../botAppKit';
 import type { BotBlock, BotConversation, BotView } from '../botUi';
 import { useChat } from '../chatContext';
+import { collectionTileArt } from '../collectionIndex';
 import { noScrollIndicators } from '../scrollIndicators';
 import { tileMaskUri } from '../tileMask';
 import { useQuickAdd } from '../useQuickAdd';
@@ -66,14 +67,13 @@ function Entry({ bot, view, block, bottom = 0, kit }: Props & { block: Catalog }
   const short = !desktop && !compact && (keyboardTop ?? windowHeight) < 520;
   const columns = Math.min(6, Math.max(1, Math.floor((width + 6) / (90 * Math.max(1, fontScale) + 6))));
   const cell = Math.max(1, Math.floor((width + 6) / columns) - 6);
+  // Reserve the same text area for every match. Changing title length or
+  // adding a subtitle during typing must not move the next row of targets.
+  const rowHeight = Math.ceil((short ? 43 : 52) + Math.max(1, fontScale) * (short ? 51 : 57));
   const entry = useQuickAdd(bot, view, block, online);
   const idle = !entry.text.trim();
-  const selection = idle ? last?.label : entry.text.trim();
-  const name = selection && (!last || view.revision > last.revision) ? entry.activeLabel(selection) : undefined;
-  const hits = name ? view.blocks.flatMap(row => row.type === 'grid' ? row.blocks : []).filter(
-    (b): b is Extract<BotBlock, { type: 'button' }> => b.type === 'button' && b.style === 'primary' &&
-      !!b.tile && !b.tile.checked && b.label === name) : [];
-  const selected = hits.length === 1 ? hits[0] : undefined;
+  const selection = idle ? last?.label : entry.target ?? entry.text.trim();
+  const selected = selection && (!last || view.revision > last.revision) ? entry.activeItem(selection) : undefined;
   const results = !idle ? entry.suggestions : last ? entry.related(last.label).filter(item => item.label !== last.label) : entry.ideas;
   const open = searching && !entry.error;
   const expanded = open && (!!last || !!selected || !!results.length);
@@ -90,7 +90,8 @@ function Entry({ bot, view, block, bottom = 0, kit }: Props & { block: Catalog }
     kit?.dismissRestore();
     draft.current = undefined;
     const match = item ?? entry.suggestions.find(s => s.value === value.trim());
-    setLast({ label: match?.label ?? value.trim(), amount: match?.amount, revision: view.revision });
+    const label = match?.modified ? match.label + ': ' + match.detail : match?.label ?? value.trim();
+    setLast({ label, amount: match?.amount, revision: view.revision });
     setHighlight(undefined);
     setSearching(true);
     field.current?.focus();
@@ -154,12 +155,17 @@ function Entry({ bot, view, block, bottom = 0, kit }: Props & { block: Catalog }
       } else if (!e.nativeEvent.text.trim()) {
         finish();
         if (!desktop) Keyboard.dismiss();
-      } else send(e.nativeEvent.text);
+      } else {
+        const pick = e.nativeEvent.text === entry.text && entry.suggestions.find(item => item.preferred);
+        if (entry.blocked && e.nativeEvent.text === entry.text) field.current?.focus();
+        else if (pick) send(pick.value, pick);
+        else send(e.nativeEvent.text);
+      }
     }} clearButtonMode="while-editing"
     style={desktop ? { height: 20, padding: 0, fontSize: size, color: c.text } : { ...frame, fontSize: size }} />;
   const edit = !entry.pending && !selected?.disabled && !selected?.confirm && selected?.tile?.edit;
   const busy = disabled || kit?.disabled || !!kit?.quantity;
-  const amounts = edit && edit.prompt.field === 'quantity' ? entry.quantityChoices(edit.prompt.value) : [];
+  const amounts = edit && edit.prompt.field === block.collection?.quantity ? entry.quantityChoices(edit.prompt.value) : [];
   const updating = edit && kit?.quantity?.actionId === edit.actionId ? kit.quantity.value : undefined;
   const restored = !focused && !open && !entry.error ? kit?.restored : undefined;
   const dismiss = React.useContext(DismissQuickAdd);
@@ -229,7 +235,7 @@ function Entry({ bot, view, block, bottom = 0, kit }: Props & { block: Catalog }
         <Text style={{ color: c.primary, fontSize: size }}>Done</Text>
       </Pressable>
     </View>}
-    {expanded && <Animated.View style={[sheet ? { flexShrink: 1, maxHeight: 298 } : { flex: 1 }, {
+    {expanded && <Animated.View style={[sheet ? { flexShrink: 1, height: idle ? undefined : 298, maxHeight: 298 } : { flex: 1 }, {
       opacity: motion, transform: [{ translateY: motion.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) }],
     }]}>
       <ScrollView {...noScrollIndicators} ref={scroll} keyboardShouldPersistTaps="always" testID="quick-add-suggestions"
@@ -239,10 +245,10 @@ function Entry({ bot, view, block, bottom = 0, kit }: Props & { block: Catalog }
         }} onScroll={desktop ? e => { layout.current.y = e.nativeEvent.contentOffset.y; } : undefined} scrollEventThrottle={16}>
         {!!(last || selected) && <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center',
           backgroundColor: c.selection, minHeight: 52, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, gap: 10, marginBottom: 8 }}>
-          {selected?.tile && <Artwork {...selected.tile} size={32} tint={c.primary} />}
+          {selected?.tile && <Artwork {...collectionTileArt(entry.pack, selected.label, selected.tile)} size={32} tint={c.primary} />}
           <View style={{ flex: 1 }}>
             <Text style={{ color: c.primary, fontSize: size - 2, fontWeight: '500' }}>
-              {updating ? 'Updating…' : selected ? 'On the list' : entry.pending ? 'Sending…' : 'Last entry'}
+              {updating ? 'Updating…' : selected ? 'Added' : entry.pending ? 'Sending…' : 'Last entry'}
             </Text>
             <Text numberOfLines={2} style={{ color: c.text, fontSize: size, fontWeight: '600' }}>
               {selected ? [selected.label, updating ?? selected.tile?.detail].filter(Boolean).join(' · ') :
@@ -264,14 +270,14 @@ function Entry({ bot, view, block, bottom = 0, kit }: Props & { block: Catalog }
           onLayout={desktop ? e => { layout.current.top = e.nativeEvent.layout.y; } : undefined}>
           {width > 0 && results.map((item, i) => {
             const marker = item.custom ? 'Custom' : item.recent ? 'Recent' : undefined;
-            const detail = [item.amount || item.detail, marker].filter(Boolean).join(' · ');
+            const detail = [item.amount, (!item.amount || item.modified) && item.detail, marker].filter(Boolean).join(' · ');
             return <Pressable key={item.value} accessibilityRole="button"
               accessibilityState={{ selected: i === index }}
               onLayout={desktop ? e => { layout.current.rows[i] = e.nativeEvent.layout; } : undefined}
               accessibilityLabel={['Add ' + item.label, item.amount, item.detail, marker].filter(Boolean).join(', ')}
               focusable={!disabled} disabled={disabled} onPress={() => send(item.value, item)}
               style={({ pressed }) => ({ width: idle ? undefined : compact ? width : cell, maxWidth: '100%',
-                minHeight: idle ? 44 : compact ? 48 : short ? 74 : 87, paddingHorizontal: idle ? 12 : 6,
+                height: idle ? undefined : compact ? Math.ceil(64 * Math.max(1, fontScale)) : rowHeight, minHeight: 44, paddingHorizontal: idle ? 12 : 6,
                 paddingVertical: idle ? 5 : short ? 4 : 7,
                 flexDirection: chips ? 'row' : 'column', alignItems: 'center', gap: chips ? 7 : short ? 2 : 3,
                 justifyContent: chips ? 'flex-start' : 'center', borderRadius: idle ? 22 : 12,
@@ -280,8 +286,8 @@ function Entry({ bot, view, block, bottom = 0, kit }: Props & { block: Catalog }
                 cursor: disabled ? 'auto' : 'pointer' })}>
               <Artwork {...item} size={idle ? 24 : short ? 28 : 34} tint={c.primary} />
               <View style={idle ? { flexShrink: 1 } : compact ? { flex: 1 } : { gap: 2, maxWidth: '100%' }}>
-                <Text style={{ textAlign: chips ? 'left' : 'center', color: c.text, fontSize: size - (short ? 2 : 1), fontWeight: '600' }}>{item.label}</Text>
-                {!idle && !!detail && <Text style={{ textAlign: compact ? 'left' : 'center', fontSize: size - 2,
+                <Text numberOfLines={idle ? 1 : 2} style={{ textAlign: chips ? 'left' : 'center', color: c.text, fontSize: size - (short ? 2 : 1), fontWeight: '600' }}>{item.label}</Text>
+                {!idle && !!detail && <Text numberOfLines={1} style={{ textAlign: compact ? 'left' : 'center', fontSize: size - 2,
                   color: item.amount ? c.primary : c.muted, fontWeight: item.amount ? '600' : '400' }}>{detail}</Text>}
               </View>
             </Pressable>;

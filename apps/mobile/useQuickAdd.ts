@@ -24,14 +24,15 @@ export function useQuickAdd(bot: BotConversation, view: BotView, block: QuickAdd
     queue?.setDraft(value);
     setDraft({ ...current, text: value });
   };
-  const index = useMemo(() => quickAddIndex(block, view.blocks), [block, view.blocks]);
-  const suggestions = useMemo(() => index.match(text, false, queued), [index, text, queued]);
+  const pack = block.collection?.pack ? view.packs?.get(block.collection.pack) : undefined;
+  const index = useMemo(() => quickAddIndex(block, view.blocks, undefined, pack), [block, view.blocks, pack]);
+  const { suggestions, blocked, target } = useMemo(() => index.search(text, false, queued), [index, text, queued]);
   const ideas = useMemo(() => index.match('', true, queued), [index, queued]);
   const disabled = !online || !queue || !view.approved || bot.loading || !!queue.error;
   return {
-    text, setText, suggestions, ideas, activeLabel: index.activeLabel, quantityChoices: index.quantityChoices,
+    text, setText, suggestions, ideas, activeLabel: index.activeLabel, activeItem: index.activeItem, quantityChoices: index.quantityChoices,
     related(label: string) { return index.match('', true, queued, label); },
-    disabled, pending, error: queue?.error ?? '',
+    disabled, pending, blocked, target, pack, error: queue?.error ?? '',
     retry() { if (online) queue?.retry(); },
     discard() { queue?.discard(); },
     send(value = text) {

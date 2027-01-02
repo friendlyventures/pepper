@@ -1,11 +1,13 @@
 import { useMemo, useRef, useState } from 'react';
 
 import { returnAction, linkHost, type ActionTile, type BotBlock, type TileEdit } from './botBlock';
-import { groceryMask } from './groceryCatalog';
+import { collectionTileArt } from './collectionIndex';
+import type { CollectionPack } from './collectionPack';
 
 type Button = Extract<BotBlock, { type: 'button' }>;
 export type BotBlocksProps = {
   blocks: BotBlock[];
+  packs?: ReadonlyMap<string, CollectionPack>;
   /** The host freezes the baseline on entry, even while seen receipts advance. */
   seenCursor?: number;
   pending?: boolean;
@@ -38,6 +40,7 @@ function fields(blocks: BotBlock[]): [string, string][] {
   return blocks.flatMap((block): [string, string][] => {
     if ('blocks' in block) return fields(block.blocks);
     if (block.type === 'input') return [[block.id, block.value ?? '']];
+    if (block.type === 'range') return [[block.id, String(block.value)]];
     if (block.type === 'toggle') return [[block.id, String(!!block.value)]];
     if (block.type === 'choice' && block.value) return [[block.id, block.value]];
     return [];
@@ -58,7 +61,7 @@ function validate(blocks: BotBlock[], values: Map<string, string>): string | und
   }
 }
 
-export function useBotBlocks({ blocks, onEdit, onAction, onLink, disabled, pending, seenCursor }: BotBlocksProps) {
+export function useBotBlocks({ blocks, packs, onEdit, onAction, onLink, disabled, pending, seenCursor }: BotBlocksProps) {
   const [values, setValues] = useState(() => new Map(fields(blocks)));
   const [review, setConfirming] = useState<{ path: string; button: Button }>();
   const confirming = (path: string, button: Button) =>
@@ -69,15 +72,9 @@ export function useBotBlocks({ blocks, onEdit, onAction, onLink, disabled, pendi
   const lock = useRef(false);
   const blocked = !!(busy || pending || disabled);
 
-  // The app may shed artwork to keep actions in a large view. Restore
-  // only missing art or a matching placeholder initial, for display only.
-  const grocery = blocks[0]?.type === 'quickAdd' && /^catalog\.grocery\.v1\..+/.test(blocks[0].id);
   function tileArt({ tile = {}, label }: Button): ActionTile {
-    if (!grocery || tile.mask || tile.image) return tile;
-    if (tile.icon && (!/^\p{L}$/u.test(tile.icon) ||
-        tile.icon.toUpperCase() !== label.trim()[0]?.toUpperCase())) return tile;
-    const mask = groceryMask(label);
-    return mask ? { ...tile, icon: undefined, mask } : tile;
+    const digest = blocks[0]?.type === 'quickAdd' && blocks[0].collection?.pack;
+    return digest ? collectionTileArt(packs?.get(digest), label, tile) : tile;
   }
 
   function set(id: string, value: string) {

@@ -1,6 +1,6 @@
 # Bot examples
 
-Run Basket as a private shopping list, or try its chat examples to answer questions, collect reactions and post market updates. Try the examples locally before connecting to Pepper.
+Build a [native dashboard](#native-dashboard-in-python), compose a [camera kit](#native-collections-in-python) or try the chat examples. Start locally without connecting to Pepper.
 
 ## Personal app example
 
@@ -8,69 +8,72 @@ Use the [app download and setup instructions](https://peppermessenger.com/bots/a
 
 Check off **Milk** on one account. Open a paired device to see the change. A second account still needs milk. Stop Basket with Ctrl+C and use the [restore instructions](https://peppermessenger.com/bots/apps#run) before changing permissions. See [Personal apps](https://docs.peppermessenger.com/bots/v1/protocol.html#personal-apps) for the wire exchange.
 
-## Native collections in Python
+## Native dashboard in Python
 
-A film crew can pack equipment together in a Pepper tab. Tapping **Camera** moves it to **Packed**. Another tap brings it back and offers a quick way to change the count. A long press opens the full editor. The crew can also search for equipment and add items without leaving the tab.
+The [Python SDK](https://github.com/friendlyventures/pepper/tree/main/examples/bots/python) includes a home lighting simulator and a camera kit. Copy [pepper_ui.py](https://github.com/friendlyventures/pepper/blob/main/examples/bots/python/pepper_ui.py) and [studio.py](https://github.com/friendlyventures/pepper/blob/main/examples/bots/python/studio.py) into the same folder. With Python 3.11 or later, preview the wire data offline.
 
-Save [pepper_ui.py](https://github.com/friendlyventures/pepper/blob/main/examples/bots/python/pepper_ui.py) and the following `pack.py` in the same directory. Run `python3 pack.py` with Python 3.11 or later. It prints two versions of the tab locally. You don’t need a token or a running node.
+```sh
+python3 studio.py home
+python3 studio.py home-active
+python3 studio.py gear
+python3 studio.py gear-pack > kit.json
+```
+
+Each component returns a JSON-ready block. Write ordinary functions to compose parts of a screen. A `View` takes a stable ID, title and children. Call `wire()` to obtain a fresh publication snapshot.
 
 ```python
-import json
-from pepper_ui import Collection, Edit, Option, Search, Shelf, Tile
+from pepper_ui import Button, Panel, Range, Text, Toggle, View, When
 
-
-def gear(key, name, count, packed):
-    action = "unpack" if packed else "pack"
-    return Tile(
-        f"{action}.{key}", name, detail=f"× {count}", checked=packed,
-        edit=Edit(f"count.{key}", title=f"Edit {name}", field="quantity",
-                  label="Quantity", value=str(count)),
+def room(lights, level):
+    return Panel(
+        Toggle("reading", "Reading lights", value=lights),
+        When("reading", "true",
+             Panel(Text("Desk and sofa lamps"), motion="rise")),
+        Range("brightness", "Brightness", min=0, max=100, step=5, value=level, unit="%"),
+        Button("apply", "Apply scene"),
     )
 
-
-def kit(packed):
-    camera = gear("c7", "Camera", 2, packed)
-    return Collection(
-        Search("quantity.v1.gear", "add", field="item", placeholder="Find or add gear",
-               options=[Option("Microphone", aliases=["mic"]), Option("Tripod")]),
-        primary=[] if packed else [camera],
-        secondary=[camera] if packed else [],
-        secondary_caption="Packed",
-        shelves=[Shelf("Lighting", [Tile("add.lamp", "Lamp")])],
-        empty_hint="Search below to start packing.",
-    ).tab("kit", "Shoot kit", "Camera packed" if packed else "Pack the camera")
-
-
-for packed in (False, True):
-    print(json.dumps(kit(packed), ensure_ascii=False))
+view = View("home", "At home", room(False, 35), fallback="Evening · 35%").wire()
 ```
 
-The first view gives Camera the action ID `move.v1.secondary.pack.c7`. The second gives it `move.v1.primary.unpack.c7`. The view keeps its `kit` ID. A client can [preview the move](https://docs.peppermessenger.com/bots/v1/protocol.md#instant-tile-moves) while your worker saves the change. Confirming a search sends `add` with an `item` field. Typing alone stays on the device.
+Switch on the reading lights. The client reveals the panel immediately. Move the range to 70 and tap **Apply scene**. The action sends `{"reading":"true","brightness":"70"}` as fields. The full example checks owner, surface, revision and values, saves a new publication in SQLite, updates the illustrated skyline and acknowledges the event. It changes no physical devices. Compare [the two states](https://github.com/friendlyventures/pepper/tree/main/docs/bots/v1/fixtures) under `home.json` and `home-active.json`.
 
-`quantity.v1.gear` enables [quick quantity choices](https://docs.peppermessenger.com/bots/v1/protocol.md#quick-quantity-choices) with the crew’s own catalog. When someone unpacks **Camera**, publish `kit(False)` again. Keep the label **Camera** and detail **× 2** unchanged across the move. Once that update arrives, the person who restored the tile can choose **3** without reopening search. The chip and the full editor both send `count.c7` with `{"quantity":"3"}` for that choice. Dismissing the controls leaves the count at two.
+To run it in Pepper, use the repository’s Python directory. Install `requirements.txt`, follow the [setup guide](https://docs.peppermessenger.com/bots/v1/start.md) and use a dedicated owner-only bot with direct messages and owner alerts. Stop other workers for that bot. Run `python3 bot.py --home scene.sqlite` in a private writable folder. This demo acknowledges unrelated events without answering them. Preserve the database across restarts. Keep the worker and state file private.
 
-To connect the view to your app, [negotiate capabilities](https://docs.peppermessenger.com/bots/v1/protocol.md#connect) for your destination plus `ui.v1`, `ui.apps.v1`, `ui.activity.v1`, `ui.tiles.v1` and `ui.instances.v1`. Check the reply on every connection. Use the dictionary returned by `tab()` as the `view` of a [UI publication](https://docs.peppermessenger.com/bots/v1/protocol.md#publishing-an-interface). Keep a text fallback for older clients.
+## Native collections in Python
 
-In a live worker, derive the tiles from saved state. Check the full action ID, destination, sender, revision and fields before applying a change. Deduplicate by `eventId`, persist the result, and publish the updated view to the same audience. Keep identities stable when reordering tiles. Change the action ID when the operation or the item changes.
-
-`tab()` checks for duplicate actions, invalid control fields and excessive size. To add a menu or manage your own view budget, call `blocks()` instead and check the final view against the [protocol limits](https://docs.peppermessenger.com/bots/v1/protocol.md#building-a-view). Empty shelves and grids disappear automatically. The empty hint appears when both grids are empty.
-
-### Quick quantities
-
-The [grocery catalog](https://docs.peppermessenger.com/bots/v1/protocol.md#local-search-and-entry) includes the same quantity controls. Someone adding rice can choose **2 kg** right in search. Use the same Python module to render the updated tab after the worker adds rice.
+The gear fixture starts with two Sony cameras. Search for **Sony** to find the models in the pack. A search for **A7IV** finds **Sony α7 IV** by alias. The inline options still offer the camera category and tripod before the pack arrives.
 
 ```python
-from pepper_ui import Collection, Edit, Option, Search, Tile
+from studio import GEAR, gear
 
-search = Search("catalog.grocery.v1.pantry", "add", field="item",
-                placeholder="Find or add", options=[Option("Rice"), Option("Beans")])
-amount = Edit("amount.r7", field="quantity", title="Edit rice",
-              label="Quantity", value="1 kg")
-rice = Tile("pack.r7", "Rice", detail="1 kg", checked=False, edit=amount)
-view = Collection(search, primary=[rice]).tab("pantry", "Pantry", "Rice · 1 kg")
+view = gear()
+assert view["blocks"][0]["collection"]["pack"] == GEAR.digest
+packed = gear(packed=True)
+resized = gear(count=3)
 ```
 
-The client reads `tile.edit.prompt.field` and `value` to offer chips. Choosing **2 kg** invokes `amount.r7` with `{"quantity":"2 kg"}`. Validate that value, save it and refresh the tile’s detail and prompt together. If two active tiles match or the amount includes a note, use the regular editor instead.
+A tap sends `pack` and the client previews a move to **Packed**. To implement this example, return `packed` for that action and `view` for `restore`. An edit sends `resize` with only `bodies`. Validate the count, persist it and rebuild the tile and its editor together. The `add` action sends a single `equipment` string. It may be custom text. The fixture demonstrates rendering and action shapes. Your worker owns the kit, its members and saved edits.
+
+### Publish a pack and a view
+
+Use a dedicated authenticated connection as in [bot.py](https://github.com/friendlyventures/pepper/blob/main/examples/bots/python/bot.py). For example, on a connection to the trusted peer, pass a persisted 64-character lowercase hex request ID and its saved view to this function.
+
+```python
+from bot import AppSession, publish_pack
+from studio import GEAR
+
+async def show_kit(conn, peer, token, request_id, saved_view):
+    caps = ["ui.v1", "ui.apps.v1", "ui.activity.v1", "ui.instances.v1",
+            "ui.tiles.v1", "ui.packs.v1"]
+    async with AppSession(conn, peer, token, caps) as app:
+        await publish_pack(app.exchange, "owner", GEAR)
+        return await app.publish("owner", saved_view, request_id)
+```
+
+This one-shot example publishes the tab. For an interactive worker, stay in the session to call `await app.next_event()`, verify the route and revision, save an idempotent result and publish before `await app.ack(event["eventId"])`. See `run_home` in `studio.py`. The helper buffers one interleaved event and skips heartbeat replies. Personal and group apps that process route snapshots supply their own `exchange(frame)` coroutine to `publish_pack`. It must return the corresponding receipt after handling snapshots and buffering events.
+
+Build a [version 1 pack](https://docs.peppermessenger.com/bots/v1/protocol.md#app-data-packs) with `Pack(mapping)`. Upload `pack.data` exactly as encoded and reference `pack.digest`. A permanent rejection raises `PackRejected` with a code. On transient disconnect, reconnect, renegotiate and retry from the first chunk. Never reuse a request ID for different content.
 
 ## Download the chat examples
 

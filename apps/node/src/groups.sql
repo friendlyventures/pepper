@@ -250,6 +250,19 @@ CREATE TABLE IF NOT EXISTS group_ui_views(
  projection TEXT NOT NULL, PRIMARY KEY(group_id,id),
  FOREIGN KEY(group_id,grant) REFERENCES group_bots(group_id,grant) ON DELETE CASCADE
 ) STRICT;
+CREATE TABLE IF NOT EXISTS group_app_packs(
+ group_id TEXT NOT NULL,grant TEXT NOT NULL,pack TEXT NOT NULL,
+ size INTEGER NOT NULL,data BLOB NOT NULL,PRIMARY KEY(group_id,grant,pack),
+ FOREIGN KEY(group_id,grant) REFERENCES group_bots(group_id,grant) ON DELETE CASCADE
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS forget_pack_membership AFTER UPDATE OF state,grant ON group_chats
+ WHEN NEW.state!='joined' OR NEW.grant!=OLD.grant BEGIN
+ DELETE FROM group_app_packs WHERE group_id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS forget_pack_bot AFTER UPDATE OF active,epoch,status ON group_bots
+ WHEN NOT NEW.active OR NEW.epoch<>OLD.epoch OR NEW.status NOT IN ('connected','offline') BEGIN
+ DELETE FROM group_app_packs WHERE group_id=NEW.group_id AND grant=NEW.grant;
+END;
 CREATE TABLE IF NOT EXISTS group_ui_actions(
  group_id TEXT NOT NULL, request TEXT NOT NULL, grant TEXT NOT NULL,
  body TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(group_id,request),

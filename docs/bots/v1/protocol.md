@@ -97,13 +97,14 @@ Check `ready.capabilities` on every connection. It lists operations the node sup
 | `editNotify` | With `edit`, send an alert for a changed post. |
 | `reactions` | Include `reactions` in `auth.capabilities` to [receive feedback](#reaction-feedback). |
 | `ui.v1` | Request `ui.v1` to [publish views and receive actions](#publishing-an-interface). |
-| `ui.apps.v1` | With `ui.v1`, add [menus, prompts and feedback](#menus-prompts-and-feedback) and [illustrated articles](#building-a-view). |
+| `ui.apps.v1` | With `ui.v1`, add [native controls and motion](#native-controls-and-motion), [menus, prompts and feedback](#menus-prompts-and-feedback) and [illustrated articles](#building-a-view). |
 | `ui.activity.v1` | With both UI capabilities, add [read positions, local segments and tab notices](#tab-activity). |
 | `ui.personal.v1` | With all three UI capabilities, receive [account routes](#accounts) for private tabs and notices. |
 | `ui.direct.v1` | With `ui.personal.v1` and its prerequisites, update [live cards in a direct chat](#direct-cards) after someone messages the bot. |
 | `ui.group.v1` | With `ui.v1` and `ui.apps.v1`, declare a [shared group app](#shared-group-apps) and receive approved tab addresses. |
 | `ui.groupChanges.v1` | With `ui.group.v1`, `ui.activity.v1` and their prerequisites, request [shared tab alerts](#shared-tab-alerts) when a member edits a tab. |
 | `ui.instances.v1` | With `ui.v1` and `ui.apps.v1`, publish related tabs, [local search and entry](#local-search-and-entry), and private selection feedback. |
+| `ui.packs.v1` | With `ui.v1` and `ui.apps.v1`, upload [app data packs](#app-data-packs) before publishing a pinned collection. |
 | `ui.tiles.v1` | With `ui.activity.v1`, `ui.apps.v1` and `ui.v1`, publish [illustrated buttons and searchable grids](#tile-buttons). |
 | `photo` | [Send a JPEG](#owner-photos) to the owner. |
 | `photoPng` | With `photo`, send a [transparent PNG](#owner-photos) to the owner. |
@@ -290,29 +291,50 @@ Try the [Python packing list](https://docs.peppermessenger.com/bots/v1/examples.
 
 With `ui.instances.v1`, use `quickAdd` as the first top-level block of a tab. The example above includes every required field. Supply `allowCustom:true`, an array of recent strings and an array of options. Each option has a `label` and optional `aliases`, `detail` and `value`. The device filters locally. Selecting an option submits its value or label. Choosing a recent item submits that string. Entering a custom line submits it only after confirmation. The action carries only the declared field. Other buttons never submit the search text. Use trimmed lines up to 4,096 UTF-8 bytes without control characters. Labels, aliases, details and placeholders allow 256 bytes each. The normal view size limit applies. Older group peers receive the tab fallback in place of this control.
 
-Any app can opt in to Pepper’s illustrated grocery suggestions by setting the `quickAdd` block’s `id` to `catalog.grocery.v1.<stable-id>`, for example `catalog.grocery.v1.pantry`. Keep the full ID within 80 characters and reuse it across updates. Supporting clients supplement your options with a local catalog, so suggestions work without a network lookup. Older clients still use your supplied options. The `field` and `actionId` stay unchanged. A selection submits the same single field as a custom entry. Accept free text and validate each submitted value, including labels outside your supplied options.
+The app supplies its own search data and behavior. IDs are opaque. Keep the tab ID, search ID, field and action stable across refreshes so the client can retain focus and drafts.
 
-After an add, clients can suggest other items from the same shelf or grocery category. Picking one submits the normal `quickAdd` action. Shelf button actions stay separate.
+Add a nonempty `collection` object to `quickAdd` for any of these options. Negotiate `ui.apps.v1` and `ui.instances.v1` with `ui.v1`. Omit unused keys.
 
-To build a collection, follow the entry field with an optional caption and a `grid` of tile buttons. Use `style: "primary"` on active buttons and `style: "secondary"` on reusable ones. The field stays at the bottom as the collection scrolls. Results can reuse matching tile masks from this tab, including collapsed sections. A typed quantity stays with a completion, so handle it as part of the submitted string. Return a revised view with the same tab and field IDs to keep the keyboard and any new draft in place.
-
-For example, give each active tile a completion action and each recent tile a restore action. Move the item between grids in the worker and send the new view to the same audience. Rotate the action ID when the item changes and deduplicate incoming actions by `eventId`. Keep the checked state and accessible label meaningful without color.
+| Key | Meaning |
+| --- | --- |
+| `pack` | Lowercase SHA-256 of the exact uploaded bytes. Requires `ui.packs.v1`. Keep useful inline options for offline use and initial load. |
+| `quantity` | Field ID of the tile editor that accepts amounts. |
+| `descriptions` | Set to `true` for local parsing and completion of an amount, name and optional colon-delimited detail. Validate the submitted string on the worker. |
+| `moves` | Set to `true` to preview moves between grids. |
+| `secondaryCaption` | Optional caption to insert on the first move into an empty secondary grid. Requires `moves:true`. Use 1–128 UTF-8 bytes. |
 
 #### Quick quantity choices
 
-Use `quantity.v1.<stable-id>` as the `quickAdd` ID to offer quantity chips with your own catalog. For example, `quantity.v1.gear` keeps the app’s suggestions and artwork and leaves product names as typed. The `catalog.grocery.v1.<stable-id>` prefix includes the same controls plus grocery suggestions, illustrations and grocery-specific text handling. Choose one prefix and keep the ID stable.
-
-For inline choices in search, return one matching, enabled, unchecked `primary` tile in a top-level grid. Give it a [tile editor](#edit-a-quantity) with `prompt.field` set to `quantity` and a simple `prompt.value` such as `2` or `1 kg`. Choosing a chip invokes that edit action with only the new `quantity` string. Older clients can still use the editor.
-
-For choices after a restore, use [instant tile moves](#instant-tile-moves). When someone taps a unique `secondary` tile, replace it in a newer revision with a single editable `primary` tile. Keep its label and detail identical and change its move action. Only the person who tapped sees the choices on that device, after confirmation. A local preview, a shelf pick or a change from another member won’t open them. See the [camera and rice examples](https://docs.peppermessenger.com/bots/v1/examples.md#native-collections-in-python).
+On a tab with [tile buttons](#tile-buttons), set `collection.quantity` to the exact `tile.edit.prompt.field`. Give the active tile a simple amount and keep its prompt current. The [camera example](https://docs.peppermessenger.com/bots/v1/examples.md#native-collections-in-python) uses `bodies`. A count change sends the tile edit action with just that field. If more than one active tile could match, use the full editor. To offer choices after a restore, return one matching enabled primary tile with the editor in a newer revision.
 
 #### Instant tile moves
 
-A two-grid collection can show the result of a tap while the worker processes it. Give every tile a unique action ID with a destination prefix. For example, `move.v1.secondary.done.42` moves a primary tile to the front of the secondary grid. `move.v1.primary.restore.57` moves it back to the end of the primary grid. The whole ID, including the prefix, must fit the 80-character limit. Workers receive the full ID on every client, including older versions that wait for the new view.
+After search, put active buttons in a primary grid and reusable buttons in a secondary grid. Omit empty grids and their captions. Each visible grid may have a preceding caption. Set `style:"primary"` and `tile.move:"secondary"` on active buttons. Reverse those values for reusable buttons. A shelf is a section containing a grid. Its shortcuts omit style and use `tile.move:"primary"`.
 
-After `quickAdd`, publish the primary grid, then the secondary grid. Each may have a preceding caption. Omit empty grids and their captions. If the secondary grid uses the “Recently used” caption, start each completion ID with `move.v1.secondary.recent.` so Pepper can show the caption on the first move. A caption already present takes precedence. If both are empty, you can supply one hint caption. Optional sections follow the grids, each with one grid of unstyled tiles that move to primary. Use enabled tile buttons only, without confirmation, destructive actions or grid search. Other layouts use the usual request and response flow.
+Use `collection.moves:true` and a destination on each participating tile. For stable restore positions, give all participating tiles a presentation-only `tile.order` from 0 to 1,000,000. In the primary grid, a restored tile follows existing entries of equal order. Without a key it appends. Keep the worker’s final sort consistent. Give each button a unique action ID and change it when the operation changes. The client only previews a move. The worker validates the event, saves the change once and publishes the updated tab. An action ID or caption never enables this behavior on its own.
 
-Keep IDs stable on unrelated repaints. Replace the ID when the item moves or changes meaning. Publish the updated view after every move and return error feedback for a rejected action. Pepper disables the moving tile while other taps queue against the latest confirmed view. Only the tapping device previews changes. A failed request or timeout clears unconfirmed previews without retrying. The worker still validates each request and determines the final content and order for everyone.
+#### App data packs
+
+Use the same authenticated bot stream and target as the tab. Include `ui.v1`, `ui.apps.v1` and `ui.packs.v1` in auth and check ready. Use the appropriate account or group snapshot before choosing a route. Upload before publishing a view with a new digest.
+
+1. Encode the complete pack once as UTF-8 JSON, 1 to 4,194,304 bytes. Hash those bytes with SHA-256. Reformatting the document changes its digest.
+2. Send one `pack` frame with `target`, `pack` (64 lowercase hexadecimal characters), `size` (total bytes), `offset` (zero initially) and `data` (standard padded Base64). Each decoded chunk is 32,768 bytes except the last, which contains exactly the remainder. Keep one upload in flight.
+3. Wait for a `pack` response with matching target and digest. Its offset is the next byte, or the total size for an already stored pack. Buffer any interleaved event and process route snapshots. Stop at the total. On disconnect restart from byte zero after authenticating and verifying the route again. Retry busy and unavailable responses with backoff. Correct invalid content or authorization failures before retrying.
+4. Send a normal `ui` publication with the digest in `view.blocks[0].collection.pack`. A confirmed upload alone grants no view access. Change content by publishing a new digest and revision. To roll back, repeat the upload and publish the prior digest in a fresh revision.
+
+The node stores up to 16 packs per bot per account and can evict the oldest unreferenced pack. Keep a worker copy. Use packs only for data all authorized readers of that view may see. Readers obtain chunks from their paired node through the approved current view and revision. Devices verify the digest and schema before using the pack. Unavailable or invalid data leaves inline search usable. No arbitrary asset URLs or executable code are supported.
+
+**Version 1 format.** The root has `version:1`, required `rows` and optional `art` and `policy`. See [the frame schema](https://docs.peppermessenger.com/bots/v1/schema.json) under `$defs.appPack`. Reject unknown keys and nulls. Byte budgets, mask decoding and cross-references require additional validation.
+
+| Data | Rules |
+| --- | --- |
+| Rows | 1–8,192 objects. Each needs a unique stable `id` and a `label` to display and submit. Optional `aliases` and `related` arrays allow 32 entries each. Each related ID must resolve to a row. |
+| Ordering and grouping | Optional integer `rank` from 0 to 1,000,000, smaller first, defaults to array order. `group` collects related items. `tile` can merge similar prefix suggestions while preserving distinct complete names. |
+| Keys | Row IDs, groups, tile keys and artwork IDs use 1–64 ASCII letters, digits, underscores or hyphens. Avoid `constructor`, `prototype` and `__proto__` in IDs and map keys. |
+| Terms | Labels, aliases and policy terms use 1–96 UTF-8 bytes, trimmed with no control characters. |
+| Art | Dictionary of up to 4,096 [tile masks](#tile-buttons). A row’s optional `art` points to a key in it. |
+| Matching policy | Up to 256 terms per list. `qualities` marks descriptors, `units` measurement terms and `quantityUnits` chip units. `unitPhrases` protects complete phrases from unit splitting. `uncertain` discourages automatic completion and `connectors` guards against combining separate entries. |
+| Artwork policy | `initials` maps individual uppercase A–Z letters to art keys. `artAliases` maps up to 8,192 additional spellings to art keys. Every target must exist. These mappings do not change item identity. |
 
 For naming, a top-level tab input can specify `submitActionId` to trigger an ordinary enabled button on Return. The button must appear directly in the tab and cannot require confirmation or be destructive. A blank optional input may be absent from `fields`. A menu prompt with a placeholder can specify `allowEmpty:true` to receive an explicit empty string after confirmation. Keep suggestions in placeholders so the user can start typing without clearing text.
 
@@ -592,6 +614,19 @@ For either block, encode a baseline JPEG (SOF0, grayscale or RGB) in standard pa
 
 Keep the view within 48 KiB and the whole frame within 65,536 bytes. Use at most 128 blocks across the page and its sheets, four levels of nesting and 64 options or chart points per control. Page long lists with action buttons. IDs use 1–80 ASCII letters, digits, periods, underscores, colons or hyphens. Avoid `constructor`, `prototype` and `__proto__`. Count UTF-8 bytes. Labels and titles allow 256 bytes, URLs 2,048, and text, fallback and input values 4,096 each. Omit unused fields.
 
+### Native controls and motion
+
+With `ui.v1` and `ui.apps.v1`, compose these blocks using the same view budgets as other controls. [The home dashboard](https://docs.peppermessenger.com/bots/v1/examples.md#native-dashboard-in-python) shows how a worker combines local state with an explicit save action.
+
+| Block | Fields and behavior |
+| --- | --- |
+| `panel` | A nonempty `blocks` array. Optional `direction` is row, column or wrap. Optional `gap`, `padding` and `radius` are integers from 0 to 32. Choose plain, card or accent for `tone`. Optional `motion` requests fade or rise. Keep the view understandable with motion disabled. |
+| `when` | Show passive `blocks` only when the current local value of `field` matches `equals`, a string of 0–256 UTF-8 bytes. Missing values hide the branch. Keep actions and form controls outside this branch. Visibility never grants authority. |
+| `range` | Give a unique `id`, a `label` and integer `min`, `max` and `value` between −1,000,000 and 1,000,000. The maximum must exceed the minimum. Optional `step` defaults to 1 and may be 1–1,000,000. Maximum and value must be whole steps from minimum. Use up to 32 UTF-8 bytes for `unit`. The submitted string is a canonical decimal integer without leading zeros, a plus sign or negative zero. |
+| `drawing` | Give an accessible `label`, integer `height` from 40 to 400 and 1–48 `shapes`. Each has `kind` (line, box or oval), `color` (ink, muted, accent, success, danger or surface) and integer coordinates `x`, `y`, `x2`, `y2` from 0 to 1,000. Only lines accept `thickness` from 1 to 12. |
+| `intent` | Supply a `label`, `kind` (copy or share) and `text` of 1–4,096 UTF-8 bytes. The user confirms locally. There is no action event. |
+| `input` | Optional `keyboard` hints are text, email, number, decimal and phone. Set `lines` from 1 to 8. Use `submitActionId` only for single-line entry. Validate the submitted value independently of keyboard choice. |
+
 ### Tile buttons
 
 Negotiate `ui.tiles.v1` to illustrate ordinary buttons and let people filter a grid on their device. This capability works independently of personal apps. Each tap submits a normal button action. The worker updates the view to reflect the result. Search terms and tile state never become form fields.
@@ -600,7 +635,7 @@ Negotiate `ui.tiles.v1` to illustrate ordinary buttons and let people filter a g
 {"type":"ui","target":"owner","requestId":"6666666666666666666666666666666666666666666666666666666666666666","notify":false,"view":{"id":"trip","surface":"tab","title":"Market","fallback":"Basil · 3 bunches","blocks":[{"type":"grid","browse":"trip","blocks":[{"type":"button","label":"Basil","actionId":"get.1","tile":{"checked":false,"detail":"3 bunches","icon":"🌿"}}]}]}}
 ```
 
-Use a unique control ID for `browse` and include only tile buttons in that grid. The optional `tile` fields are `checked` (boolean), `detail` (128 UTF-8 bytes), `icon` (32 UTF-8 bytes) and either an [inline JPEG](#building-a-view) in `image` or a theme-tinted `mask`. A mask covers exactly 120 × 120 pixels in row order. Each byte describes a run of identical pixels. The high two bits set opacity to 0, ⅓, ⅔ or 1. Add one to the low six bits to get the run length (1–64). Runs may cross row boundaries and must cover exactly 14,400 pixels. Encode at most 2,304 bytes using standard padded base64 (300–3,072 characters). The existing view limits apply. Keep the label useful without artwork and supply a meaningful text fallback for older clients.
+Use a unique control ID for `browse` and include only tile buttons in that grid. For [instant tile moves](#instant-tile-moves), use `move` and optional `order`. Other optional `tile` fields are `checked` (boolean), `detail` (128 UTF-8 bytes), `icon` (32 UTF-8 bytes) and either an [inline JPEG](#building-a-view) in `image` or a theme-tinted `mask`. A mask covers exactly 120 × 120 pixels in row order. Each byte describes a run of identical pixels. The high two bits set opacity to 0, ⅓, ⅔ or 1. Add one to the low six bits to get the run length (1–64). Runs may cross row boundaries and must cover exactly 14,400 pixels. Encode at most 2,304 bytes using standard padded base64 (300–3,072 characters). The existing view limits apply. Keep the label useful without artwork and supply a meaningful text fallback for older clients.
 
 ### Edit a quantity
 

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { Buffer } from 'node:buffer';
 import { registerHooks } from 'node:module';
 import { before, beforeEach, test } from 'node:test';
 
@@ -20,7 +19,7 @@ before(async () => {
   const hooks = registerHooks({ resolve(name, context, next) {
     if (name === 'react') return { url: import.meta.url, shortCircuit: true };
     if (name === 'expo-crypto') return next('node:crypto', context);
-    const local = ['./bots', './model', './quickAddInitials', './quickAddSearch', './groceryCatalog'];
+    const local = ['./bots', './model', './quickAddSearch', './collectionIndex'];
     return next(local.includes(name) ? name + '.ts' : name, context);
   } });
   ({ useGroupBots: create } = await import('../useGroupBots.ts'));
@@ -240,21 +239,21 @@ test('local quick entry matches aliases and quantities while preserving unsubmit
   const block = { type: 'quickAdd', id: 'search', actionId: 'commit', field: 'items', recent: ['Apples', 'Milk', 'milk'],
     options: [{ label: 'Green apples', value: 'Green apples', aliases: ['gala'] }, { label: 'Café' }] };
   assert.deepEqual(suggestions(block, '').map(s => s.value), ['Apples', 'Milk']);
-  assert.equal(suggestions(block, '2 kg ga')[0].value, '2 kg Green apples');
+  assert.equal(suggestions(block, '2 ga')[0].value, '2 Green apples');
   assert.equal(suggestions(block, 'cafe')[0].value, 'Café');
   assert.equal(suggestions(block, 'app')[0].recent, true);
   const sent = [];
   const queue = { draft: '', setDraft(v) { queue.draft = v; }, send(v) { sent.push(v); return sent.length > 1; } };
   const render = (online = true) => { cursor = 0; return quickAdd({ quickAdd: () => queue }, tab, block, online); };
-  render().setText('  2 kg Gala  ');
+  render().setText('  2 Gala  ');
   assert.equal(render(false).send(), false);
   assert.deepEqual(sent, []);
   assert.equal(render().send(), false);
-  assert.equal(render().text, '  2 kg Gala  ');
+  assert.equal(render().text, '  2 Gala  ');
   assert.ok(render().send());
   assert.equal(render().text, '');
   assert.equal(queue.draft, '');
-  assert.deepEqual(sent, ['2 kg Gala', '2 kg Gala']);
+  assert.deepEqual(sent, ['2 Gala', '2 Gala']);
 });
 
 test('the newest group notice owns setup once, independent of posting and other groups', () => {
@@ -302,40 +301,26 @@ test('catalog art comes only from this tab and never changes the submission', ()
     { type: 'grid', blocks: [{ type: 'button', label: 'Apples', tile: { mask: 'art' } }] },
   ] }] };
   const render = () => { cursor = 0; return quickAdd({}, view, block, false); };
-  render().setText('2 kg app');
+  render().setText('2 app');
   const rows = render().suggestions;
-  assert.deepEqual(rows.map(r => r.value), ['2 kg Apples', '2 kg Apple juice', '2 kg app']);
-  assert.equal(rows[0].amount, '2 kg');
+  assert.deepEqual(rows.map(r => r.value), ['2 Apples', '2 Apple juice', '2 app']);
+  assert.equal(rows[0].amount, '2');
   assert.equal(rows[0].mask, 'art');
   assert.equal(rows.at(-1).custom, true);
   view.blocks = [block];
   assert.notEqual(render().suggestions[0].mask, 'art');
 });
 
-test('quick entry uses a theme mask for the initial without changing text, amount or detail', async () => {
-  const { initials } = await import('../quickAddInitials.ts');
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ?';
-  assert.equal(new Set(Object.values(initials)).size, alphabet.length);
-  for (const letter of alphabet) {
-    const runs = Buffer.from(initials[letter], 'base64');
-    assert.ok(runs.length <= 2304);
-    assert.equal(runs.reduce((sum, byte) => sum + (byte & 63) + 1, 0), 120 * 120);
-  }
+test('plain quick entry keeps Unicode initials local without bundled artwork', () => {
   const block = { type: 'quickAdd', options: [], recent: [] };
-  for (const [text, key] of [['2 kg …Éclair: fresh', 'E'], ['½ lb e\u0301clair', 'E'], ['🌱', '?'], ['“fox”', 'F'], ['Ｆｉｇ', 'F']]) {
-    const [row] = suggestions(block, text);
-    assert.equal(row.mask, initials[key]);
-    assert.equal(row.value, text);
-  }
   for (const text of ['煎茶', 'жито', '7up', '𐐀word']) {
     assert.equal(suggestions(block, text)[0].icon, Array.from(text)[0]);
   }
 });
 
 test('local suggestions prefer current exact art, and do not borrow another product’s photo or icon', async () => {
-  const { initials } = await import('../quickAddInitials.ts');
   const block = { type: 'quickAdd', id: 'q', actionId: 'add', field: 'item',
-    recent: ['2 kg Juniper: ripe'], options: [{ label: 'Gift' }, { label: 'Gift wrap' }] };
+    recent: ['2 Juniper: ripe'], options: [{ label: 'Gift' }, { label: 'Gift wrap' }] };
   const view = { ...tab, blocks: [block, { type: 'grid', blocks: [
     { type: 'button', label: 'Juniper', tile: { image: 'photo' } },
     { type: 'button', label: 'Gift', tile: { icon: '🎁' } },
@@ -346,19 +331,19 @@ test('local suggestions prefer current exact art, and do not borrow another prod
   render().setText('gift');
   const [gift, wrap] = render().suggestions;
   assert.equal(gift.icon, '🎁');
-  assert.equal(wrap.mask, initials.G);
-  render().setText('2 bottles cider: dry');
+  assert.equal(wrap.icon, 'G');
+  render().setText('2 cider: dry');
   const [custom] = render().suggestions;
   assert.equal(custom.mask, 'override');
-  assert.equal(custom.value, '2 bottles cider: dry');
+  assert.equal(custom.value, '2 cider: dry');
   assert.equal(custom.checked, undefined);
   view.blocks = [block];
-  assert.equal(render().suggestions[0].mask, initials.C);
+  assert.equal(render().suggestions[0].icon, 'c');
 });
 
 test('opening search suggests other products and keeps the history searchable', () => {
   const block = { type: 'quickAdd', id: 'q', actionId: 'add', field: 'item',
-    recent: ['2 kg Apples: Gala', 'Milk'], options: [{ label: 'Milk' }, { label: 'Apple', aliases: ['Apples'] },
+    recent: ['2 Apples: Gala', 'Milk'], options: [{ label: 'Milk' }, { label: 'Apple', aliases: ['Apples'] },
       { label: 'Spinach' }, { label: 'Bread' }, { label: 'bread' }, { label: 'Eggs' }] };
   const view = { ...tab, blocks: [block, { type: 'grid', blocks: [
     { type: 'button', label: 'SPINACH', tile: { icon: 'leaf' } },
@@ -385,13 +370,13 @@ test('search ranks exact matches, app-ordered prefixes, words and infixes indepe
 });
 
 test('history, aliases and new quantities share one result and keep the latest note', () => {
-  const block = { recent: ['2 kg Pears: firm', '4 Pears: firm', 'Fresh herbs'], options: [
+  const block = { recent: ['2 Pears: firm', '4 Pears: firm', 'Fresh herbs'], options: [
     { label: 'Pears', aliases: ['Pear', 'Poires'] }, { label: 'Fresh herbs' },
   ] };
   const values = text => suggestions(block, text).map(row => row.value);
-  assert.deepEqual(values('pear'), ['2 kg Pears: firm']);
-  assert.deepEqual(values('poi'), ['2 kg Pears: firm', 'poi']);
-  assert.deepEqual(values('1 1/2 kg poires'), ['1 1/2 kg Pears: firm']);
+  assert.deepEqual(values('pear'), ['2 Pears: firm']);
+  assert.deepEqual(values('poi'), ['2 Pears: firm', 'poi']);
+  assert.deepEqual(values('1 1/2 poires'), ['1 1/2 Pears: firm']);
   assert.deepEqual(values('pear: ripe'), ['pear: ripe']);
 });
 
@@ -412,11 +397,17 @@ test('selected tiles exclude aliases, explicit edits remain available and opaque
   assert.deepEqual(render().suggestions.map(row => row.value), ['carrot: purple']);
 });
 
-test('grocery choices are opt-in, preserve notes and quantities, and leave numbered products intact', async () => {
-  const block = { type: 'quickAdd', id: 'catalog.grocery.v1.find', actionId: 'add', field: 'item',
+const collection = { pack: 'a'.repeat(64), quantity: 'quantity', descriptions: true };
+const packs = new Map([[collection.pack, { version: 1, policy: { units: ['kg'], quantityUnits: ['kg'] },
+  rows: [...['Plastic wrap', 'Smoothies', 'Pumpkin puree', 'Ice cubes'].map((label, i) => ({ id: String(i), label })),
+    { id: 'b', label: 'Coffee' }, { id: 'm', label: 'Milk', art: 'art' },
+    { id: 'a', label: 'Apples', aliases: ['apple'] }], art: { art: 'sample' } }]]);
+
+test('data packs are opt-in, preserve notes and quantities, and leave numbered products intact', async () => {
+  const block = { type: 'quickAdd', id: 'find', collection, actionId: 'add', field: 'item',
     options: [{ label: 'Formula' }, { label: 'Formula 1' }, { label: 'Apples', aliases: ['apple'] }],
     recent: ['2 kg Apples: Gala, ripe', '4 Apples: Fuji'] };
-  const view = { ...tab, blocks: [block] };
+  const view = { ...tab, packs, blocks: [block] };
   const render = () => { cursor = 0; return quickAdd({}, view, block, false); };
   const values = text => { render().setText(text); return render().suggestions.map(row => row.value); };
   assert.deepEqual(values('3 kg apple').slice(0, 2), ['3 kg Apples: Gala, ripe', '3 kg Apples: Fuji']);
@@ -424,11 +415,10 @@ test('grocery choices are opt-in, preserve notes and quantities, and leave numbe
   assert.deepEqual(values('formula 1'), ['Formula 1']);
   assert.ok(values('ff').includes('Coffee'));
   assert.ok(values('grap').includes('grap'));
-  const { initials } = await import('../quickAddInitials.ts');
   render().setText('milk');
   assert.ok(render().suggestions[0].mask);
   const mask = render().suggestions[0].mask;
-  assert.notEqual(mask, initials.M);
+  assert.equal(mask, 'sample');
   const milk = { type: 'button', label: 'Milk', tile: { icon: 'M' } };
   view.blocks.push({ type: 'grid', blocks: [milk] });
   assert.equal(render().suggestions[0].mask, mask);
@@ -438,10 +428,11 @@ test('grocery choices are opt-in, preserve notes and quantities, and leave numbe
   assert.deepEqual(render().quantityChoices('1 kg'), ['1 kg', '2 kg', '3 kg', '4 kg', '5 kg', '6 kg']);
   assert.deepEqual(render().quantityChoices('3 scoops'), []);
   assert.deepEqual(render().quantityChoices('2 kg: Gala, ripe'), []);
-  for (const id of ['catalog.grocery.v10.find', 'catalog.grocery.v1.', 'find']) {
+  delete block.collection;
+  for (const id of ['find', 'catalog']) {
     block.id = id;
     assert.deepEqual(values('milk'), ['milk']);
-    assert.equal(render().suggestions[0].mask, initials.M);
+    assert.equal(render().suggestions[0].icon, 'm');
     assert.deepEqual(render().quantityChoices('2 kg'), []);
   }
 });
@@ -466,14 +457,14 @@ test('rapidly submitted picks leave suggestions while pending, scoped to one ent
   assert.deepEqual(render().ideas.map(row => row.label), ['Oak', 'Maple', 'Red']);
 });
 
-test('quantity edits use the unique active spelling when the grocery catalog has been trimmed', () => {
-  const block = { type: 'quickAdd', id: 'catalog.grocery.v1.find', actionId: 'add', field: 'item',
+test('quantity edits use the unique active spelling when the collection has been trimmed', () => {
+  const block = { type: 'quickAdd', id: 'find', collection, actionId: 'add', field: 'item',
     options: [], recent: ['3 Apples: Fuji'] };
   const product = (label, value, detail) => ({ type: 'button', label, style: 'primary',
     tile: { detail, edit: { prompt: { field: 'quantity', value } } } });
   const grid = { type: 'grid', blocks: [product('Plastic wrap', '4'), product('Smoothies', '2'),
     product('Pumpkin puree', '1'), product('Ice cubes', '3'), product('Apples', '2 kg', '2 kg · Gala, ripe')] };
-  const view = { ...tab, blocks: [block, grid] };
+  const view = { ...tab, packs, blocks: [block, grid] };
   const render = () => { cursor = 0; return quickAdd({}, view, block, true); };
   const picks = text => { render().setText(text); return render().suggestions.filter(row => !row.custom).map(row => row.value); };
   for (const item of ['Plastic wrap', 'Smoothies', 'Pumpkin puree', 'Ice cubes']) {

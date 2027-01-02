@@ -4,6 +4,34 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 
+#[path = "bot_ui_pack.rs"]
+mod pack;
+pub(crate) use pack::valid_app_pack;
+
+#[cfg(test)]
+#[path = "bot_ui_schema_tests.rs"]
+mod tests;
+
+fn digest(v: &Value) -> bool {
+    v.as_str().is_some_and(|s| {
+        s.len() == 64
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+/// Only a validated tab's first search block can pin data for this view.
+pub(crate) fn app_pack_hash(view: &Value) -> Option<&str> {
+    let first = &view["blocks"][0];
+    if view["surface"] != "tab" || first["type"] != "quickAdd" {
+        return None;
+    }
+    first["collection"]
+        .get("pack")
+        .filter(|p| digest(p))?
+        .as_str()
+}
+
 fn only(v: &Value, allowed: &[&str]) -> bool {
     v.as_object()
         .is_some_and(|obj| obj.keys().all(|k| allowed.contains(&k.as_str())))
@@ -121,6 +149,25 @@ fn submitted_line(v: &str) -> bool {
     !v.is_empty() && v.trim() == v && v.len() <= 4096 && !v.chars().any(char::is_control)
 }
 
+fn collection(v: &Value) -> bool {
+    only(
+        v,
+        &[
+            "pack",
+            "quantity",
+            "moves",
+            "secondaryCaption",
+            "descriptions",
+        ],
+    ) && v.as_object().is_some_and(|obj| !obj.is_empty())
+        && v.get("pack").is_none_or(digest)
+        && v.get("quantity").is_none_or(id)
+        && v.get("moves").is_none_or(|flag| flag == true)
+        && v.get("descriptions").is_none_or(|flag| flag == true)
+        && v.get("secondaryCaption")
+            .is_none_or(|caption| v["moves"] == true && text(caption, 128))
+}
+
 fn quick_add(b: &Value) -> bool {
     let line = |v: &Value| v.as_str().is_some_and(submitted_line);
     only(
@@ -132,6 +179,7 @@ fn quick_add(b: &Value) -> bool {
             "actionId",
             "placeholder",
             "allowCustom",
+            "collection",
             "options",
             "recent",
         ],
@@ -139,6 +187,7 @@ fn quick_add(b: &Value) -> bool {
         && id(&b["field"])
         && id(&b["actionId"])
         && b["allowCustom"] == true
+        && b.get("collection").is_none_or(collection)
         && label(&b["placeholder"])
         && b["options"].as_array().is_some_and(|list| {
             list.iter().all(|o| {
@@ -185,7 +234,7 @@ struct Form<'a> {
     return_key: Option<&'a Value>,
     cursor: i64,
     segments: HashSet<&'a str>,
-    inside_segment: bool,
+    read_only: bool,
     browsers: HashSet<&'a str>,
     declared: HashSet<&'a str>,
     fields: BTreeMap<&'a str, &'a Value>,
@@ -228,12 +277,11 @@ impl<'a> Form<'a> {
         let Some(kind) = b["type"].as_str() else {
             return false;
         };
-        if self.inside_segment
-            && matches!(kind, "choice" | "input" | "toggle" | "button" | "segments")
-        {
+        let field = matches!(kind, "choice" | "input" | "toggle" | "range");
+        if self.read_only && (field || matches!(kind, "button" | "segments" | "intent")) {
             return false;
         }
-        if matches!(kind, "choice" | "input" | "toggle") {
+        if field {
             let Some(key) = b["id"].as_str() else {
                 return false;
             };
@@ -260,7 +308,7 @@ impl<'a> Form<'a> {
                     return false;
                 };
                 let mut keys = HashSet::new();
-                self.inside_segment = true;
+                self.read_only = true;
                 let valid = only(b, &["type", "id", "options"])
                     && id(&b["id"])
                     && self.segments.insert(key)
@@ -272,7 +320,7 @@ impl<'a> Form<'a> {
                             && label(&option["label"])
                             && self.blocks(&option["blocks"], depth + 1)
                     });
-                self.inside_segment = false;
+                self.read_only = false;
                 valid
             }
             "article" => {
@@ -336,6 +384,68 @@ impl<'a> Form<'a> {
                             .all(|cell| cell["type"] == "button" && cell.get("tile").is_some())
                     })
             }
+            "panel" => {
+                only(
+                    b,
+                    &[
+                        "type",
+                        "blocks",
+                        "direction",
+                        "gap",
+                        "padding",
+                        "radius",
+                        "tone",
+                        "motion",
+                    ],
+                ) && b
+                    .get("direction")
+                    .is_none_or(|v| matches!(v.as_str(), Some("column" | "row" | "wrap")))
+                    && b.get("tone")
+                        .is_none_or(|v| matches!(v.as_str(), Some("plain" | "card" | "accent")))
+                    && b.get("motion")
+                        .is_none_or(|v| matches!(v.as_str(), Some("fade" | "rise")))
+                    && ["gap", "padding", "radius"]
+                        .iter()
+                        .all(|&k| b.get(k).is_none_or(|v| integer(v, 0, 32)))
+                    && self.blocks(&b["blocks"], depth + 1)
+            }
+            "when" => {
+                // Visibility is local. A condition cannot grant an action or
+                // change the set of fields the server accepts.
+                let previous = self.read_only;
+                self.read_only = true;
+                let valid = only(b, &["type", "field", "equals", "blocks"])
+                    && id(&b["field"])
+                    && b["equals"]
+                        .as_str()
+                        .is_some_and(|s| s.len() <= 256 && !s.contains('\0'))
+                    && self.blocks(&b["blocks"], depth + 1);
+                self.read_only = previous;
+                valid
+            }
+            "intent" => {
+                only(b, &["type", "label", "kind", "text"])
+                    && label(&b["label"])
+                    && matches!(b["kind"].as_str(), Some("copy" | "share"))
+                    && text(&b["text"], 4096)
+            }
+            "drawing" => {
+                only(b, &["type", "label", "height", "shapes"])
+                    && label(&b["label"])
+                    && integer(&b["height"], 40, 400)
+                    && b["shapes"].as_array().is_some_and(|shapes| {
+                        (1..=48).contains(&shapes.len()) && shapes.iter().all(shape)
+                    })
+            }
+            "range" => {
+                only(
+                    b,
+                    &["type", "id", "label", "min", "max", "step", "value", "unit"],
+                ) && b.get("unit").is_none_or(|v| text(v, 32))
+                    && b["value"]
+                        .as_i64()
+                        .is_some_and(|value| valid_range(b, value))
+            }
             "stack" | "grid" | "row" => {
                 only(b, &["type", "blocks"]) && self.blocks(&b["blocks"], depth + 1)
             }
@@ -387,10 +497,17 @@ impl<'a> Form<'a> {
                     && b.get("tile").is_none_or(|tile| {
                         only(
                             tile,
-                            &["icon", "detail", "checked", "image", "mask", "edit"],
-                        ) && tile
-                            .get("edit")
-                            .is_none_or(|e| self.tile_edit(e, b["disabled"] != true))
+                            &[
+                                "icon", "detail", "checked", "image", "mask", "edit", "move",
+                                "order",
+                            ],
+                        ) && tile.get("order").is_none_or(|v| integer(v, 0, 1_000_000))
+                            && tile
+                                .get("move")
+                                .is_none_or(|m| matches!(m.as_str(), Some("primary" | "secondary")))
+                            && tile
+                                .get("edit")
+                                .is_none_or(|e| self.tile_edit(e, b["disabled"] != true))
                             && tile
                                 .get("mask")
                                 .is_none_or(|mask| tile.get("image").is_none() && valid_mask(mask))
@@ -418,11 +535,30 @@ impl<'a> Form<'a> {
                         "placeholder",
                         "value",
                         "required",
+                        "keyboard",
+                        "lines",
                         "submitActionId",
                     ],
                 ) && b
                     .get("submitActionId")
                     .is_none_or(|_| self.return_key.is_some_and(|first| std::ptr::eq(first, b)))
+                    && b.get("keyboard").is_none_or(|v| {
+                        matches!(
+                            v.as_str(),
+                            Some("text" | "email" | "number" | "decimal" | "phone")
+                        )
+                    })
+                    && b.get("lines").is_none_or(|v| {
+                        integer(
+                            v,
+                            1,
+                            if b.get("submitActionId").is_some() {
+                                1
+                            } else {
+                                8
+                            },
+                        )
+                    })
                     && b.get("placeholder").is_none_or(label)
                     && b.get("required").is_none_or(Value::is_boolean)
                     && b.get("value").is_none_or(|v| {
@@ -452,6 +588,40 @@ impl<'a> Form<'a> {
             _ => false,
         }
     }
+}
+
+fn integer(v: &Value, min: i64, max: i64) -> bool {
+    v.as_i64().is_some_and(|n| (min..=max).contains(&n))
+}
+
+fn shape(s: &Value) -> bool {
+    only(s, &["kind", "x", "y", "x2", "y2", "color", "thickness"])
+        && matches!(s["kind"].as_str(), Some("box" | "oval" | "line"))
+        && matches!(
+            s["color"].as_str(),
+            Some("ink" | "muted" | "accent" | "success" | "danger" | "surface")
+        )
+        && ["x", "y", "x2", "y2"]
+            .iter()
+            .all(|&k| integer(&s[k], 0, 1000))
+        && s.get("thickness")
+            .is_none_or(|v| s["kind"] == "line" && integer(v, 1, 12))
+}
+
+fn valid_range(b: &Value, value: i64) -> bool {
+    let (Some(min), Some(max)) = (b["min"].as_i64(), b["max"].as_i64()) else {
+        return false;
+    };
+    let Some(step) = b.get("step").map_or(Some(1), Value::as_i64) else {
+        return false;
+    };
+    min >= -1_000_000
+        && min < max
+        && max <= 1_000_000
+        && (min..=max).contains(&value)
+        && (1..=1_000_000).contains(&step)
+        && (max - min) % step == 0
+        && (value - min) % step == 0
 }
 
 fn notice_key(v: &Value) -> bool {
@@ -579,6 +749,26 @@ pub(super) fn allowed(v: &Value, a: &super::Invoke) -> bool {
     scopes(v, Some(a))
 }
 
+pub(crate) fn requires_controls(v: &Value) -> bool {
+    fn controls(blocks: &Value) -> bool {
+        blocks.as_array().is_some_and(|items| {
+            items.iter().any(|b| {
+                matches!(
+                    b["type"].as_str(),
+                    Some("panel" | "range" | "intent" | "when" | "drawing")
+                ) || b.get("collection").is_some()
+                    || b.get("lines").is_some()
+                    || b.get("keyboard").is_some()
+                    || b["tile"].get("move").is_some()
+                    || b["tile"].get("order").is_some()
+                    || controls(&b["blocks"])
+                    || (b["type"] == "segments" && controls(&b["options"]))
+            })
+        })
+    }
+    controls(&v["blocks"]) || controls(&v["menu"])
+}
+
 pub(crate) fn requires_apps(v: &Value) -> bool {
     fn media(blocks: &Value) -> bool {
         blocks.as_array().is_some_and(|items| {
@@ -587,7 +777,10 @@ pub(crate) fn requires_apps(v: &Value) -> bool {
             })
         })
     }
-    v.get("menu").is_some() || v.get("feedback").is_some() || media(&v["blocks"])
+    v.get("menu").is_some()
+        || v.get("feedback").is_some()
+        || media(&v["blocks"])
+        || requires_controls(v)
 }
 
 fn scopes(v: &Value, invoke: Option<&super::Invoke>) -> bool {
@@ -737,6 +930,9 @@ fn accepts(form: &Form<'_>, a: &super::Invoke) -> bool {
             };
             match b["type"].as_str() {
                 Some("toggle") => matches!(s.as_str(), "true" | "false"),
+                Some("range") => s
+                    .parse::<i64>()
+                    .is_ok_and(|n| n.to_string() == *s && valid_range(b, n)),
                 Some("choice") => b["options"]
                     .as_array()
                     .is_some_and(|opts| opts.iter().any(|o| o["id"] == s.as_str())),

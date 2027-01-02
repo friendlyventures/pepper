@@ -1,0 +1,434 @@
+{
+  "surface": "tab",
+  "id": "home",
+  "title": "At home",
+  "fallback": "Reading · Living room at 70%",
+  "blocks": [
+    {
+      "type": "panel",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "Living room",
+          "style": "title"
+        },
+        {
+          "type": "drawing",
+          "label": "Night skyline with the reading lights on",
+          "shapes": [
+            {
+              "kind": "oval",
+              "color": "accent",
+              "x": 695,
+              "y": 80,
+              "x2": 805,
+              "y2": 360
+            },
+            {
+              "kind": "oval",
+              "color": "surface",
+              "x": 665,
+              "y": 40,
+              "x2": 775,
+              "y2": 315
+            },
+            {
+              "kind": "line",
+              "color": "muted",
+              "x": 40,
+              "y": 905,
+              "x2": 960,
+              "y2": 905,
+              "thickness": 2
+            },
+            {
+              "kind": "box",
+              "color": "ink",
+              "x": 58,
+              "y": 610,
+              "x2": 174,
+              "y2": 900
+            },
+            {
+              "kind": "box",
+              "color": "accent",
+              "x": 83,
+              "y": 665,
+              "x2": 105,
+              "y2": 720
+            },
+            {
+              "kind": "box",
+              "color": "muted",
+              "x": 127,
+              "y": 665,
+              "x2": 149,
+              "y2": 720
+            },
+            {
+              "kind": "box",
+              "color": "muted",
+              "x": 83,
+              "y": 760,
+              "x2": 105,
+              "y2": 815
+            },
+            {
+              "kind": "box",
+              "color": "accent",
+              "x": 127,
+              "y": 760,
+              "x2": 149,
+              "y2": 815
+            },
+            {
+              "kind": "box",
+              "color": "ink",
+              "x": 186,
+              "y": 380,
+              "x2": 302,
+              "y2": 900
+            },
+            {
+              "kind": "box",
+              "color": "muted",
+              "x": 211,
+              "y": 435,
+              "x2": 233,
+              "y2": 490
+            },
+            {
+              "kind": "box",
+              "color": "muted",
+              "x": 255,
+              "y": 435,
+              "x2": 277,
+              "y2": 490
+            },
+            {
+              "kind": "box",
+              "color": "accent",
+              "x": 211,
+              "y": 530,
+              "x2": 233,
+              "y2": 585
+            },
+            {
+              "kind": "box",
+              "color": "muted",
+              "x": 255,
+              "y": 530,
+              "x2": 277,
+              "y2": 585
+            },
+            {
+              "kind": "box",
+              "color": "ink",
+              "x": 314,
+              "y": 490,
+              "x2": 430,
+              "y2": 900
+            },
+            {
+              "kind": "box",
+              "color": "muted",
+              "x": 339,
+              "y": 545,
+              "x2": 361,
+              "y2": 600
+            },
+            {
+              "kind": "box",
+              "color": "accent",
+              "x": 383,
+              "y": 545,
+              "x2": 405,
+              "y2": 600
+            },
+            {
+              "kind": "box",
+              "color": "muted",
+              "x": 339,
+              "y": 640,
+              "x2": 361,
+              "y2": 695
+            },
+            {
+              "kind": "box",
+              "color": "muted",
+              "x": 383,
+              "y": 640,
+              "x2": 405,
+              "y2": 695
+            },
+            {
+              "kind": "box",
+              "color": "ink",
+              "x": 442,
+              "y": 205,
+              "x2": 558,
+              "y2": 900
+            },
+            {
+              "kind": "box",
+              "color": "accent",
+              "x": 467,
+              "y": 260,
+              "x2": 489,
+              "y2": 315
+            },
+            {
+              "kind": "box",
+              "color": "accent",
+              "x": 511,
+              "y": 260,
+              "x2": 533,
+              "y2": 315
+            },
+            {
+              "kind": "box",
+              "color": "accent",
+              "x": 467,
+              "y": 355,
+              "x2": 489,
+              "y2": 410
+            },
+            {
+              "kind": "box",
+              "color": "accent",
+              "x": 511,
+              "y": 355,
+              "x2": 533,
+              "y2": 410
+            },
+            {
+              "kind": "box",
+              "color": "ink",
+              "x": 570,
+              "y": 440,
+              "x2": 686,
+              "y2": 900
+            },
+            {
+              "kind": "box",
+              "color": "muted",
+              "x": 595,
+              "y": 495,
+              "x2": 617,
+              "y2": 550
+            },
+            {
+              "kind": "box",
+              "color": "muted",
+              "x": 639,
+              "y": 495,
+              "x2": 661,
+              "y2": 550
+            },
+            {
+              "kind": "box",
+              "color": "accent",
+              "x": 595,
+              "y": 590,
+              "x2": 617,
+              "y2": 645
+            },
+            {
+              "kind": "box",
+              "color": "muted",
+              "x": 639,
+              "y": 590,
+              "x2": 661,
+              "y2": 645
+            },
+            {
+              "kind": "box",
+              "color": "ink",
+              "x": 698,
+              "y": 570,
+              "x2": 814,
+              "y2": 900
+            },
+            {
+              "kind": "box",
+              "color": "muted",
+              "x": 723,
+              "y": 625,
+              "x2": 745,
+              "y2": 680
+            },
+            {
+              "kind": "box",
+              "color": "accent",
+              "x": 767,
+              "y": 625,
+              "x2": 789,
+              "y2": 680
+            },
+            {
+              "kind": "box",
+              "color": "muted",
+              "x": 723,
+              "y": 720,
+              "x2": 745,
+              "y2": 775
+            },
+            {
+              "kind": "box",
+              "color": "muted",
+              "x": 767,
+              "y": 720,
+              "x2": 789,
+              "y2": 775
+            },
+            {
+              "kind": "box",
+              "color": "ink",
+              "x": 826,
+              "y": 450,
+              "x2": 942,
+              "y2": 900
+            },
+            {
+              "kind": "box",
+              "color": "accent",
+              "x": 851,
+              "y": 505,
+              "x2": 873,
+              "y2": 560
+            },
+            {
+              "kind": "box",
+              "color": "muted",
+              "x": 895,
+              "y": 505,
+              "x2": 917,
+              "y2": 560
+            },
+            {
+              "kind": "box",
+              "color": "muted",
+              "x": 851,
+              "y": 600,
+              "x2": 873,
+              "y2": 655
+            },
+            {
+              "kind": "box",
+              "color": "accent",
+              "x": 895,
+              "y": 600,
+              "x2": 917,
+              "y2": 655
+            }
+          ],
+          "height": 132
+        },
+        {
+          "type": "panel",
+          "blocks": [
+            {
+              "type": "metric",
+              "label": "Scene",
+              "value": "Reading"
+            },
+            {
+              "type": "metric",
+              "label": "Brightness",
+              "value": "70%"
+            }
+          ],
+          "direction": "row",
+          "gap": 8,
+          "padding": 0,
+          "radius": 14,
+          "tone": "plain"
+        }
+      ],
+      "direction": "column",
+      "gap": 8,
+      "padding": 12,
+      "radius": 14,
+      "tone": "card",
+      "motion": "fade"
+    },
+    {
+      "type": "panel",
+      "blocks": [
+        {
+          "type": "toggle",
+          "id": "reading",
+          "label": "Reading lights",
+          "value": true
+        },
+        {
+          "type": "when",
+          "field": "reading",
+          "equals": "true",
+          "blocks": [
+            {
+              "type": "panel",
+              "blocks": [
+                {
+                  "type": "text",
+                  "text": "Desk and sofa lamps",
+                  "style": "success"
+                },
+                {
+                  "type": "text",
+                  "text": "The overhead light stays off.",
+                  "style": "caption"
+                }
+              ],
+              "direction": "column",
+              "gap": 8,
+              "padding": 12,
+              "radius": 14,
+              "tone": "accent",
+              "motion": "rise"
+            }
+          ]
+        },
+        {
+          "type": "when",
+          "field": "reading",
+          "equals": "false",
+          "blocks": [
+            {
+              "type": "text",
+              "text": "Window lights only",
+              "style": "caption"
+            }
+          ]
+        },
+        {
+          "type": "range",
+          "id": "brightness",
+          "label": "Brightness",
+          "min": 0,
+          "max": 100,
+          "value": 70,
+          "step": 5,
+          "unit": "%"
+        },
+        {
+          "type": "button",
+          "actionId": "apply",
+          "label": "Apply scene",
+          "style": "primary"
+        }
+      ],
+      "direction": "column",
+      "gap": 12,
+      "padding": 12,
+      "radius": 14,
+      "tone": "card"
+    },
+    {
+      "type": "intent",
+      "kind": "share",
+      "label": "Share saved scene",
+      "text": "Reading · Living room at 70%"
+    }
+  ]
+}

@@ -93,6 +93,10 @@ pub(crate) enum Summary {
         ui_tiles: bool,
         #[serde(default)]
         ui_instances: bool,
+        #[serde(default)]
+        ui_packs: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ui_pack: Option<ui::PackRequest>,
         // Only request a positive receipt from a creator that understands it.
         #[serde(default)]
         ui_action_receipts: bool,
@@ -439,6 +443,12 @@ impl Store {
             ui_activity: true,
             ui_tiles: true,
             ui_instances: true,
+            ui_packs: true,
+            ui_pack: if state == "joined" && !profiles.is_empty() && key_creator(g)? == peer {
+                self.ui_next_pack(g)?
+            } else {
+                None
+            },
             ui_action_receipts: true,
             ui_app_only: if state == "joined" && !profiles.is_empty() && key_creator(g)? == peer {
                 Some(self.ui_version(g)?)
@@ -494,6 +504,8 @@ impl Store {
             ui_activity,
             ui_tiles,
             ui_instances,
+            ui_packs,
+            ui_pack,
             ui_action_receipts,
             bot_edit_alerts,
             avatar,
@@ -757,11 +769,14 @@ impl Store {
                 ui_tiles,
                 ui_instances && ui_apps,
                 ui_action_receipts,
+                ui_packs && ui_apps,
+                ui_pack,
             )?
         {
             if batch.posts.is_empty() && batch.avatar.is_none() && batch.bot_edits.is_empty() {
+                let more = page.more_packs();
                 batch.ui = Some(page);
-                return Ok((batch, false));
+                return Ok((batch, more));
             }
             confirming = true;
         }
@@ -843,6 +858,15 @@ impl Store {
                     && batch.member_profile.is_none()
             );
             match page {
+                ui::Page::Pack {
+                    member,
+                    base,
+                    id,
+                    chunk,
+                } => {
+                    self.ui_accept_pack(g, peer, member, base, id, chunk)?;
+                    tx.commit()?;
+                }
                 ui::Page::Snapshot {
                     member,
                     base,

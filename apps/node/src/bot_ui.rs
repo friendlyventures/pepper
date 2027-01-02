@@ -9,11 +9,13 @@ use std::collections::BTreeMap;
 mod group_app_changes;
 #[path = "group_apps.rs"]
 pub(super) mod group_apps;
+#[path = "bot_app_packs.rs"]
+pub(crate) mod packs;
 #[path = "bot_ui_schema.rs"]
 mod schema;
 pub(crate) use schema::{
-    requires_activity, requires_apps, requires_instances, requires_tiles, valid_ui_notice,
-    valid_ui_view,
+    app_pack_hash, requires_activity, requires_apps, requires_controls, requires_instances,
+    requires_tiles, valid_app_pack, valid_ui_notice, valid_ui_view,
 };
 
 enum Publication {
@@ -26,6 +28,12 @@ const DAY: i64 = 86_400_000;
 const OPEN_WINDOW: i64 = 300_000;
 const SNAPSHOT_BYTES: usize = 512 * 1024;
 pub(super) const SCHEMA:&str="
+CREATE TABLE IF NOT EXISTS bot_app_packs(
+ bot TEXT NOT NULL,pack TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(bot,pack)
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS erase_app_packs AFTER INSERT ON retirement BEGIN
+ DELETE FROM bot_app_packs;
+END;
 CREATE TABLE IF NOT EXISTS bot_ui_views(
  id TEXT PRIMARY KEY,bot TEXT NOT NULL,peer TEXT NOT NULL,actor TEXT NOT NULL,
  surface TEXT NOT NULL,view_id TEXT NOT NULL,body TEXT NOT NULL,revision INTEGER NOT NULL,
@@ -435,6 +443,9 @@ impl Store {
         drop(hub.worker_grant(session)?);
         let bot = session.id;
         let tx = self.db.unchecked_transaction()?;
+        if let Some(pack) = app_pack_hash(view) {
+            ensure!(self.app_pack_size(bot, pack)?.is_some(), Denied::Invalid);
+        }
         let archive = view["archive"] == true;
         ensure!(!archive || target == "owner", Denied::Invalid);
         let open = view["open"] == true;

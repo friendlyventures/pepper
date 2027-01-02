@@ -192,7 +192,7 @@ export function BotPanels({ kit, view }: Tools) {
       contentContainerStyle={s.page} keyboardDismissMode="on-drag">
       <Text style={base.note}>Bot · {view.botName}</Text>
       {!!kit.error && <Text accessibilityRole="alert" style={s.error}>{kit.error}</Text>}
-      <BotBlocks key={sheet.label} blocks={sheet.blocks} seenCursor={kit.seenCursor} onAction={kit.invoke} onLink={openBotLink}
+      <BotBlocks key={sheet.label} blocks={sheet.blocks} packs={kit.packs} seenCursor={kit.seenCursor} onAction={kit.invoke} onLink={openBotLink}
         pending={kit.pending} disabled={kit.disabled} />
     </ScrollView>
     {toast}

@@ -5,6 +5,7 @@ import type { TileEdit } from '../../../mobile/botBlock';
 import type { BotBlock, BotConversation, BotView } from '../../../mobile/botUi';
 import { useChat } from '../../../mobile/chatContext';
 import { tileMaskUri } from '../../../mobile/tileMask';
+import { collectionTileArt } from '../../../mobile/collectionIndex';
 import { useQuickAdd } from '../../../mobile/useQuickAdd';
 
 type Props = { bot: BotConversation; view: BotView; kit: BotApp['kit'] };
@@ -31,14 +32,16 @@ function Entry({ bot, view, block, kit }: Props & { block: Catalog }) {
   const field = useRef<HTMLInputElement>(null);
   const list = useId();
   const [focused, setFocused] = useState(false);
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<Suggestion>();
   const [last, setLast] = useState<{ label: string; amount?: string; revision: number }>();
   const entry = useQuickAdd(bot, view, block, online);
   const hasText = !!entry.text.trim();
   const open = focused && !entry.error;
   const results = hasText ? entry.suggestions : last ? entry.related(last.label).filter(item => item.label !== last.label) : entry.ideas;
   const expanded = open && results.length > 0;
-  const index = expanded && !entry.disabled ? results.findIndex(row => row.value === selected) : -1;
+  const index = expanded && !entry.disabled && selected ? results.findIndex(row =>
+    row.value === selected.value && row.label === selected.label && row.detail === selected.detail &&
+    row.amount === selected.amount && row.custom === selected.custom && row.recent === selected.recent) : -1;
   const options = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { options.current?.scrollTo(0, 0); }, [entry.text]);
   const active = index >= 0 ? list + '-' + index : undefined;
@@ -48,15 +51,11 @@ function Entry({ bot, view, block, kit }: Props & { block: Catalog }) {
 
   // The send acknowledgement can arrive before the updated board. Only
   // offer an edit supplied by a unique, current tile on that same tab.
-  const name = hasText ? entry.text.trim() : last?.label;
-  const current = name && (!last || view.revision > last.revision) && entry.activeLabel(name);
-  const matches = open && current ? view.blocks.flatMap(b => b.type === 'grid' ? b.blocks : []).filter(
-    (b): b is Extract<BotBlock, { type: 'button' }> => b.type === 'button' && b.style === 'primary' &&
-      !!b.tile && !b.tile.checked && b.label === current) : [];
-  const match = matches.length === 1 ? matches[0] : undefined;
+  const name = hasText ? entry.target ?? entry.text.trim() : last?.label;
+  const match = open && name && (!last || view.revision > last.revision) ? entry.activeItem(name) : undefined;
   const edit = !entry.pending && !match?.disabled && !match?.confirm && match?.tile?.edit;
-  const added = !!last || matches.length > 0;
-  const quantities = edit && edit.prompt.field === 'quantity' ? entry.quantityChoices(edit.prompt.value) : [];
+  const added = !!last || !!match;
+  const quantities = edit && edit.prompt.field === block.collection?.quantity ? entry.quantityChoices(edit.prompt.value) : [];
   const updating = edit && kit.quantity?.actionId === edit.actionId ? kit.quantity.value : undefined;
   const busy = entry.disabled || kit.disabled || !!kit.quantity;
   const restored = !focused && !entry.error ? kit.restored : undefined;
@@ -101,7 +100,7 @@ function Entry({ bot, view, block, kit }: Props & { block: Catalog }) {
     kit.dismissRestore();
     if (!entry.send(value)) return;
     const row = item ?? results.find(r => r.value === value);
-    setLast({ label: row?.label ?? value, amount: row?.amount, revision: view.revision });
+    setLast({ label: row?.modified ? row.label + ': ' + row.detail : row?.label ?? value, amount: row?.amount, revision: view.revision });
     setSelected(undefined);
     field.current?.focus({ preventScroll: true });
     setFocused(true);
@@ -124,9 +123,9 @@ function Entry({ bot, view, block, kit }: Props & { block: Catalog }) {
     <div className="bot-picker">
       {open && (added || expanded) && <div className="bot-matches" onMouseDown={e => e.preventDefault()}>
         {added && <div className="bot-added">
-          {match?.tile && <Artwork {...match.tile}/>}
+          {match?.tile && <Artwork {...collectionTileArt(entry.pack, match.label, match.tile)}/>}
           <div role="status">
-            <small>{updating ? 'Updating…' : matches.length ? 'On the list' : entry.pending ? 'Sending…' : 'Last entry'}</small>
+            <small>{updating ? 'Updating…' : match ? 'Added' : entry.pending ? 'Sending…' : 'Last entry'}</small>
             <bdi>{match ? [match.label, updating ?? match.tile?.detail].filter(Boolean).join(' · ') :
               [last?.amount, name].filter(Boolean).join(' ')}</bdi>
           </div>
@@ -142,7 +141,7 @@ function Entry({ bot, view, block, kit }: Props & { block: Catalog }) {
             data-ideas={!hasText || undefined} ref={options}>
             {results.map((item, i) => {
               const marker = item.custom ? 'Custom' : item.recent ? 'Recent' : undefined;
-              const detail = [item.amount || item.detail, marker].filter(Boolean).join(' · ');
+              const detail = [item.amount, (!item.amount || item.modified) && item.detail, marker].filter(Boolean).join(' · ');
               return <button key={item.value} type="button" role="option" tabIndex={-1}
                 id={list + '-' + i} aria-selected={i === index} data-custom={item.custom || undefined}
                 aria-label={['Add ' + item.label, item.amount, item.detail, marker].filter(Boolean).join(', ')}
@@ -164,15 +163,16 @@ function Entry({ bot, view, block, kit }: Props & { block: Catalog }) {
             onKeyDown={e => {
               if (e.nativeEvent.isComposing) return;
               // A repaint can remove a highlighted match before Enter. Never submit a partial draft in its place.
-              if (e.key === 'Enter' && (e.repeat || selected !== undefined)) {
+              if (e.key === 'Enter' && (hasText || selected !== undefined)) {
                 e.preventDefault();
                 if (!e.repeat && index >= 0) send(results[index]);
+                else if (!e.repeat && selected === undefined && !entry.blocked) send(entry.suggestions.find(row => row.preferred));
                 else setSelected(undefined);
               }
               if (expanded && !entry.disabled && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
                 e.preventDefault();
                 const next = e.key === 'ArrowDown' ? index + 1 : (index < 0 ? results.length : index) - 1;
-                setSelected(results[next]?.value);
+                setSelected(results[next]);
               }
             }}
             onChange={e => { setFocused(true); setSelected(undefined); setLast(undefined); entry.setText(e.target.value); }}/>

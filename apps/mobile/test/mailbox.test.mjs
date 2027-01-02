@@ -3848,6 +3848,37 @@ test('bot UI wakes on a revision-only page, persists an offline selection and ca
   assert.equal(mail.botUIStore(device).read().size, 0);
 });
 
+test('app packs survive tab updates but obey the pairing, peer and eight-pack storage limit', async () => {
+  const store = mail.botUIStore(device);
+  store.save(peer.id, 'first');
+  const text = ' '.repeat(131071) + '🪴' + 'x'.repeat(280000);
+  const cache = store.packs;
+  cache.write(peer.id, 'first', text);
+  store.save(peer.id, 'second');
+  assert.equal(cache.read(peer.id, 'first'), text);
+  assert.equal(cache.read('other', 'first'), undefined);
+  for (let n = 0; n < 8; n++) cache.write(peer.id, 'entry' + n, 'small');
+  assert.equal(cache.read(peer.id, 'first'), undefined);
+  assert.equal(db.prepare('SELECT COUNT(DISTINCT scope) AS n FROM app_pack_parts').get().n, 8);
+  cache.retain(peer.id, new Set(['entry1']));
+  assert.equal(cache.read(peer.id, 'entry1'), 'small');
+  assert.equal(cache.read(peer.id, 'entry7'), undefined);
+  store.save(peer.id);
+  assert.equal(cache.read(peer.id, 'entry1'), undefined);
+  store.save(peer.id, 'next');
+  cache.write(peer.id, 'entry', 'prior');
+  await mail.forget();
+  await mail.remember(device);
+  const current = mail.botUIStore(device);
+  assert.equal(current.packs.read(peer.id, 'entry'), undefined);
+  current.save(peer.id, 'view');
+  current.packs.write(peer.id, 'entry', 'current');
+  cache.write(peer.id, 'entry', 'stale');
+  cache.retain(peer.id, new Set());
+  assert.equal(cache.read(peer.id, 'entry'), undefined);
+  assert.equal(current.packs.read(peer.id, 'entry'), 'current');
+});
+
 test('a draft from another device appears without a message and a concurrent edit survives refresh', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   mail.ackReceipts(mail.nextReceipts());
