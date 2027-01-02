@@ -2,7 +2,7 @@ import { requireNativeModule } from 'expo';
 import { useFocusEffect, useNavigation } from 'expo-router';
 import type { NativeStackNavigationProp } from 'expo-router/native-stack';
 import { createContext, type ComponentProps, type ComponentRef, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, findNodeHandle, FlatList, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, BackHandler, findNodeHandle, FlatList, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import Motion, { type SharedValue, useAnimatedStyle } from 'react-native-reanimated';
 
 import { chatListPosition } from '../chatPanes';
@@ -181,6 +181,7 @@ export function SearchPanel(props: PanelProps) {
     marginLeft: (inset?.marginLeft ?? 0) * (progress?.value ?? 0),
     marginRight: (inset?.marginRight ?? 0) * (progress?.value ?? 0),
     paddingEnd: (actionSize + 10) * (progress?.value ?? 0),
+    transform: [{ translateY: 2 * (progress?.value ?? 0) }],
   }));
   const cancelStyle = useAnimatedStyle(() => ({
     opacity: progress?.value ?? 0, transform: [{ scale: 0.78 + 0.22 * (progress?.value ?? 0) }],
@@ -219,8 +220,12 @@ export function SearchPanel(props: PanelProps) {
     session.type(text);
   }
 
-  const field = <View style={[s.field, scoped && s.glass]}>
-    {scoped && <ControlSurface radius={actionSize / 2} fallback={color.surface} />}
+  // Inset only the background so the input and its controls keep their full touch targets.
+  const { fontScale } = useWindowDimensions();
+  const pillHeight = Math.min(actionSize, Math.max(36, Math.ceil(20 * fontScale) + 12));
+  const field = <View style={s.field}>
+    {scoped ? <ControlSurface radius={actionSize / 2} fallback={color.surface} /> :
+      <View pointerEvents="none" style={[s.pill, { marginVertical: (actionSize - pillHeight) / 2 }]} />}
     {inline && showProgress ? <ActivityIndicator color={color.muted} /> :
       <Pressable accessible={false} disabled={scoped} onPress={() => input.current?.focus()} hitSlop={12}>
         <SymbolView name="magnifyingglass" size={18} tintColor={color.muted} />
@@ -338,14 +343,13 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   bar: { paddingTop: 8, paddingHorizontal: 14, flexDirection: 'row', gap: 10, alignItems: 'center' },
   rail: { paddingTop: 24 },
   inline: { flex: 1 },
-  glass: { backgroundColor: 'transparent' },
   dock: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, gap: 6 },
   count: { flex: 1, alignItems: 'center' },
   counter: { fontSize: 14, fontVariant: ['tabular-nums'], fontWeight: '500', color: color.muted },
   toggle: { justifyContent: 'center', minHeight: actionSize, paddingHorizontal: 14 },
   toggleText: { color: color.primary, fontSize: 14, fontWeight: '600' },
-  field: { flex: 1, flexDirection: 'row', paddingLeft: 14, gap: 8, alignItems: 'center',
-    borderRadius: actionSize / 2, backgroundColor: color.surface },
+  field: { flex: 1, flexDirection: 'row', paddingLeft: 14, gap: 8, alignItems: 'center' },
+  pill: { ...StyleSheet.absoluteFill, borderRadius: actionSize / 2, backgroundColor: color.surface },
   input: { height: actionSize, flex: 1, paddingRight: 4, fontSize: 16, color: color.text },
   searchRow: { flex: 1, flexDirection: 'row' },
   cancel: { position: 'absolute', top: 0, end: 0, width: actionSize, height: actionSize },

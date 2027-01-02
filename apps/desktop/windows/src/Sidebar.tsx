@@ -35,7 +35,8 @@ import { emptyNotice } from '../../shared/transcript';
 import { inboxChats, inboxRow } from '../../shared/inbox';
 import { chatListKey, createChatListCursor } from '../../shared/chatListKeys';
 import { type MenuDestination, useMenuVisit } from '../../shared/useMenuVisit';
-import { accountNavigation, type AccountPanel, filterLayout, inboxFilters, inboxLayout, inboxSearchBar, pinGrid, railWidth, rowHeight, sidebarWidth, splitSidebar, windowMode } from '../../shared/inboxLayout';
+import { accountNavigation, type AccountPanel, filterLayout, inboxFilters, inboxLayout, inboxSearchBar, pinGrid,
+  railWidth, rowHeight, searchRowHeight, sidebarWidth, splitSidebar, windowMode } from '../../shared/inboxLayout';
 import { Avatar, Mark, NewsAvatar, OnlineDot } from './Avatar';
 import { Conversation, type Draft, type ReadingPosition } from './Conversation';
 import { Glass } from './Glass';
@@ -281,6 +282,15 @@ export function Inbox({ focused, invitation, dismiss }: {
   const [target, setTarget] = useState<Message>();
   const [highlight, setHighlight] = useState<string | null>(null);
   const detail = useRef<HTMLDivElement>(null);
+  // Wheel and scrollbar gestures leave the draft focused. Track the gesture,
+  // never a scroll event from restoring the list or resizing the window.
+  const gestureInDetail = useRef<boolean | undefined>(undefined);
+  function trackPane(event: { target: EventTarget }) {
+    gestureInDetail.current = detail.current?.contains(event.target as Node);
+  }
+  function followFocus() {
+    gestureInDetail.current = undefined;
+  }
   const profile = useRef<ProfileHandle>(null);
   const settingsBack = useRef<() => boolean>(null);
   const settingsTrigger = useRef<HTMLElement | null>(null);
@@ -292,7 +302,8 @@ export function Inbox({ focused, invitation, dismiss }: {
   const [historyMenu, setHistoryMenu] = useState(false);
   const returnToMenu = useRef(false);
   const list = useRef<HTMLDivElement>(null);
-  const listTop = useRef(0);
+  const listTop = useRef(searchRowHeight);
+  const searchControls = useRef<HTMLDivElement>(null);
   const anchor = useRef<string | undefined>(undefined);
   const [cursor] = useState(() => createChatListCursor(id => {
     const button = list.current && chatButton(list.current, id);
@@ -574,7 +585,13 @@ export function Inbox({ focused, invitation, dismiss }: {
     open(null, id);
   }
   function beginSearch() {
-    if (!searching && list.current) searchOrigin.current = { layout, top: list.current.scrollTop, selected };
+    // Chromium scrolls an offscreen field into view before firing focus.
+    if (!searching && !searchOrigin.current && list.current) {
+      const top = fullList && document.activeElement === search.current ? listTop.current : list.current.scrollTop;
+      // Dismiss to the original pixel, except that a pulled-down field
+      // always tucks back above the first row. The icon rail has no field.
+      searchOrigin.current = { layout, top: fullList ? Math.max(searchRowHeight, top) : top, selected };
+    }
     setSearching(true);
   }
   const appRouteActive = !!current && !!chat.botUI?.forPeer(current.id)?.appOnly;
@@ -602,7 +619,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       setScope(undefined);
     }
     beginSearch();
-    search.current?.focus();
+    search.current?.focus({ preventScroll: true });
     search.current?.select();
   }
   function cancelSearch() {
@@ -665,7 +682,17 @@ export function Inbox({ focused, invitation, dismiss }: {
   }, [browsing, layout, scope, scoped?.id, resultOpen, showSearch, visit]);
   useLayoutEffect(() => {
     if (showSearch && list.current) list.current.scrollTop = 0;
-  }, [query, filter, scope]);
+  }, [query, filter, scope, showSearch]);
+  useLayoutEffect(() => {
+    const node = list.current, controls = searchControls.current;
+    if (!showSearch || !node || !controls) return;
+    // Keep keyboard highlights below the sticky field and wrapping filters.
+    const measure = () => { node.style.scrollPaddingTop = controls.offsetHeight + 'px'; };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(controls);
+    return () => { observer.disconnect(); node.style.scrollPaddingTop = ''; };
+  }, [showSearch]);
   useLayoutEffect(() => {
     // The narrow pane remounts on Back. Search and the compact rail
     // reuse this element with a different collection and scroll range.
@@ -680,6 +707,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       searchOrigin.current = null;
       if (node && !page && origin.layout === layout && origin.selected === selected) {
         node.scrollTop = origin.top;
+        if (fullList) listTop.current = node.scrollTop;
         return;
       }
     }
@@ -727,6 +755,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       if (!e.repeat) searchKey.current = null;
       if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return;
       const key = e.key.toLowerCase();
+      const detailActive = gestureInDetail.current ?? detail.current?.contains(document.activeElement);
       if (calls?.historyOpen) {
         if (key === 'escape' || (e.altKey && key === 'arrowleft')) {
           e.preventDefault();
@@ -744,8 +773,12 @@ export function Inbox({ focused, invitation, dismiss }: {
           if (session.list && layout !== 'split') session.setList(false);
           else stopSearch();
         } else if (resultOpen && layout !== 'split') back();
-        else if (searching) clear();
-        else if (current) back();
+        else if (searching) {
+          if (key === 'escape') cancelSearch();
+          else clear();
+        } else if (key === 'escape' && fullList && !detailActive && list.current && list.current.scrollTop < searchRowHeight) {
+          listTop.current = list.current.scrollTop = searchRowHeight;
+        } else if (current) back();
         else if (cursor.current) cursor.clear();
         else return;
       } else if (key === '/') {
@@ -762,7 +795,10 @@ export function Inbox({ focused, invitation, dismiss }: {
         // A compact rail has no input until search expands the sidebar.
         flushSync(() => find());
       } else if (e.ctrlKey && key === 'f') {
-        find(!e.shiftKey && layout !== 'list' && !page && !current?.deleted ? current?.id : undefined);
+        // A selected chat can remain open beside the focused Chats list.
+        // Commit the search field before the next keystroke, including on the rail.
+        const inChat = layout === 'detail' || scoped || detailActive;
+        flushSync(() => find(!e.shiftKey && inChat && !page && !current?.deleted ? current?.id : undefined));
       } else if (e.ctrlKey && key === 'n') newChat();
       else if (e.ctrlKey && key === ',') parent ? closePanel() : open('settings');
       else if (e.ctrlKey && key === 'b') toggleSidebar();
@@ -849,6 +885,60 @@ export function Inbox({ focused, invitation, dismiss }: {
     <button onClick={() => void endSession('logout')}>Exit demo</button>
   </footer> : connection === 'online' && <Offer open={() => open('notifications')} />;
 
+  const searchBar = !rail && <div ref={searchControls} className="win-chat-controls">
+    <div className="win-toolbar win-chat-toolbar">
+      <div className="win-search" data-glass="pill"
+        onClick={e => { if (!(e.target as Element).closest('button')) search.current?.focus(); }}>
+        <Glass />
+        <Search size={15} />
+        <input ref={search} placeholder="Search" aria-label="Search chats and messages" aria-keyshortcuts="Control+F Control+Shift+F /"
+          value={query} spellCheck={false}
+          onFocus={() => { dismiss(); setPanel(null); beginSearch(); }}
+          onChange={e => { setResultOpen(false); setQuery(e.target.value); setStale(false); setHighlight(null); }}
+          onKeyDown={e => {
+            if (e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey ||
+                (e.key !== 'Enter' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+            e.preventDefault();
+            if (refreshing) return;
+            if (e.key === 'Enter') {
+              const hit = results[highlighted];
+              if (recents && sorted[highlighted]) select(sorted[highlighted].id);
+              else if (hit) open(null, hit.person.id, hit);
+            } else {
+              const index = highlighted + (e.key === 'ArrowDown' ? 1 : -1);
+              const next = recents ? sorted[index]?.id : results[index]?.key;
+              if (next) setHighlight(next);
+              if (more && index >= results.length - 2) loadMore();
+            }
+          }} />
+        {showSearch && !query && filter === 'all' && <button aria-label="Search filters" title="Search filters"
+          aria-expanded={expandedFilters} onClick={() => {
+            setExpandedFilters(!expandedFilters);
+            search.current?.focus();
+          }}><SlidersHorizontal size={16} /></button>}
+        {showSearch && query && <button aria-label="Clear search"
+          onClick={clear}>
+          <ClearSearch /></button>}
+      </div>
+      <div className="win-search-dismiss" inert={!showSearch}>
+        <button className="win-icon" data-glass="control" aria-label="Close search" onClick={cancelSearch}>
+          <Glass /><X size={17} />
+        </button>
+      </div>
+    </div>
+    {showSearch && inboxFilters(query, filter, expandedFilters) &&
+      <div className="win-filters" data-layout={filters} role="group" aria-label="Search filters">
+        {searchFilters.map(value => {
+          const label = searchLabel(value);
+          return <button key={value} title={label} aria-label={label} aria-pressed={filter === value}
+            onClick={() => { setFilter(value); setStale(false); setHighlight(null); search.current?.focus(); }}>
+            {label}
+          </button>;
+        })}
+      </div>}
+    {showSearch && stale && <p className="win-search-notice" role="status">That result is no longer available.</p>}
+  </div>;
+
   // Returning commits the chat before the dialog regains the top layer.
   // Keep reads suspended across that commit, including bot tab receipts.
   const menuCoversChat = menuOpen || !!drawer.returning || (historyMenu && !calls?.historyOpen);
@@ -856,7 +946,8 @@ export function Inbox({ focused, invitation, dismiss }: {
   {maps.detached && <DetachedLocation key={maps.detached.token} session={maps.detached} focus={maps.focus} close={maps.close}/>}
   <CallAudio.Provider value={audio}><CallTranscript.Provider value={callTranscript}>
   {display && calls && <VoiceCall key={display.id} focused={focused} call={display} calls={calls} dismiss={minimize}/>}
-  <main className={'win-inbox ' + layout} inert={calls?.historyOpen && layout !== 'split'}>
+  <main className={'win-inbox ' + layout} inert={calls?.historyOpen && layout !== 'split'}
+    onWheelCapture={trackPane} onPointerDownCapture={trackPane} onFocusCapture={followFocus} onInputCapture={followFocus}>
     {menuDialog}
     {switcher && !page && <QuickSwitcher key={switcher} current={current?.id} recent={visits.current}
       sorted={sorted} select={select} finished={() => setSwitcher(id => id === switcher ? undefined : id)} />}
@@ -867,104 +958,58 @@ export function Inbox({ focused, invitation, dismiss }: {
       style={rail ? { width: railWidth } : { ...searchStyle, ...(layout === 'split' && splitSidebar) }}>
       {!rail && <div className="win-chat-heading" inert={showSearch}>
         {menuButton}
-        <h2>Chats</h2>
+        <h2 className="win-truncate" aria-live="polite">{hint?.title ?? 'Chats'}</h2>
         {compose}
       </div>}
-      <div className={rail ? 'win-toolbar' : 'win-toolbar win-chat-toolbar'}>
-        {rail && menuButton}
-        {rail ? <button className="win-icon" data-glass="control" aria-label="Search" aria-keyshortcuts="Control+Shift+F /"
-          title={['Search (Ctrl+Shift+F or /)', hint?.title].filter(Boolean).join(' · ')} onClick={() => find()}>
-          <Glass /><Search size={17} />{hint && <ConnectionHint status={hint} rail />}</button> :
-          <div className="win-search" data-glass="pill"
-            onClick={e => { if (!(e.target as Element).closest('button')) search.current?.focus(); }}>
-            <Glass />
-            <Search size={15} />
-            <input ref={search} placeholder="Search" aria-label="Search chats and messages" aria-keyshortcuts="Control+Shift+F /"
-              value={query} spellCheck={false}
-              onFocus={() => { dismiss(); setPanel(null); beginSearch(); }}
-              onChange={e => { setResultOpen(false); setQuery(e.target.value); setStale(false); setHighlight(null); }}
-              onKeyDown={e => {
-                if (e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey ||
-                    (e.key !== 'Enter' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
-                e.preventDefault();
-                if (refreshing) return;
-                if (e.key === 'Enter') {
-                  const hit = results[highlighted];
-                  if (recents && sorted[highlighted]) select(sorted[highlighted].id);
-                  else if (hit) open(null, hit.person.id, hit);
-                } else {
-                  const index = highlighted + (e.key === 'ArrowDown' ? 1 : -1);
-                  const next = recents ? sorted[index]?.id : results[index]?.key;
-                  if (next) setHighlight(next);
-                  if (more && index >= results.length - 2) loadMore();
-                }
-              }} />
-            {hint && <ConnectionHint status={hint} />}
-            {showSearch && !query && filter === 'all' && <button aria-label="Search filters" title="Search filters"
-              aria-expanded={expandedFilters} onClick={() => {
-                setExpandedFilters(!expandedFilters);
-                search.current?.focus();
-              }}><SlidersHorizontal size={16} /></button>}
-            {showSearch && query && <button aria-label="Clear search"
-              onClick={clear}>
-              <ClearSearch /></button>}
-          </div>}
-        {!rail && <div className="win-search-dismiss" inert={!showSearch}>
-          <button className="win-icon" data-glass="control" aria-label="Close search" onClick={cancelSearch}>
-            <Glass /><X size={17} />
-          </button>
-        </div>}
-      </div>
-      {showSearch && inboxFilters(query, filter, expandedFilters) &&
-        <div className="win-filters" data-layout={filters} role="group" aria-label="Search filters">
-          {searchFilters.map(value => {
-            const label = searchLabel(value);
-            return <button key={value} title={label} aria-label={label} aria-pressed={filter === value}
-              onClick={() => { setFilter(value); setStale(false); setHighlight(null); search.current?.focus(); }}>
-              {label}
-            </button>;
-          })}
-        </div>}
-      {showSearch && stale && <p className="win-search-notice" role="status">That result is no longer available.</p>}
+      {rail && <div className="win-toolbar">
+        {menuButton}
+        <button className="win-icon" data-glass="control" aria-label="Search" aria-keyshortcuts="Control+F Control+Shift+F /"
+          title={['Search (Ctrl+F or /)', hint?.title].filter(Boolean).join(' · ')} onClick={() => find()}>
+          <Glass /><Search size={17} />{hint && <ConnectionHint status={hint} />}</button>
+      </div>}
       {signIn.entryVisible && <SignInEntry show={signIn.show} dismiss={signIn.dismiss} rail={rail} />}
       <div className="win-list" ref={list} data-testid="chat-list" onBlur={event => {
+        if (fullList && event.relatedTarget === search.current) listTop.current = event.currentTarget.scrollTop;
         if (cursor.current && chatButton(event.currentTarget, cursor.current)?.isSameNode(event.target)) cursor.clear();
       }} onScroll={({ currentTarget: node }) => {
         if (fullList) listTop.current = node.scrollTop;
         if (showSearch && more && node.scrollHeight - node.scrollTop - node.clientHeight < 140) loadMore();
       }}>
         <OverlayScrollbar />
-        <span className="win-sr-only" role="status">{pinAnnouncement}</span>
-        <div className="win-list-content">{(!showSearch || recents) ? <>
-          {showGrid && <PinnedChats favorites={favorites} latest={latest} active={active} select={select} split={layout === 'split'} />}
-          {(showSearch ? sorted : rows).map(person => 'requestCount' in person ?
-            <button key={person.key} className="win-chat-row win-requests-row" style={{ height: requestRowHeight }}
-              data-requests={person.key} aria-current={page === 'requests'} aria-label={person.label}
-              title={rail ? person.label : undefined} onClick={() => open('requests')}>
-              <UserRoundPlus size={21} />
-              {!rail && <strong>Requests</strong>}
-              <Badge count={person.requestCount} />
-              {!rail && <ChevronRight size={15} />}
-            </button>
-            : 'post' in person ?
-            <ChannelRow key={person.key} post={person.post} unread={news.unread} rail={rail}
-              active={page === 'news'} select={() => open('news')} />
-            : <ChatRow key={person.id} person={person} last={latest.get(person.id)} searching={showSearch}
-            active={person.id === active} rail={rail} select={() => select(person.id)} />)}
-          {!sorted.length && (showSearch || (!news.latest && !incoming)) && !rail && empty && <>
-            <p>{empty.label}</p>
-            {empty.reconnect && <button className="win-more" onClick={empty.reconnect}>Reconnect</button>}
-          </>}
-        </> : <>
-          {results.map((hit, index) => <Fragment key={hit.key}>
-            {hit.message && index > 0 && !results[index - 1].message && <h3>Messages</h3>}
-            <SearchRow hit={hit} active={active === hit.key}
-              select={refreshing ? undefined : () => open(null, hit.person.id, hit)} />
-          </Fragment>)}
-          {showProgress ? <p role="status">Searching…</p> :
-            more && !loading ? <button className="win-more" onClick={loadMore}>Show more</button> :
-            !results.length && (!loading || refreshing) && <p role="status">{prompt ? 'Search messages' : 'No results'}</p>}
-        </>}</div>
+        <div className="win-list-content">
+          {searchBar}
+          <span className="win-sr-only" role="status">{pinAnnouncement}</span>
+          <div className="win-chat-rows">{(!showSearch || recents) ? <>
+            {showGrid && <PinnedChats favorites={favorites} latest={latest} active={active} select={select} split={layout === 'split'} />}
+            {(showSearch ? sorted : rows).map(person => 'requestCount' in person ?
+              <button key={person.key} className="win-chat-row win-requests-row" style={{ height: requestRowHeight }}
+                data-requests={person.key} aria-current={page === 'requests'} aria-label={person.label}
+                title={rail ? person.label : undefined} onClick={() => open('requests')}>
+                <UserRoundPlus size={21} />
+                {!rail && <strong>Requests</strong>}
+                <Badge count={person.requestCount} />
+                {!rail && <ChevronRight size={15} />}
+              </button>
+              : 'post' in person ?
+              <ChannelRow key={person.key} post={person.post} unread={news.unread} rail={rail}
+                active={page === 'news'} select={() => open('news')} />
+              : <ChatRow key={person.id} person={person} last={latest.get(person.id)} searching={showSearch}
+              active={person.id === active} rail={rail} select={() => select(person.id)} />)}
+            {!sorted.length && (showSearch || (!news.latest && !incoming)) && !rail && empty && <>
+              <p>{empty.label}</p>
+              {empty.reconnect && <button className="win-more" onClick={empty.reconnect}>Reconnect</button>}
+            </>}
+          </> : <>
+            {results.map((hit, index) => <Fragment key={hit.key}>
+              {hit.message && index > 0 && !results[index - 1].message && <h3>Messages</h3>}
+              <SearchRow hit={hit} active={active === hit.key}
+                select={refreshing ? undefined : () => open(null, hit.person.id, hit)} />
+            </Fragment>)}
+            {showProgress ? <p role="status">Searching…</p> :
+              more && !loading ? <button className="win-more" onClick={loadMore}>Show more</button> :
+              !results.length && (!loading || refreshing) && <p role="status">{prompt ? 'Search messages' : 'No results'}</p>}
+          </>}</div>
+        </div>
       </div>
       {rail ? compose : footer}
     </aside>}

@@ -7,6 +7,14 @@ const chat = makeChat({ contacts, pinned: contacts.slice(0, 3).map(c => c.id), c
 const list = () => document.querySelector<HTMLElement>('.win-list')!;
 const key = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
 
+function findChats() {
+  document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
+  const field = document.querySelector<HTMLInputElement>('.win-chat-toolbar input');
+  const bounds = list().getBoundingClientRect();
+  if (!field || document.activeElement !== field || field.getBoundingClientRect().top < bounds.top ||
+      field.getBoundingClientRect().bottom > bounds.bottom) throw Error('Ctrl+F did not immediately reveal and focus Chats search');
+}
+
 async function exercise() {
   async function settle() {
     await new Promise(requestAnimationFrame);
@@ -16,6 +24,40 @@ async function exercise() {
     key('Escape');
     await settle();
   }
+  // Even an empty or short inbox has room above its first row for Search.
+  const view = list();
+  const top = view.getBoundingClientRect().top;
+  const search = view.querySelector<HTMLInputElement>('.win-search input')!;
+  const first = view.querySelector<HTMLElement>('.win-chat-row');
+  if (search.getBoundingClientRect().bottom > top || (first && first.getBoundingClientRect().top !== top)) {
+    throw Error('Expected Chats to open below Search with no gap');
+  }
+  const parked = view.scrollTop;
+  const fits = view.scrollHeight - view.clientHeight === parked;
+  view.scrollTop = 0;
+  await settle();
+  if (search.getBoundingClientRect().top < top || (first && first.getBoundingClientRect().top <= top)) {
+    throw Error('Scrolling up should reveal Search above Chats');
+  }
+  key('Escape');
+  await settle();
+  if (view.scrollTop !== parked) throw Error('Escape left the idle search field visible');
+  view.scrollTop = parked / 2;
+  await settle();
+  findChats();
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'no such chat');
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  view.querySelector<HTMLButtonElement>('.win-filters [aria-label="Chats"]')!.click();
+  await settle();
+  findChats();
+  key('Escape');
+  await settle();
+  if (view.scrollTop !== parked || search.value || view.closest('[data-searching]')) {
+    throw Error('One Escape must dismiss filtered search and hide the field');
+  }
+  if (fits) return;
+
   // A partly visible row at the bottom is a valid click target. Revisit
   // it at a nonzero offset too, with a draft, to catch cumulative drift.
   for (const [index, offset] of [0, 143, 143].entries()) {
@@ -45,7 +87,20 @@ async function exercise() {
       const sidebar = list();
       if (sidebar) sidebar.scrollTop = 261;
       await settle();
-      input.blur();
+      if (sidebar) {
+        // A wheel gesture targets Chats without taking focus from a draft.
+        input.focus();
+        sidebar.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 80 }));
+        findChats();
+        key('Escape');
+        await settle();
+        sidebar.querySelector<HTMLButtonElement>('button[data-peer]')!.focus({ preventScroll: true });
+        findChats();
+        key('Escape');
+        await settle();
+      }
+      // Expanding search from a rail remounts the detail composer on return.
+      document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!.blur();
       key('/');
       await settle();
       if (!document.activeElement?.matches('.win-search input')) throw Error('Search did not focus');
@@ -102,10 +157,14 @@ async function exercise() {
 
 Object.assign(window, { verifySidebar: exercise });
 
-function Sidebar() {
-  return <ChatContext.Provider value={chat}>
+function Sidebar({ fixture = chat }) {
+  return <ChatContext.Provider value={fixture}>
     <Inbox focused invitation={null} dismiss={() => {}} />
   </ChatContext.Provider>;
 }
 
-export const cases = { 'sidebar-375': Sidebar, 'sidebar-540': Sidebar, 'sidebar-930': Sidebar };
+export const cases = {
+  'sidebar-375': Sidebar, 'sidebar-540': Sidebar, 'sidebar-930': Sidebar,
+  'sidebar-short-375': () => <Sidebar fixture={makeChat()} />,
+  'sidebar-empty-930': () => <Sidebar fixture={makeChat({ contacts: [] })} />,
+};

@@ -11,8 +11,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
     let foregroundAlerts = ForegroundAlerts()
     let photoDrop = PhotoDrop()
     private var settingsAvailable = false
-    private var switchKeys: [NSEvent]?
-    private var switchDeadline: Timer?
+    private enum Editor: String {
+        case switcher = "quick-switcher"
+        case find = "inbox-search"
+    }
+    private var pendingEditor: Editor?
+    private var pendingKeys: [NSEvent] = []
+    private var editorDeadline: Timer?
     let chats = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 930, height: 630),
         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -68,6 +73,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
         if notification.userInfo?[NSApplication.launchUserNotificationUserInfoKey] == nil {
             Self.showConversationWindow()
         }
+        // AppKit handles clicks inside an already-focused text view without
+        // a React focus or responder change, even after scrolling the sidebar.
+        NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            if let self, event.window === self.chats,
+               let hit = self.chats.contentView?.hitTest(event.locationInWindow), self.isComposer(hit) {
+                MacWindow.command("composerFocus")
+            }
+            return event
+        }
         var searchKey: UInt16?
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             // Ignore repeats of the shortcut after focus moves into Search.
@@ -76,18 +90,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
             if let self, event.window === self.chats, self.chats.isKeyWindow,
                event.characters == "/", event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift, .function]) {
                 if searchKey == event.keyCode { return nil }
-                if self.settingsAvailable, self.switchKeys == nil, self.chats.attachedSheet == nil,
+                if self.settingsAvailable, self.pendingEditor == nil, self.chats.attachedSheet == nil,
                    !event.isARepeat, !self.isComposing, !self.isEditingText {
                     searchKey = event.keyCode
-                    if !MessageMenu.dismiss() { MacWindow.command("searchShortcut") }
+                    if !MessageMenu.dismiss() { self.requestFind("searchShortcut") }
                     return nil
                 }
             }
             // The menu fires synchronously, but React mounts its search field
             // on a later turn. Don't deliver fast typing or Return to a draft.
-            if let self, event.window === self.chats, self.switchKeys != nil,
+            if let self, event.window === self.chats, self.pendingEditor != nil,
                event.modifierFlags.isDisjoint(with: [.command, .control]) {
-                if (self.switchKeys?.count ?? 0) < 64 { self.switchKeys?.append(event) }
+                if self.pendingKeys.count < 64 { self.pendingKeys.append(event) }
                 return nil
             }
             // A field editor's default Tab walks the window's key view loop,
@@ -96,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
                event.modifierFlags.isDisjoint(with: [.command, .option, .control]),
                !self.isComposing {
                 let backward = event.modifierFlags.contains(.shift)
-                if self.inSwitcher {
+                if self.editing(.switcher) {
                     MacWindow.command(backward ? "switchPrevious" : "switchNext")
                     return nil
                 }
@@ -107,12 +121,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
             if let self, event.window === self.chats, event.isARepeat,
                event.keyCode == 36 || event.keyCode == 76,
                event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
-               let editor = self.chats.firstResponder as? NSTextView, !editor.hasMarkedText() {
-                var parent: NSView? = editor
-                while let view = parent {
-                    if view.accessibilityIdentifier() == "composer" { return nil }
-                    parent = view.superview
-                }
+               let editor = self.chats.firstResponder as? NSTextView, !editor.hasMarkedText(),
+               self.isComposer(editor) {
+                return nil
             }
             // AppKit owns Escape during composition. Otherwise consume it here so
             // the React text field doesn't also resign focus via cancelOperation:.
@@ -161,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
         case #selector(showSettings):
             return settingsAvailable && !isComposing && chats.attachedSheet == nil
         case #selector(switchChat):
-            return settingsAvailable && chats.isKeyWindow && !isComposing && chats.attachedSheet == nil && switchKeys == nil
+            return settingsAvailable && chats.isKeyWindow && !isComposing && chats.attachedSheet == nil && pendingEditor == nil
         case #selector(toggleSidebar), #selector(previousChat), #selector(nextChat):
             return chats.isKeyWindow && !isComposing
         default:
@@ -314,31 +325,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
         NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: sender)
     }
 
-    @objc private func findChat() { Self.showConversationWindow(); MacWindow.command("find") }
-    @objc private func findAllChats() { Self.showConversationWindow(); MacWindow.command("findAll") }
+    private func requestFind(_ command: String) {
+        guard pendingEditor == nil else { return }
+        if settingsAvailable, chats.attachedSheet == nil, !editing(.find) {
+            waitForEditor(.find)
+        }
+        MacWindow.command(command)
+    }
+
+    @objc private func findChat() { Self.showConversationWindow(); requestFind("find") }
+    @objc private func findAllChats() { Self.showConversationWindow(); requestFind("findAll") }
     @objc private func newChat() { Self.showConversationWindow(); MacWindow.command("newChat") }
     @objc private func showSettings() { Self.showConversationWindow(); MacWindow.command("settings") }
     func setSettingsAvailable(_ available: Bool) {
         settingsAvailable = available
-        if !available { cancelSwitchKeys() }
+        if !available { cancelPendingKeys() }
     }
 
     @objc private func switchChat() {
-        // A stalled JS bridge or unsuccessful focus must never trap input.
-        switchKeys = []
-        switchDeadline = Timer.scheduledTimer(timeInterval: 1, target: self, selector: #selector(cancelSwitchKeys),
-                                             userInfo: nil, repeats: false)
+        waitForEditor(.switcher)
         MacWindow.command("switchChat")
     }
 
-    func windowDidResignKey(_ notification: Notification) {
-        cancelSwitchKeys()
+    private func waitForEditor(_ editor: Editor) {
+        // A stalled JS bridge or unsuccessful focus must never trap input.
+        pendingEditor = editor
+        editorDeadline = Timer.scheduledTimer(timeInterval: 1, target: self, selector: #selector(cancelPendingKeys),
+                                             userInfo: nil, repeats: false)
     }
 
-    @objc private func cancelSwitchKeys() {
-        switchDeadline?.invalidate()
-        switchDeadline = nil
-        switchKeys = nil
+    func windowDidResignKey(_ notification: Notification) {
+        cancelPendingKeys()
+    }
+
+    @objc private func cancelPendingKeys() {
+        editorDeadline?.invalidate()
+        editorDeadline = nil
+        pendingEditor = nil
+        pendingKeys.removeAll()
     }
 
     // A page-sized sheet retains its inbox. Keep AppKit's native focus order
@@ -371,23 +395,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
         return true
     }
 
-    private var inSwitcher: Bool {
+    private func isComposer(_ view: NSView) -> Bool {
+        var parent: NSView? = view
+        while let current = parent {
+            if current.accessibilityIdentifier() == "composer" { return true }
+            parent = current.superview
+        }
+        return false
+    }
+
+    private func editing(_ field: Editor) -> Bool {
         guard chats.isKeyWindow, chats.attachedSheet == nil,
               let editor = chats.firstResponder as? NSTextView, editor.isFieldEditor else { return false }
         var view = editor.delegate as? NSView
         while let current = view {
-            if current.accessibilityIdentifier() == "quick-switcher" { return true }
+            if current.accessibilityIdentifier() == field.rawValue { return true }
             view = current.superview
         }
         return false
     }
 
-    func finishQuickSwitch(_ ready: Bool) {
-        let queued = switchKeys
-        cancelSwitchKeys()
-        guard ready, let queued else { return }
+    func finishQuickSwitch(_ ready: Bool) { finishEditor(.switcher, ready: ready) }
+    func finishFind(_ ready: Bool) { finishEditor(.find, ready: ready) }
+
+    private func finishEditor(_ editor: Editor, ready: Bool) {
+        guard pendingEditor == editor else { return }
+        let queued = pendingKeys
+        cancelPendingKeys()
+        guard ready else { return }
         for event in queued {
-            guard inSwitcher else { break }
+            guard editing(editor) else { break }
             NSApp.sendEvent(event)
             if event.keyCode == 53 || event.keyCode == 36 || event.keyCode == 76 { break }
         }

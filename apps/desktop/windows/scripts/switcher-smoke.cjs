@@ -110,9 +110,7 @@ async function verify(page, screenshots, nextViewport) {
     await slash(true);
     await wait(`${inboxSearch}.value === '//'`);
     await escape();
-    await wait(`${inboxSearch}.value === ''`);
-    await escape();
-    await wait(`document.activeElement === document.body`);
+    await wait(`${inboxSearch}.value === '' && document.activeElement === document.body`);
     await key('ArrowDown', 40);
     await wait(`${row} === 'jo' && !${composer}`);
     // Tab takes native button focus away from the expiring arrow cursor.

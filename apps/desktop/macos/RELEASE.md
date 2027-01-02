@@ -2,6 +2,11 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.62 beta
+
+- Scroll up above your pins to reveal the smaller search field in Chats, or press ⌘F to search.
+- Press Esc once to close search and return to your place in the list.
+
 ## Pepper 1.1.61 beta
 
 - Paste a Reddit share link to preview the post title and author when Reddit makes them available.

@@ -35,6 +35,7 @@ function Network({ empty = false }) {
       step('offline');
       await waitFor(() => !!find('.win-list button.win-more'), 'Missing reconnect on cold inbox');
       if (find('.win-list').textContent?.includes('No chats yet')) throw Error('Cold cache looked empty');
+      if (find('.win-chat-heading h2').textContent !== 'Offline') throw Error('Missing offline status above Chats');
       find('.win-list button.win-more').click();
       if (wakes !== 1) throw Error('Missing list reconnect');
       return;

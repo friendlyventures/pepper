@@ -9,6 +9,7 @@
 @protocol MacPhotoPicking <NSWindowDelegate>
 - (void)setSettingsAvailable:(BOOL)available NS_SWIFT_UI_ACTOR;
 - (void)finishQuickSwitch:(BOOL)ready NS_SWIFT_UI_ACTOR;
+- (void)finishFind:(BOOL)ready NS_SWIFT_UI_ACTOR;
 - (void)setNodeUpdate:(NSString *_Nonnull)title ordering:(BOOL)ordering error:(NSString *_Nonnull)error NS_SWIFT_UI_ACTOR;
 - (void)finishNodeUpdate:(NSString *_Nonnull)token NS_SWIFT_UI_ACTOR;
 - (void)setUpdateBlocked:(BOOL)blocked NS_SWIFT_UI_ACTOR;
