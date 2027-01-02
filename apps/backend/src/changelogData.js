@@ -1,6 +1,21 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-02', id: 'ios-send-corrections',
+    builds: { ios: 'App update · Internal TestFlight 1.1.24 (43)' },
+    changes: [
+      'When the keyboard corrects a word as you tap Send, the sent text stays out of your next draft.',
+      'Longer messages move more smoothly into place as you send them.',
+    ],
+  },
+  {
+    date: '2027-01-02', id: 'chat-list-checks',
+    builds: { ios: 'App update · Internal TestFlight 1.1.24 (43)', android: 'App update · Google Play internal 1.1.24 (33)', mac: '1.1.66', windows: '1.1.59', linux: '1.1.36' },
+    changes: [
+      'Beside each chat’s timestamp, one check means sent, two mean delivered, and two in your theme’s accent color mean read.',
+    ],
+  },
+  {
     date: '2027-01-02', id: 'native-pepper-apps',
     builds: { ios: 'App update · Internal TestFlight 1.1.24 (43)', android: 'App update · Google Play internal 1.1.24 (33)', mac: '1.1.65', windows: '1.1.58', linux: '1.1.35' },
     changes: [
