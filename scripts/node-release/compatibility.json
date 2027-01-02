@@ -1,5 +1,5 @@
 {
-  "version": "1.1.25",
-  "minimum": "0.66.0",
-  "notes": "Updated clients can share previews of more public links, including international pages and product links with tracking parameters. Older devices can still open the original URL."
+  "version": "1.1.26",
+  "minimum": "1.1.25",
+  "notes": "Pepper Apps can share data with your devices so you can search and browse inside an app without sending each keystroke to your node. Update your devices to use the new app controls."
 }

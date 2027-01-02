@@ -16,6 +16,12 @@ pub(crate) struct Request {
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 enum Command {
     Sync {},
+    Pack {
+        id: String,
+        revision: i64,
+        pack: String,
+        offset: usize,
+    },
     Select {
         // A missing ID must never silently reset another device to Chat.
         #[serde(deserialize_with = "Option::deserialize")]
@@ -661,6 +667,25 @@ impl Store {
         let mut views = self.ui_device_views(&peer)?;
         match command {
             Command::Sync {} | Command::ActivateApp { .. } => (),
+            Command::Pack {
+                id,
+                revision,
+                pack,
+                offset,
+            } => {
+                let view = find(&views, &id)?;
+                ensure!(
+                    approved(view)
+                        && view["revision"] == revision
+                        && bot_ui::app_pack_hash(view) == Some(pack.as_str()),
+                    Denied::BotUnavailable
+                );
+                let replica = (!self.ui_authority(&peer)?.ok_or(Denied::BotUnavailable)?)
+                    .then_some(peer.as_str());
+                return Ok(serde_json::to_value(
+                    self.read_app_pack(view, replica, offset)?,
+                )?);
+            }
             Command::Invoke(action) => {
                 let view = find(&views, &action.id)?;
                 ensure!(approved(view), Denied::BotUnavailable);

@@ -1,3 +1,4 @@
+import { shareText } from './shareSelection';
 import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActionSheetIOS, Alert, DeviceEventEmitter, findNodeHandle, ScrollView, StyleSheet, Text, View, type TextInput } from 'react-native';
 import { linkHost } from '../../../mobile/botBlock';
@@ -63,7 +64,7 @@ function Panel({ bot, title, sheetKey }: Props & { title: string; sheetKey: stri
   if (sheet) return <ComposeSheet close={close} animate={false} closing={false} onClosed={() => {}}>
     <PanelHeader title={sheet.label} disabled={pending} close={close} closeRef={cancel}/>
     <ScrollView style={s.fill} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingTop: 6 }}>
-      <BotBlocks key={sheetKey} blocks={sheet.blocks} seenCursor={kit.seenCursor} onAction={kit.invoke} disabled={disabled} pending={pending}
+      <BotBlocks onShare={shareText} key={sheetKey} blocks={sheet.blocks} packs={kit.packs} seenCursor={kit.seenCursor} onAction={kit.invoke} disabled={disabled} pending={pending}
         onLink={href => {
           const host = linkHost(href);
           if (host) openLink({ text: href, href, host, destination: href });

@@ -1,3 +1,4 @@
 **Unsigned beta installer.** Windows may warn about an unknown publisher. A checksum from this same download location does not authenticate the publisher. The in-app updater requires Pepper's signed manifest and verifies the installer digest.
 
-- Paste a public product or article link to see its title and, when available, a photo. Tap the preview to open the full link you shared.
+- Apps in chats can now show interactive controls and searchable collections. You can search downloaded items as you type, even when your connection drops.
+- Developers can use the Python SDK to build native views and supply their own catalogs and illustrations.

@@ -1,4 +1,4 @@
-import { randomUUID } from 'expo-crypto';
+import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { openDatabaseSync } from 'expo-sqlite';
 
@@ -9,6 +9,7 @@ import { isGroupId, mineReactions, peerId, reactionLimit, withReaction } from '.
 import { movePinnedBefore } from './pins';
 import { staticLocationBody } from './location';
 import { cachedAppOnly } from './botUiSession';
+import type { AppPackStore } from './appPackCache';
 import { botSendError, canSendBotPhoto, canSendBotVoice, editableBotVersion } from './bots';
 import { trimMentions, validMentions } from './mentions';
 import { validDisplayName } from './pairing';
@@ -78,6 +79,16 @@ db.execSync(`
   ) WITHOUT ROWID;
   CREATE TRIGGER IF NOT EXISTS discard_bot_ui AFTER DELETE ON device BEGIN
     DELETE FROM bot_ui;
+  END;
+  CREATE TABLE IF NOT EXISTS app_pack_parts (
+    peer TEXT NOT NULL, scope TEXT NOT NULL, part INTEGER NOT NULL, value TEXT NOT NULL,
+    UNIQUE(peer,scope,part)
+  );
+  CREATE TRIGGER IF NOT EXISTS discard_peer_packs AFTER DELETE ON bot_ui BEGIN
+    DELETE FROM app_pack_parts WHERE peer=OLD.peer;
+  END;
+  CREATE TRIGGER IF NOT EXISTS discard_app_packs AFTER DELETE ON device BEGIN
+    DELETE FROM app_pack_parts;
   END;
   CREATE TABLE IF NOT EXISTS photos (
     id TEXT PRIMARY KEY, version INTEGER NOT NULL, photo TEXT
@@ -486,12 +497,51 @@ function current() {
   return db.getFirstSync<Row>('SELECT * FROM device');
 }
 
+// Keep rows well below Android's cursor window. The raw, pinned JSON is
+// revalidated on every cold read. Never fetch all packs on mailbox startup.
+function appPackStore(key: string | null): AppPackStore {
+  return {
+    digest: text => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, text),
+    read(peer, scope) {
+      const parts = db.getAllSync<{ value: string }>(
+        `SELECT value FROM app_pack_parts WHERE peer=? AND scope=?
+          AND EXISTS(SELECT 1 FROM device WHERE key=?) ORDER BY part LIMIT 34`, peer, scope, key);
+      return parts.length ? parts.map(row => row.value).join('') : undefined;
+    },
+    write(peer, scope, text) {
+      db.withTransactionSync(() => {
+        if (!db.getFirstSync('SELECT 1 FROM device WHERE key=?', key)) return;
+        db.runSync('DELETE FROM app_pack_parts WHERE peer=? AND scope=?', peer, scope);
+        for (let start = 0, part = 0; start < text.length; part++) {
+          let end = Math.min(start + 131072, text.length);
+          if (end < text.length && /[\udc00-\udfff]/.test(text[end])) end--;
+          db.runSync('INSERT INTO app_pack_parts(peer,scope,part,value) VALUES (?,?,?,?)',
+            peer, scope, part, text.slice(start, end));
+          start = end;
+        }
+        // A maximum of eight complete packs (at most 32 MiB of source).
+        db.runSync(`DELETE FROM app_pack_parts WHERE scope NOT IN (
+          SELECT scope FROM app_pack_parts GROUP BY scope ORDER BY MAX(rowid) DESC LIMIT 8)`);
+      });
+    },
+    retain(peer, keys) {
+      const rows = db.getAllSync<{ scope: string }>(
+        'SELECT DISTINCT scope FROM app_pack_parts WHERE peer=? AND EXISTS(SELECT 1 FROM device WHERE key=?)', peer, key);
+      for (const { scope } of rows) if (!keys.has(scope)) {
+        db.runSync('DELETE FROM app_pack_parts WHERE peer=? AND scope=? AND EXISTS(SELECT 1 FROM device WHERE key=?)',
+          peer, scope, key);
+      }
+    },
+  };
+}
+
 // Guard every write with the pairing key. A late response cannot recreate
 // cleared state, even if the same user has already paired the device again.
 export function botUIStore(device: Device) {
   const row = current();
   const key = row && row.url === device.url && JSON.parse(row.account).id === device.account.id ? row.key : null;
   return {
+    packs: appPackStore(key),
     read() {
       const entries = db.getAllSync<{ peer: string; value: string }>(
         'SELECT peer,value FROM bot_ui WHERE EXISTS(SELECT 1 FROM device WHERE key=?)', key);
@@ -501,7 +551,7 @@ export function botUIStore(device: Device) {
       if (value === undefined) {
         db.runSync('DELETE FROM bot_ui WHERE peer=? AND EXISTS(SELECT 1 FROM device WHERE key=?)', peer, key);
       } else {
-        db.runSync('INSERT OR REPLACE INTO bot_ui(peer,value) SELECT ?,? FROM device WHERE key=?', peer, value, key);
+        db.runSync('INSERT INTO bot_ui(peer,value) SELECT ?,? FROM device WHERE key=? ON CONFLICT(peer) DO UPDATE SET value=excluded.value', peer, value, key);
       }
     },
   };
@@ -541,7 +591,7 @@ export async function restoreForReply(): Promise<Device | null> {
 }
 
 export async function remember(device: Device, initialPhoto?: string) {
-  const key = 'passkey-account-' + randomUUID();
+  const key = 'passkey-account-' + Crypto.randomUUID();
   await SecureStore.setItemAsync(key, device.token, {
     keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
   });
@@ -1677,7 +1727,7 @@ export function checkMediaRecipient(device: Device, captured: Person) {
 }
 
 export function enqueue(device: Device, peer: string, text: string, replyTo?: MessageRef, media?: ChatImage | ChatAttachment,
-  mentions?: readonly Mention[], id: string = randomUUID(), locationStartUntil?: number,
+  mentions?: readonly Mention[], id: string = Crypto.randomUUID(), locationStartUntil?: number,
   prepared?: Pick<import('./links/composerPreview').PreparedPreview, 'pending' | 'page'>) {
   if (peer === device.account.id && !current()?.canSaveMessages) throw new Error('Update your node to use Saved Messages.');
   let accessRevision: string | undefined;
@@ -1860,7 +1910,7 @@ function insertPhotos(device: Device, peer: string, text: string, replyTo: Messa
   if (photos.length > 1 && !isGroupId(peer) && directContact(peer)?.bot) {
     throw new Error('Send one photo at a time to a bot.');
   }
-  const ids = albumIds(photos, randomUUID);
+  const ids = albumIds(photos, Crypto.randomUUID);
   return photos.map((photo, i) => enqueue(device, peer, i ? '' : text, i ? undefined : replyTo, photo, i ? undefined : mentions, ids?.[i]));
 }
 
@@ -2760,7 +2810,7 @@ export function queueReaction(device: Device, peer: string, message: Message, em
     const selected = !mine.includes(symbol);
     if (selected && mine.length >= reactionLimit) return false;
     db.runSync('INSERT INTO pending_reaction_changes(sender,id,peer,emoji,selected,caption,requestId) VALUES (?,?,?,?,?,?,?)',
-      sender, key, peer, symbol, Number(selected), Number(!!scope), randomUUID());
+      sender, key, peer, symbol, Number(selected), Number(!!scope), Crypto.randomUUID());
     return true;
   }
   if (mine.length > 1 || (row.reactionChanges && row.reactionChanges !== '[]')) {

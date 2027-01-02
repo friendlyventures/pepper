@@ -343,3 +343,17 @@
 @media (prefers-reduced-motion: no-preference) {
   .bot-page:has(+ .bot-entry) .bb-tile:enabled:active { transform: scale(.97); }
 }
+
+.bb-flow { display: flex; flex-wrap: wrap; align-items: stretch; min-width: 0; }
+.bb-flow.bb-flow-column { flex-flow: column nowrap; }
+.bb-flow > * { min-width: 0; max-width: 100%; }
+.bb-flow.bb-flow-row > * { flex: 1 1 100px; }
+.bot-blocks textarea.bb-input { resize: vertical; height: auto; min-height: 3em; }
+@media (prefers-reduced-motion: no-preference) {
+  .bb-flow.bb-fade { animation: bb-appear 180ms ease-out; --bb-rise: 0px; }
+  .bb-flow.bb-rise { animation: bb-appear 180ms ease-out; --bb-rise: 10px; }
+}
+@keyframes bb-appear {
+  from { opacity: 0; transform: translateY(var(--bb-rise, 0)); }
+  to { opacity: 1; transform: none; }
+}

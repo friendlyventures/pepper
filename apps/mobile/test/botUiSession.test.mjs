@@ -7,7 +7,7 @@ import { inboxContentAt, listChats } from '../groups.ts';
 import { botTimeline } from '../botPlacement.ts';
 
 const hook = registerHooks({ resolve(name, context, next) {
-  return next(name === './botBlock' || name === './tileMoves' ? name + '.ts' : name, context);
+  return next(name.startsWith('./') && !name.endsWith('.ts') ? name + '.ts' : name, context);
 } });
 const { cachedAppOnly, createBotUI } = await import('../botUiSession.ts');
 hook.deregister();
@@ -1008,10 +1008,10 @@ test('an accepted action raises a shared tab on a paired device without a messag
   assert.deepEqual(cold.writes, []);
 });
 
-const find = { type: 'quickAdd', id: 'find', actionId: 'add', field: 'items', placeholder: 'Add',
+const find = { type: 'quickAdd', collection: { moves: true, secondaryCaption: 'Recently used' }, id: 'find', actionId: 'add', field: 'items', placeholder: 'Add',
   allowCustom: true, options: [], recent: [] };
-const moveButton = (label, style, suffix = label) => ({ type: 'button', label, style, tile: { icon: label },
-  actionId: 'move.v1.' + (style === 'primary' ? 'secondary.' : 'primary.') + suffix });
+const moveButton = (label, style, suffix = label) => ({ type: 'button', label, style,
+  tile: { icon: label, move: style === 'primary' ? 'secondary' : 'primary' }, actionId: 'tap.' + suffix });
 const first = moveButton('One', 'primary'), second = moveButton('Two', 'primary'), third = moveButton('Three', 'secondary');
 const lane = (...blocks) => ({ type: 'grid', blocks });
 const caption = { type: 'text', text: 'Past', style: 'caption' };
@@ -1098,14 +1098,14 @@ test('rejection feedback and missing worker repaint both retire the preview', as
   phone.focus();
   t.mock.timers.enable({ apis: ['setTimeout'] });
   await tap(phone, first);
-  assert.deepEqual(layout(phone), [['secondary:One*']]);
+  assert.deepEqual(layout(phone), ['Recently used', ['secondary:One*']]);
   page.views[0].feedback = { requestId, kind: 'error', text: 'No' };
   await phone.wake(++page.revision);
   assert.deepEqual(layout(phone), [['primary:One']]);
   delete page.views[0].feedback;
   await tap(phone, first);
   await setImmediate();
-  assert.deepEqual(layout(phone), [['secondary:One*']]);
+  assert.deepEqual(layout(phone), ['Recently used', ['secondary:One*']]);
   t.mock.timers.tick(10_001);
   assert.deepEqual(layout(phone), [['primary:One']]);
   assert.match(phone.app().error, /confirm/);
@@ -1127,8 +1127,8 @@ test('a replacement grant or changed tile never inherits a queued action', async
 });
 
 test('legacy, mixed, confirmation and unrecognized tile actions retain ordinary locking', async () => {
-  for (const button of [{ ...first, actionId: 'buy.42' }, { ...first, confirm: 'Sure?' },
-    { ...first, actionId: 'move.v2.secondary.one' }, { ...first, actionId: 'move.v1.primary.one' }]) {
+  for (const button of [{ ...first, tile: {} }, { ...first, confirm: 'Sure?' },
+    { ...first, tile: { move: 'primary' } }, { ...first, tile: { checked: false } }]) {
     const page = board(1, lane(button));
     const ack = Promise.withResolvers();
     const phone = client('p', c => c.action === 'invoke' ? ack.promise : page);

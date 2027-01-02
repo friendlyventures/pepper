@@ -1204,3 +1204,176 @@ async fn forwarded_app_interaction_waits_for_acceptance_and_stays_local() -> Res
     received??;
     Ok(())
 }
+
+#[test]
+fn app_pack_transfer_follows_approved_view_and_membership() -> Result<()> {
+    use crate::store::bot_ui::packs::{CHUNK, Frame, LIMIT};
+    let root = tempfile::tempdir()?;
+    let mut host = Store::open(&root.path().join("creator"), Some("Creator"))?;
+    let mut member = Store::open(&root.path().join("other"), Some("Member"))?;
+    let (_hub, session) = test_group_bot(&mut host, root.path())?;
+    let bot = session.id;
+    pair(&host, &member)?;
+    let creator = host.account.id;
+    let actor = member.account.id;
+    let g = &host.create_group(Some("Routes"), &[actor])?;
+    join(&mut host, &mut member, g)?;
+    host.confirm_group_bot(g, bot, Uuid::new_v4())?;
+    let (grant, _) = host.posting_seat(g, bot)?.unwrap();
+    let dest = host.set_group_posting(g, bot, grant, true, None)?.unwrap();
+    transfer(&host, &member, g)?;
+    let mut bytes = br#"{"version":1,"rows":[{"id":"north","label":"North"}]}"#.to_vec();
+    bytes.resize(CHUNK + 5, b' ');
+    let hash = |data: &[u8]| {
+        digest(data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    let pack = hash(&bytes);
+    let tab = json!({"surface":"tab","title":"Routes","fallback":"Routes","id":"routes",
+        "blocks":[{"type":"quickAdd","id":"find","field":"routes","actionId":"add","allowCustom":true,
+            "placeholder":"Search","options":[],"recent":[],"collection":{"pack":pack}}]});
+    assert!(crate::store::bot_ui::valid_ui_view(&tab));
+    assert!(
+        host.publish_ui(&session, &"a".repeat(64), &dest, &tab, false)
+            .is_err()
+    );
+    let frame = |offset: usize| Frame {
+        target: dest.clone(),
+        pack: pack.clone(),
+        size: bytes.len(),
+        offset,
+        data: STANDARD.encode(&bytes[offset..(offset + 32768).min(bytes.len())]),
+    };
+    for bad in [
+        frame(32768),
+        Frame {
+            size: LIMIT + 1,
+            ..frame(0)
+        },
+        Frame {
+            data: "AA==".into(),
+            ..frame(0)
+        },
+        Frame {
+            size: 2,
+            data: STANDARD.encode(b"{}"),
+            ..frame(0)
+        },
+        Frame {
+            size: 2,
+            pack: hash(b"{}"),
+            data: STANDARD.encode(b"{}"),
+            ..frame(0)
+        },
+        Frame {
+            target: "unknown".into(),
+            ..frame(0)
+        },
+    ] {
+        assert!(host.upload_pack(&session, None, bad).is_err());
+    }
+    let (start, _) = host.upload_pack(&session, None, frame(0))?;
+    assert!(host.upload_pack(&session, start, frame(65536)).is_err());
+    let mut state = None;
+    for offset in (0..bytes.len()).step_by(32768) {
+        let (next, ack) = host.upload_pack(&session, state, frame(offset))?;
+        assert_eq!(
+            ack,
+            json!({"type":"pack","target":dest,"pack":pack,"offset":(offset+32768).min(bytes.len())})
+        );
+        state = next;
+    }
+    assert!(state.is_none());
+    assert_eq!(
+        host.upload_pack(&session, None, frame(0))?.1["offset"],
+        bytes.len()
+    );
+    let revision = host.publish_ui(&session, &"a".repeat(64), &dest, &tab, false)?;
+    // Staging several updates must evict unused uploads, never a pinned version.
+    let capacity = crate::store::bot_ui::packs::PER_BOT;
+    for n in 0..capacity {
+        let update = serde_json::to_vec(
+            &json!({"version":1,"rows":[{"id":"route","label":format!("Route {n}")}]}),
+        )?;
+        let candidate = Frame {
+            target: dest.clone(),
+            pack: hash(&update),
+            size: update.len(),
+            offset: 0,
+            data: STANDARD.encode(&update),
+        };
+        assert!(host.upload_pack(&session, None, candidate)?.0.is_none());
+    }
+    assert_eq!(
+        host.db
+            .query_row("SELECT count(*) FROM bot_app_packs", [], |r| r
+                .get::<_, u32>(0))?,
+        capacity
+    );
+    let id = host.ui_device_views(g)?[0]["id"].clone();
+    let device = host.test_device()?;
+    let remote = member.test_device()?;
+    let request = |offset: usize| json!({"action":"pack","peer":g,"id":id,"revision":revision,"pack":pack,"offset":offset});
+    let read = |s: &Store, token: &str, cmd| s.bot_ui_request(token, from_value(cmd)?);
+    assert!(read(&host, &device, request(0)).is_err());
+    transfer(&host, &member, g)?;
+    assert!(member.ui_replicas(g)?.is_empty());
+    let approve = |enabled: bool| {
+        host.bot_ui_request(
+            &device,
+            from_value(json!({"action":"approve","peer":g,"id":id,"enabled":enabled}))?,
+        )
+    };
+    approve(true)?;
+    let mut wrong = request(0);
+    wrong["revision"] = json!(revision + 1);
+    assert!(read(&host, &device, wrong).is_err());
+    let mut wrong = request(0);
+    wrong["pack"] = json!("a".repeat(64));
+    assert!(read(&host, &device, wrong).is_err());
+    assert!(read(&host, "bogus", request(0)).is_err());
+    assert!(read(&host, &device, request(1)).is_err());
+    assert!(read(&host, &device, request(CHUNK * 2)).is_err());
+    let mut legacy = to_value(member.group_summary(creator, &hello(g))?)?;
+    legacy["Progress"]
+        .as_object_mut()
+        .unwrap()
+        .remove("ui_packs");
+    let (fallback, _) = host.group_batch(g, actor, from_value(legacy)?)?;
+    assert!(!to_value(fallback)?.to_string().contains(&pack));
+    member.apply_group_batch(g, creator, exchange(&host, &member, g)?)?;
+    let first = exchange(&host, &member, g)?;
+    assert!(member.apply_group_batch(g, actor, first.clone()).is_err());
+    member.apply_group_batch(g, creator, first.clone())?;
+    assert!(read(&member, &remote, request(0)).is_err());
+    let mut bad = to_value(exchange(&host, &member, g)?)?;
+    bad["ui"]["Pack"]["chunk"]["data"] = json!(STANDARD.encode(b"xxxxx"));
+    assert!(
+        member
+            .apply_group_batch(g, creator, from_value(bad)?)
+            .is_err()
+    );
+    transfer(&host, &member, g)?;
+    for offset in [0, CHUNK] {
+        let local = read(&host, &device, request(offset))?;
+        assert_eq!(local, read(&member, &remote, request(offset))?);
+        assert_eq!(
+            local,
+            json!({"pack":pack,"offset":offset,"size":bytes.len(),"data":STANDARD.encode(&bytes[offset..(offset+CHUNK).min(bytes.len())])})
+        );
+    }
+    approve(false)?;
+    transfer(&host, &member, g)?;
+    member.apply_group_batch(g, creator, first)?;
+    assert!(read(&member, &remote, request(0)).is_err());
+    assert_eq!(
+        member
+            .db
+            .query_row("SELECT count(*) FROM group_app_packs", [], |r| r
+                .get::<_, i64>(0))?,
+        0
+    );
+    Ok(())
+}

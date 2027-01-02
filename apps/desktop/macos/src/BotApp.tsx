@@ -1,3 +1,4 @@
+import { shareText } from './shareSelection';
 import { QuickAdd } from '../../../mobile/screens/QuickAdd';
 import { notificationLabel } from '../../shared/chatMute';
 import { chatMuteMenu } from '../../../mobile/chatMuteMenu';
@@ -39,7 +40,7 @@ export function Surface({ bot, view }: Props & { view: BotView }) {
       <Glyph name="lock.fill" size={11} color={c.muted}/>
       <Text style={{ color: c.muted, fontSize: 12 }}>Only you</Text>
     </View>}
-    {view.approved && <BotBlocks key={bot.key(view)} blocks={view.blocks}
+    {view.approved && <BotBlocks onShare={shareText} key={bot.key(view)} blocks={view.blocks} packs={view.packs}
       editIcon={<Glyph name="pencil" color={c.muted} size={14}/>}
       onEdit={view.surface === 'tab' ? (label, edit, focus) => {
         restore.current = focus;

@@ -12,13 +12,13 @@ function tiles(block: BotBlock, style?: Lane): Button[] | undefined {
   if (block.type !== 'grid' || block.browse || !block.blocks.length) return;
   if (block.blocks.every((b): b is Button => b.type === 'button' && !!b.tile &&
       b.style === style && !b.disabled && !b.confirm &&
-      (style === 'primary' ? /^move\.v1\.secondary\..+/ : /^move\.v1\.primary\..+/).test(b.actionId))) {
+      b.tile.move === (style === 'primary' ? 'secondary' : 'primary'))) {
     return block.blocks;
   }
 }
 
 function board(blocks: BotBlock[]): Board | undefined {
-  if (blocks[0]?.type !== 'quickAdd') return;
+  if (blocks[0]?.type !== 'quickAdd' || !blocks[0].collection?.moves) return;
   const result: Board = { primary: { tiles: [] }, secondary: { tiles: [] }, shelves: [] };
   let caption: BotBlock | undefined;
   for (const b of blocks.slice(1)) {
@@ -52,7 +52,6 @@ function board(blocks: BotBlock[]): Board | undefined {
 }
 
 export function moveTile(blocks: BotBlock[], actionId: string) {
-  if (!actionId.startsWith('move.v1.')) return;
   const layout = board(blocks);
   if (!layout) return;
   for (const lane of [layout.primary, layout.secondary, ...layout.shelves]) {
@@ -66,7 +65,7 @@ export function moveTile(blocks: BotBlock[], actionId: string) {
 export function sameTile(a: Button, b?: Button) {
   // Decorative masks may be omitted on a bigger repaint.
   return b && a.actionId === b.actionId && a.style === b.style && a.label === b.label &&
-    a.tile?.detail === b.tile?.detail && a.tile?.checked === b.tile?.checked;
+    a.tile?.move === b.tile?.move && a.tile?.detail === b.tile?.detail && a.tile?.checked === b.tile?.checked;
 }
 
 // Local-only busy state. No wire flag can impersonate an in-flight move.
@@ -87,11 +86,18 @@ export function previewMoves(blocks: BotBlock[], moves: Button[]): BotBlock[] {
   const secondary = layout.secondary.tiles.filter(keep);
   for (const button of moves) {
     const checked = button.style === 'primary';
-    const tile = { ...button.tile, checked, edit: undefined };
+    const tile = { ...button.tile, checked, edit: undefined, move: undefined };
     const preview: Button = { ...button, tile, disabled: true, style: checked ? 'secondary' : 'primary' };
     pending.add(preview);
     if (checked) secondary.unshift(preview);
-    else primary.push(preview);
+    else {
+      // Insert after peers with the same order. This also works on
+      // successive previews while an earlier move is being confirmed.
+      const order = tile.order;
+      const at = order === undefined ? -1 : primary.findIndex(b => (b.tile?.order ?? Infinity) > order);
+      if (at < 0) primary.push(preview);
+      else primary.splice(at, 0, preview);
+    }
   }
   const result: BotBlock[] = [blocks[0]];
   function append(cells: Button[], caption?: BotBlock) {
@@ -102,9 +108,9 @@ export function previewMoves(blocks: BotBlock[], moves: Button[]): BotBlock[] {
   append(primary, layout.primary.caption);
   // A worker omits empty grids. Supply their opt-in caption on the very
   // first move, so confirmation doesn't shift the grid underneath a tap.
-  const recent = secondary[0]?.actionId.startsWith('move.v1.secondary.recent.');
-  append(secondary, layout.secondary.caption ?? (recent
-    ? { type: 'text', style: 'caption', text: 'Recently used' } : undefined));
+  const caption = blocks[0].type === 'quickAdd' && blocks[0].collection?.secondaryCaption;
+  append(secondary, layout.secondary.caption ?? (caption
+    ? { type: 'text', style: 'caption', text: caption } : undefined));
   for (const { section, tiles } of layout.shelves) {
     const cells = tiles.filter(keep);
     if (cells.length) result.push({ ...section, blocks: [{ type: 'grid', blocks: cells }] });

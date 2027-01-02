@@ -2,7 +2,10 @@
 //! projection. Only the authenticated member can act on it. Each direction
 //! uses the same signed roster head as history and the member's current grant.
 use super::*;
+#[path = "group_app_packs.rs"]
+mod app_packs;
 use crate::store::bot_ui::{Invoke, valid_ui_action, valid_ui_notice, valid_ui_view};
+pub(super) use app_packs::Request as PackRequest;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -17,6 +20,12 @@ pub(super) struct Projection {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) enum Page {
+    Pack {
+        member: Uuid,
+        base: Hash,
+        id: String,
+        chunk: crate::store::bot_ui::packs::Chunk,
+    },
     Snapshot {
         member: Uuid,
         base: Hash,
@@ -312,6 +321,8 @@ impl Store {
         tiles: bool,
         instances: bool,
         receipt: bool,
+        packs: bool,
+        pack: Option<PackRequest>,
     ) -> Result<Option<Page>> {
         let creator = key_creator(g)?;
         if creator == self.account.id {
@@ -322,6 +333,10 @@ impl Store {
             for mut view in self.ui_views(g, peer)? {
                 if !self.view_allowed(g, &view)? {
                     continue;
+                }
+                if !packs && crate::store::bot_ui::requires_controls(&view) {
+                    view["blocks"] = json!([{"type":"text","text":view["fallback"]}]);
+                    view.as_object_mut().ok_or(Denied::Invalid)?.remove("menu");
                 }
                 let activity = activity && version.is_some();
                 if !activity {
@@ -413,6 +428,9 @@ impl Store {
                     version,
                     views,
                 }));
+            }
+            if packs && let Some(request) = pack {
+                return self.ui_pack_page(&views, member, base, request).map(Some);
             }
         } else if creator == peer {
             self.db.execute(
@@ -620,6 +638,20 @@ impl Store {
                 changes.push((id, if notify { item.alert } else { revision }, notify));
             }
         }
+        // A remote creator is untrusted. Apply the same per-bot bound
+        // to all distinct pins before scheduling any downloads.
+        ensure!(!self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM group_ui_views WHERE group_id=? GROUP BY grant
+             HAVING count(DISTINCT json_extract(projection,'$.view.blocks[0].collection.pack'))>?)",
+            params![g, crate::store::bot_ui::packs::PER_BOT],
+            |r| r.get::<_, bool>(0)
+        )?);
+        self.db.execute(
+            "DELETE FROM group_app_packs AS p WHERE group_id=? AND NOT EXISTS(
+             SELECT 1 FROM group_ui_views v WHERE v.group_id=p.group_id AND v.grant=p.grant
+              AND json_extract(v.projection,'$.view.blocks[0].collection.pack')=p.pack)",
+            [g],
+        )?;
         // Drop obsolete callbacks (and their captured cursor) before a
         // reapproval can make a revoked placement look current again.
         self.db.execute(

@@ -43,10 +43,14 @@ export function BotTabs({ bot, selected, choose, chatUnread, kit, scope }: {
 }) {
   const { base, color, s } = useStyles();
   const { width, fontScale } = useWindowDimensions();
-  const compact = width < 360 || (width < 420 && fontScale > 1.15);
+  const compact = width < 360 || (width < 420 && fontScale > 1.15) ||
+    (bot.tabs.length > 1 && width < 470);
   // Constrain the button to the viewport left by Chat and the actions, so
   // the label ellipsizes instead of being cut off by the horizontal scroller.
-  const [tabWidth, setTabWidth] = useState(186);
+  const [stripWidth, setStripWidth] = useState(186);
+  // Fit complete tabs when there is room. Keep the strip scrollable at large font sizes.
+  const visible = Math.max(1, Math.min(bot.tabs.length, Math.floor(stripWidth / (94 * fontScale))));
+  const tabWidth = Math.min(186, Math.floor(stripWidth / visible));
   const choosing = kit.overlay === 'tabs';
   function dismiss() { kit.setOverlay(undefined); }
   const current = selected?.id ?? '';
@@ -81,7 +85,7 @@ export function BotTabs({ bot, selected, choose, chatUnread, kit, scope }: {
   return <View style={[s.strip, compact && s.compactStrip]}>
     {tab()}
     {!!bot.tabs.length && <ScrollView {...noScrollIndicators} horizontal ref={strip} style={{ flex: 1 }}
-      onLayout={e => setTabWidth(Math.min(186, e.nativeEvent.layout.width))}
+      onLayout={e => setStripWidth(e.nativeEvent.layout.width)}
       keyboardShouldPersistTaps="handled">{bot.tabs.map(tab)}</ScrollView>}
     {extras && <Pressable accessibilityLabel="All bot tabs" accessibilityRole="button"
       onPress={() => { Keyboard.dismiss(); kit.setOverlay('tabs'); }} style={base.action}>
@@ -142,7 +146,7 @@ type Content = { bot: BotConversation; view: BotView; scope: string; disabled?: 
 export function BotContent({ bot, view, scope, disabled, kit }: Content) {
   return <BotBlocks key={JSON.stringify([scope, view.botId, view.surface, view.id, view.private])}
     onEdit={kit?.edit} seenCursor={kit?.seenCursor}
-    blocks={view.blocks} pending={kit?.pending || bot.pending === view.id}
+    blocks={view.blocks} packs={view.packs} pending={kit?.pending || bot.pending === view.id}
     disabled={disabled || kit?.disabled || (!!bot.pending && bot.pending !== view.id)}
     onAction={kit?.invoke ?? ((action, fields) => bot.invoke(view, action, fields))} onLink={kit?.open ?? openBotLink} />;
 }

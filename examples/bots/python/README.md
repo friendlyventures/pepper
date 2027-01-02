@@ -1,4 +1,22 @@
-# Basket in Python
+# Pepper Apps in Python
+
+Use Python 3.11 or later. Run the offline examples from this directory with only the standard library.
+
+```sh
+python3 studio.py home
+python3 studio.py home-active
+python3 studio.py gear
+python3 studio.py gear-pack > kit.json
+python3 -m unittest test_pepper_ui
+```
+
+[studio.py](studio.py) builds an animated room dashboard and a two-camera gear collection with [pepper_ui.py](pepper_ui.py). The JSON fixtures live under [docs/bots/v1/fixtures](../../../docs/bots/v1/fixtures). Compare the saved states and test a new component before connecting a worker.
+
+For a live simulator of the room controls, install the dependencies below and configure a dedicated owner-only test bot as described under **Connect Basket**. Enable direct messages and owner alerts. Run `python3 bot.py --home "$HOME/scene.sqlite"` from this directory. This mode acknowledges other events without replying and controls no actual hardware. Keep the SQLite file in private storage outside source control. Use one worker per token.
+
+See the [SDK guide](https://docs.peppermessenger.com/bots/v1/examples.md#native-dashboard-in-python) for state handling, packing search data and publishing a view.
+
+## Chat example
 
 Basket gives short answers about a fictional grocery store. It uses the [Iroh Python binding](https://pypi.org/project/iroh/2.0.0/) directly. You only need Python 3.11 or newer on a platform with an Iroh wheel.
 

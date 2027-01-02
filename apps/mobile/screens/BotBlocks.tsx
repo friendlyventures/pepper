@@ -1,4 +1,6 @@
 import React from 'react';
+import { inputModes, type ShareText } from '../botLayout';
+import { AppShare, Panel, Drawing, Range, Intent } from './BotLayout';
 import { isMovingTile } from '../tileMoves';
 import { tileMaskUri } from '../tileMask';
 import { ActivityIndicator, DeviceEventEmitter, findNodeHandle, Image, NativeModules, Platform, Pressable, StyleSheet, Switch, Text, TextInput, type TextProps, type TextStyle, UIManager, useWindowDimensions, View } from 'react-native';
@@ -18,9 +20,10 @@ function Readable({ style, ...props }: TextProps) {
 }
 
 const EditGlyph = React.createContext<React.ReactNode>(null);
-export function BotBlocks({ editIcon, ...props }: BotBlocksProps & { editIcon?: React.ReactNode }) {
+export function BotBlocks({ editIcon, onShare, ...props }: BotBlocksProps & { onShare?: ShareText; editIcon?: React.ReactNode }) {
   const key = useBotFormKey(props.blocks);
-  return <EditGlyph.Provider value={editIcon}><Controls key={key} {...props} /></EditGlyph.Provider>;
+  const controls = <EditGlyph.Provider value={editIcon}><Controls key={key} {...props} /></EditGlyph.Provider>;
+  return onShare ? <AppShare.Provider value={onShare}>{controls}</AppShare.Provider> : controls;
 }
 
 function Controls(props: BotBlocksProps) {
@@ -67,11 +70,15 @@ function useFieldFocus() {
 
 function InputField({ block, form, c }: Context & { block: Extract<BotBlock, { type: 'input' }> }) {
   const { focused, props } = useFieldFocus();
-  return <TextInput {...props} editable={!form.blocked} accessibilityLabel={block.label + (block.required ? ', required' : '')}
+  const multiline = (block.lines ?? 1) > 1;
+  return <TextInput {...props} inputMode={inputModes[block.keyboard ?? 'text']} multiline={multiline}
+    numberOfLines={block.lines} textAlignVertical={multiline ? 'top' : undefined}
+    editable={!form.blocked} accessibilityLabel={block.label + (block.required ? ', required' : '')}
     value={form.values.get(block.id) ?? ''} onChangeText={v => form.set(block.id, v)}
-    onSubmitEditing={() => form.submitInput(block)}
+    onSubmitEditing={multiline ? undefined : () => form.submitInput(block)}
     placeholder={block.placeholder} placeholderTextColor={c.muted} autoCapitalize="none" autoCorrect={false}
-    style={[s.input, textCursor, { backgroundColor: c.background, borderColor: focused ? c.primary : c.line, color: c.text }]} />;
+    style={[s.input, textCursor, multiline && { height: (block.lines ?? 1) * 22 + 18 },
+      { backgroundColor: c.background, borderColor: focused ? c.primary : c.line, color: c.text }]} />;
 }
 
 function Block({ block, path, form, c, list, gridCaption }: Item & Context & { list?: boolean; gridCaption?: boolean }) {
@@ -80,6 +87,24 @@ function Block({ block, path, form, c, list, gridCaption }: Item & Context & { l
   switch (block.type) {
     // The tab host pins quick entry outside the scrolling block list.
     case 'quickAdd': return null;
+    case 'panel':
+      return <Panel block={block} c={c}>
+        {block.blocks.map((child, i) => <View key={itemKey(child, i)}
+          style={block.direction === 'row' ? { flexGrow: 1, flexBasis: 100, maxWidth: '100%' } :
+            block.direction === 'wrap' ? { maxWidth: '100%' } : undefined}>
+          <Block block={child} path={path + '.' + i} c={c} form={form} />
+        </View>)}
+      </Panel>;
+    case 'when':
+      return form.values.get(block.field) === block.equals
+        ? <View style={s.stack}>{block.blocks.map((child, i) =>
+          <Block key={itemKey(child, i)} block={child} path={path + '.' + i} c={c} form={form} />)}</View> : null;
+    case 'range':
+      return <Range block={block} form={form} c={c} />;
+    case 'drawing':
+      return <Drawing block={block} c={c} />;
+    case 'intent':
+      return <Intent key={JSON.stringify([block, form.blocked])} block={block} disabled={form.blocked} c={c} />;
     case 'article':
       return <Article block={block} path={path} form={form} c={c} />;
     case 'image':
@@ -143,7 +168,11 @@ function Block({ block, path, form, c, list, gridCaption }: Item & Context & { l
       </View>;
     case 'toggle':
       return <View style={s.axis}>
-        <Readable style={[body, s.shrink]}>{block.label}</Readable>
+        <Pressable accessible={false} focusable={false} disabled={form.blocked}
+          style={[{ flex: 1, minHeight: desktop ? 30 : 44, justifyContent: 'center' }, !form.blocked && s.hand]}
+          onPress={() => form.set(block.id, String(form.values.get(block.id) !== 'true'))}>
+          <Text accessible={false} style={body}>{block.label}</Text>
+        </Pressable>
         <Switch style={!form.blocked && s.hand} accessibilityLabel={block.label} disabled={form.blocked} value={form.values.get(block.id) === 'true'}
           onValueChange={v => form.set(block.id, String(v))} trackColor={{ true: c.primary }} />
       </View>;

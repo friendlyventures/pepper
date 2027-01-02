@@ -23,7 +23,7 @@ export function Surface({ bot, view }: Props & { view: BotView }) {
   const [error, setError] = useState('');
   return <>
     {view.private && <span className="bot-private"><LockKeyhole size={12}/>Only you</span>}
-    {view.approved && <BotBlocks key={bot.key(view)} blocks={view.blocks}
+    {view.approved && <BotBlocks key={bot.key(view)} blocks={view.blocks} packs={view.packs}
       onEdit={view.surface === 'tab' ? bot.kit.edit : undefined}
       seenCursor={view.surface === 'tab' ? bot.kit.seenCursor : undefined}
       onLink={url => { void openWebLink({ confirm: url }).catch(() => setError('Couldn’t open link.')); }}
@@ -109,7 +109,7 @@ export function AppMenu({ bot, toolbar }: Props & { toolbar?: boolean }) {
       {sheet ? <Sheet title={sheet.label} busy={pending} dismiss={kit.close}>
         <PanelHeader title={sheet.label} busy={pending} dismiss={kit.close}/>
         <div className="bot-sheet-body">
-          <BotBlocks key={sheetKey} blocks={sheet.blocks} seenCursor={kit.seenCursor} onAction={kit.invoke}
+          <BotBlocks key={sheetKey} blocks={sheet.blocks} packs={kit.packs} seenCursor={kit.seenCursor} onAction={kit.invoke}
             onLink={url => { void openWebLink({ confirm: url }).catch(() => setError('Couldn’t open link.')); }}
             pending={pending} disabled={kit.disabled}/>
         </div>

@@ -53,6 +53,7 @@ struct Options {
     group_typing: bool,
     ui: bool,
     apps: bool,
+    packs: bool,
     activity: bool,
     personal: bool,
     group: bool,
@@ -80,6 +81,7 @@ fn feedback<'de, D: serde::Deserializer<'de>>(
     deny_unknown_fields
 )]
 enum Request {
+    Pack(crate::store::bot_ui::packs::Frame),
     Auth {
         token: String,
         #[serde(default)]
@@ -382,6 +384,7 @@ pub(crate) async fn serve(
                 group_typing: capabilities.iter().any(|s| s == "typing.group.v1"),
                 ui,
                 apps,
+                packs: apps && capabilities.iter().any(|s| s == "ui.packs.v1"),
                 activity,
                 tiles: activity && capabilities.iter().any(|s| s == "ui.tiles.v1"),
                 instances: apps && capabilities.iter().any(|s| s == "ui.instances.v1"),
@@ -786,6 +789,9 @@ async fn run(
         capabilities.push("ui.v1");
         if options.apps {
             capabilities.push("ui.apps.v1");
+            if options.packs {
+                capabilities.push("ui.packs.v1");
+            }
             if options.instances {
                 capabilities.push("ui.instances.v1");
             }
@@ -858,6 +864,7 @@ async fn run(
         shared = group_apps(owner_db, session).await?;
         write(out, shared.clone()).await?;
     }
+    let mut pack_upload = None;
     let mut pending = next(hub, session, &mut cursor, &options, &addresses, out).await?;
     let mut upload = Upload::default();
     loop {
@@ -898,6 +905,27 @@ async fn run(
         match request {
             Request::Auth { .. } | Request::GroupApp { .. } => return Err(End::Invalid),
             Request::Ping {} => write(out, json!({"type":"pong"})).await?,
+            Request::Pack(frame) => {
+                if !options.packs || !upload.bytes.is_empty() {
+                    return Err(End::Forbidden);
+                }
+                let db = if frame.target.starts_with("cnp_") {
+                    addresses
+                        .iter()
+                        .find(|a| a.target == frame.target)
+                        .and_then(|a| hub.store(a.id))
+                        .ok_or(End::Forbidden)?
+                } else {
+                    owner_db.clone()
+                };
+                let lease = Arc::clone(session);
+                let (next, ack) = db
+                    .run(move |s| s.upload_pack(&lease, pack_upload, frame))
+                    .await
+                    .map_err(action_error)?;
+                pack_upload = next;
+                write(out, ack).await?;
+            }
             Request::Typing { event_id, active }
                 if pending.as_ref().is_some_and(|p| p.group_typing) =>
             {
@@ -1048,6 +1076,7 @@ async fn run(
                     let (request_id,result)=match command {
                         Request::Ui{request_id,target,view,notify,change_event_id}=>{
                             let result=if (!options.apps && crate::store::bot_ui::requires_apps(&view))
+                                 || (!options.packs && crate::store::bot_ui::app_pack_hash(&view).is_some())
                                  || (!options.activity && crate::store::bot_ui::requires_activity(&view))
                                  || (!options.instances && crate::store::bot_ui::requires_instances(&view))
                                  || (!options.tiles && crate::store::bot_ui::requires_tiles(&view)) {
@@ -1582,7 +1611,13 @@ mod tests {
                 owner,
                 &token,
                 true,
-                &["ui.v1", "ui.apps.v1", "ui.personal.v1", "ui.direct.v1"],
+                &[
+                    "ui.v1",
+                    "ui.apps.v1",
+                    "ui.packs.v1",
+                    "ui.personal.v1",
+                    "ui.direct.v1",
+                ],
             )
             .await?;
             let mut photo_ready = ready.clone();
@@ -1590,8 +1625,19 @@ mod tests {
                 json!("ownerPhotos"),
                 json!("ui.v1"),
                 json!("ui.apps.v1"),
+                json!("ui.packs.v1"),
             ]);
             assert_eq!(first.receive().await?, photo_ready);
+            let data = br#"{"version":1,"rows":[{"id":"north","label":"North"}]}"#;
+            let pack = crate::store::digest(data)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            first.send(&json!({"type":"pack","target":"owner","pack":pack,"size":data.len(),"offset":0,"data":STANDARD.encode(data)})).await?;
+            assert_eq!(
+                first.receive().await?,
+                json!({"type":"pack","target":"owner","pack":pack,"offset":data.len()})
+            );
             let (_, target) = db.run(move |s| s.personal_ui_account(bot)).await?.unwrap();
             let request = "a".repeat(64);
             first

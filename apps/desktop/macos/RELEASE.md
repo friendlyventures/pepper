@@ -2,6 +2,11 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.65 beta
+
+- Apps in chats can now show interactive controls and searchable collections. You can search downloaded items as you type, even when your connection drops.
+- Developers can use the Python SDK to build native views and supply their own catalogs and illustrations.
+
 ## Pepper 1.1.64 beta
 
 - Paste a public product or article link to see its title and, when available, a photo. Tap the preview to open the full link you shared.

@@ -28,10 +28,6 @@ packs 94 original Bushel masks, including AI-generated letter illustrations,
 in filename order in a ten-column grid of 120-pixel squares.
 The four-by-four sheet (`produce-extra.webp`) holds the 16 additional
 product drawings used in the interactive example.
-The optional grocery catalog in `apps/mobile/groceryCatalog.ts` uses those
-67 product and category illustrations plus 16 original Pepper silhouettes,
-all encoded as two-bit alpha runs. The letter illustrations are bundled
-separately in `apps/mobile/quickAddInitials.ts`.
 
 The reader captures (`reader-market.webp` and `reader-night.webp`) show
 Pepper with fictional feeds. The portraits and the earlier illustration

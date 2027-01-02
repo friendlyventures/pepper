@@ -4,9 +4,9 @@ This page tracks changes to the bot protocol. For any connection, use [`ready.ca
 
 ## January 2, 2027
 
-Use `quantity.v1.<stable-id>` as the `quickAdd` ID to offer [quantity choices](https://docs.peppermessenger.com/bots/v1/protocol.md#quick-quantity-choices) in search and after restoring a tile. Use `catalog.grocery.v1.<stable-id>` to include illustrated grocery suggestions too. Both use existing edit actions and require no new node capability. Older clients with `quickAdd` use the options and editor you supply. Keep a text fallback for clients without these controls.
+Apps can now compose [native panels, conditions, drawings and controls](https://docs.peppermessenger.com/bots/v1/protocol.md#native-controls-and-motion) and publish [versioned search data](https://docs.peppermessenger.com/bots/v1/protocol.md#app-data-packs) with `ui.packs.v1`.
 
-The [Python guide](https://docs.peppermessenger.com/bots/v1/examples.md#native-collections-in-python) shows how to compose native tabs with search, editable tiles and instant moves. Run the examples locally without a node or token.
+**Breaking change for collections.** Replace behavior encoded in IDs with `quickAdd.collection` settings and explicit `tile.move` destinations. Set `collection.quantity` to the editor field. Supply your own data pack for local search and illustrations. See the [Python examples](https://docs.peppermessenger.com/bots/v1/examples.md#native-dashboard-in-python).
 
 ## January 1, 2027
 

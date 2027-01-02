@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -118,7 +119,111 @@ def check(frame, expected, *required, **match):
         raise StopBot("Unexpected response.")
 
 
-async def next_event(inbox, send):
+class PackRejected(StopBot):
+    """A permanent upload failure. Inspect code before changing or retrying."""
+
+    def __init__(self, code):
+        self.code = code
+        super().__init__("Node rejected the pack. Check the content and target.")
+
+
+async def publish_pack(exchange, target, pack):
+    """Upload a validated pepper_ui.Pack over a negotiated ui.packs.v1 stream.
+
+    exchange(frame) writes one frame and awaits its receipt, buffering events
+    and handling account or group snapshots in the calling session.
+    """
+    size = len(pack.data)
+    offset = 0
+    while offset < size:
+        chunk = pack.data[offset:offset + 32768]
+        reply = await exchange({
+            "type": "pack", "target": target, "pack": pack.digest, "size": size,
+            "offset": offset, "data": base64.b64encode(chunk).decode("ascii"),
+        })
+        if reply.get("type") in ("error", "rejected"):
+            code = reply.get("code")
+            if code in ("busy", "unavailable"):
+                raise ConnectionError
+            if code == "unauthorized":
+                raise StopBot("Bot token rejected or revoked.")
+            raise PackRejected(code)
+        check(reply, "pack", target=target, pack=pack.digest)
+        offset += len(chunk)
+        received = reply.get("offset")
+        if type(received) is not int or received not in (offset, size):
+            raise StopBot("Unexpected pack offset.")
+        offset = received
+
+
+class AppSession:
+    """One authenticated app stream. Issue one command at a time.
+
+    Supports owner tabs and an already configured destination. Account and
+    group route snapshots require their own dispatch loop.
+    """
+
+    def __init__(self, conn, peer, token, capabilities):
+        self.conn, self.peer, self.token = conn, peer, token
+        self.capabilities = list(capabilities)
+        self.pending = None
+
+    async def __aenter__(self):
+        if self.conn.remote_id().to_bytes() != self.peer.to_bytes() or self.conn.alpn() != ALPN:
+            raise StopBot("Unexpected node or protocol.")
+        async with asyncio.timeout(10):
+            self.stream = await self.conn.open_bi()
+            self.send, self.inbox = self.stream.send(), frames(self.stream.recv())
+            await self.send.write_all(encode(type="auth", token=self.token,
+                                             capabilities=self.capabilities))
+            ready = await anext(self.inbox)
+            check(ready, "ready", "botId")
+            self.bot_id = ready["botId"]
+            caps = ready.get("capabilities")
+            if not isinstance(caps, list) or not set(self.capabilities + ["ack"]).issubset(caps):
+                raise StopBot("Node lacks required app capabilities.")
+        return self
+
+    async def __aexit__(self, *exc):
+        await self.inbox.aclose()
+
+    async def exchange(self, frame):
+        async with asyncio.timeout(20):
+            await self.send.write_all(encode(**frame))
+            while True:
+                reply = await anext(self.inbox)
+                if reply.get("type") == "pong":
+                    continue
+                if reply.get("type") != "event":
+                    return reply
+                if self.pending is not None:
+                    raise StopBot("Unexpected second event.")
+                self.pending = reply
+
+    async def next_event(self):
+        if self.pending is None:
+            event = await next_event(self.inbox, self.send, app=True)
+        else:
+            event, self.pending = self.pending, None
+        check(event, "event", "eventId", "kind")
+        return event
+
+    async def publish(self, target, view, request_id):
+        """Return the accepted revision. Replay identical requests on reconnect."""
+        reply = await self.exchange({"type": "ui", "target": target, "notify": False,
+                                     "requestId": request_id, "view": view})
+        check(reply, "published", requestId=request_id)
+        revision = reply.get("revision")
+        if type(revision) is not int or revision < 1:
+            raise StopBot("Expected a view revision.")
+        return revision
+
+    async def ack(self, event_id):
+        reply = await self.exchange({"type": "ack", "eventId": event_id})
+        check(reply, "acked", eventId=event_id)
+
+
+async def next_event(inbox, send, *, app=False):
     while True:
         # Leave the read in flight when a heartbeat is due. An event can race
         # the ping, so its pong may also arrive before a reply confirmation.
@@ -134,6 +239,8 @@ async def next_event(inbox, send):
                 read.cancel()
                 await asyncio.gather(read, return_exceptions=True)
         if event.get("type") != "pong":
+            if app:
+                return event
             check(event, "event", "eventId", "chatId", "senderId", "messageId", "kind")
             if event["kind"] != "reaction":
                 check(event, "event", "text")
@@ -234,6 +341,7 @@ async def main():
     mode.add_argument("--post", action="store_true", help="Send one demo group update and exit")
     mode.add_argument("--group-only", action="store_true", help="Reply only in the configured group")
     mode.add_argument("--reactions", action="store_true", help="Also acknowledge reaction feedback")
+    mode.add_argument("--home", metavar="DATABASE", help="Run the dedicated owner dashboard demo")
     args = parser.parse_args()
     destination = None
     if args.post or args.group_only:
@@ -252,9 +360,19 @@ async def main():
                 conn = await connect(endpoint, peer, urls)
                 started = asyncio.get_running_loop().time()
                 try:
-                    await session(conn, peer, token, destination if args.post else None,
-                                  group_only=destination if args.group_only else None,
-                                  reactions=args.reactions)
+                    if args.home is not None:
+                        from contextlib import closing
+                        import sqlite3
+                        from studio import run_home
+                        if not args.home or args.home == ":memory:":
+                            raise StopBot("Choose a persistent SQLite file.")
+                        async with AppSession(conn, peer, token, ["ui.v1", "ui.apps.v1"]) as app:
+                            with closing(sqlite3.connect(args.home)) as db:
+                                await run_home(app, db)
+                    else:
+                        await session(conn, peer, token, destination if args.post else None,
+                                      group_only=destination if args.group_only else None,
+                                      reactions=args.reactions)
                     print("Group update committed.")
                     return
                 finally:

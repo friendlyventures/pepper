@@ -1,0 +1,66 @@
+{
+  "surface": "tab",
+  "id": "gear",
+  "title": "Camera kit",
+  "fallback": "2 Sony cameras to pack",
+  "blocks": [
+    {
+      "type": "quickAdd",
+      "id": "kit",
+      "actionId": "add",
+      "field": "equipment",
+      "placeholder": "Find gear",
+      "allowCustom": true,
+      "options": [
+        {
+          "label": "Sony cameras",
+          "aliases": [
+            "cameras"
+          ]
+        },
+        {
+          "label": "Tripod"
+        }
+      ],
+      "recent": [],
+      "collection": {
+        "pack": "6bdbfcc3472ecb2f8716fae71e8ce2172e60069919cda03c98e322073c2b2bf8",
+        "quantity": "bodies",
+        "moves": true,
+        "secondaryCaption": "Packed"
+      }
+    },
+    {
+      "type": "text",
+      "style": "caption",
+      "text": "To pack"
+    },
+    {
+      "type": "grid",
+      "blocks": [
+        {
+          "type": "button",
+          "label": "Sony cameras",
+          "actionId": "pack",
+          "tile": {
+            "move": "secondary",
+            "icon": "📷",
+            "detail": "2",
+            "checked": false,
+            "edit": {
+              "actionId": "resize",
+              "prompt": {
+                "field": "bodies",
+                "title": "Sony cameras",
+                "label": "Number of bodies",
+                "value": "2",
+                "submit": "Save"
+              }
+            }
+          },
+          "style": "primary"
+        }
+      ]
+    }
+  ]
+}

@@ -2,6 +2,7 @@ import type { Person } from './model';
 import type { BotCommand, BotConversation, BotFeedback, BotPreference, BotUI, BotView } from './botUi';
 import { isBotBlocks, isBotFeedback, isBotMenu } from './botBlock';
 import { moveTile, previewMoves, sameTile } from './tileMoves';
+import { createAppPackCache, packPin, type AppPackStore } from './appPackCache';
 
 type Move = {
   key: string; source: BotView; button: NonNullable<ReturnType<typeof moveTile>>;
@@ -32,6 +33,7 @@ type Peer = Local & {
   localTab?: string;
   /** First live read may replace a higher cached cursor after a node restore. */
   synced?: boolean;
+  packKeys?: Set<string>;
   fresh: boolean;
   seen: Map<string, number>;
   pending?: string;
@@ -46,7 +48,7 @@ type Peer = Local & {
 type Options = {
   account: string;
   directory: Person[];
-  store: { read(): Map<string, string>; save(peer: string, value?: string): void };
+  store: { read(): Map<string, string>; save(peer: string, value?: string): void; packs?: AppPackStore };
   request(command: BotCommand): Promise<unknown>;
   uuid(): string;
   publish(value: BotUI): void;
@@ -103,6 +105,7 @@ function snapshot(value: unknown, feedback?: Map<string, BotFeedback>): Snapshot
     ids.add(v.id);
     // Never expose an acknowledgement to persisted state or another window.
     const { feedback: receipt, menu, ...view } = v as BotView & { feedback?: unknown };
+    delete view.packs;
     if (feedback && isBotFeedback(receipt)) feedback.set(v.id, receipt);
     // A newer control unsupported on this installation is never actionable.
     const supported = isBotBlocks(v.blocks, v.cursor) && (v.surface === 'tab' || v.blocks[0]?.type !== 'quickAdd');
@@ -244,16 +247,49 @@ function valid(peer: Peer, view: BotView, admin = false) {
 // One instance per authenticated mailbox. The only replayable writes are
 // user preferences and visibility receipts. Never persist drafts or form data.
 export function createBotUI(options: Options) {
+  const packs = options.store.packs && createAppPackCache(options.store.packs, options.request);
   const peers = new Map<string, Peer>();
   const focused = new Map<string, object>();
   let revision: number | undefined;
   let busy = false;
   const live = (p: Peer) => options.current() && peers.get(p.id) === p;
 
+  function retainPacks(p: Peer) {
+    if (!packs) return;
+    const keys = new Set<string>();
+    for (const view of p.page?.views ?? []) {
+      const pin = packPin(p.id, p.accessRevision, view);
+      if (pin) keys.add(pin.key);
+    }
+    if (!p.packKeys || keys.size !== p.packKeys.size || [...keys].some(key => !p.packKeys!.has(key))) {
+      packs.retain(p.id, keys);
+      p.packKeys = keys;
+    }
+  }
+
+  function loadPack(p: Peer, view?: BotView) {
+    if (!packs || !view || !live(p) || !focused.has(p.id)) return;
+    const pin = packPin(p.id, p.accessRevision, view);
+    if (!pin) return;
+    // View revisions can change during a fetch. Each chunk uses the latest
+    // revision, but only for exactly the same approved scope and content.
+    packs.ensure({
+      ...pin,
+      revision: p.page?.revision ?? 0,
+      view: () => live(p) && focused.has(p.id) && !p.page?.views.some(v => v.appOnly && v.id !== view.id)
+        ? p.page?.views.find(v => v.id === view.id && v.viewId === view.viewId &&
+          packPin(p.id, p.accessRevision, v)?.key === pin.key) : undefined,
+      online: () => p.fresh && options.active(),
+      ready: () => publish(p),
+    });
+  }
+
   function focus(id: string) {
     const owner = {};
     peers.get(id)?.receipts.clear();
     focused.set(id, owner);
+    const peer = peers.get(id);
+    if (peer?.packKeys?.size) publish(peer);
     return () => {
       if (focused.get(id) !== owner) return;
       focused.delete(id);
@@ -274,6 +310,10 @@ export function createBotUI(options: Options) {
     const results = new Map<string, BotConversation>();
     for (const p of peers.values()) results.set(p.id, p.result ??= conversation(p));
     options.publish({ focus, forPeer: id => results.get(id) });
+    for (const id of focused.keys()) {
+      const p = peers.get(id);
+      if (p && (!changed || changed === p)) loadPack(p, p.result?.selected);
+    }
   }
 
   function save(p: Peer) {
@@ -291,6 +331,7 @@ export function createBotUI(options: Options) {
       if (!allowed.has(id)) {
         dropMoves(peers.get(id)!);
         peers.delete(id);
+        packs?.retain(id, new Set());
         options.store.save(id);
         changed = true;
       }
@@ -320,6 +361,7 @@ export function createBotUI(options: Options) {
         if (p.page?.views.length !== size || local.accessRevision !== accessRevision) save(p);
       }
       peers.set(id, p);
+      retainPacks(p);
       changed = true;
     }
     if (cached) for (const id of cached.keys()) if (!allowed.has(id)) options.store.save(id);
@@ -332,7 +374,9 @@ export function createBotUI(options: Options) {
       const alert = p.edits.find(e => e.action === 'alerts' && e.id === v.id);
       const key = p.moves.length && inputKey(v);
       const moves = key ? p.moves.filter(m => m.key === key).map(m => m.button) : [];
-      return { ...v, blocks: previewMoves(v.blocks, moves), alerts: alert?.action === 'alerts' ? alert.enabled : v.alerts,
+      const pin = packPin(p.id, p.accessRevision, v);
+      const data = pin && focused.has(p.id) && packs?.lookup(pin);
+      return { ...v, ...(data && { packs: data }), blocks: previewMoves(v.blocks, moves), alerts: alert?.action === 'alerts' ? alert.enabled : v.alerts,
         open: p.open?.id === v.id && p.open.revision === v.revision };
     });
     const appOnly = views.find(v => v.appOnly);
@@ -360,6 +404,7 @@ export function createBotUI(options: Options) {
         return visit.owner === focused.get(p.id) && options.active() && visit.until > Date.now();
       } } : undefined,
       pending: p.submittingMove ? undefined : p.pending, loading: !p.fresh, error: p.error,
+      loadPack: view => loadPack(p, view),
       select(tab, local) {
         if (!live(p) || !p.page || p.page.views.some(v => v.appOnly) ||
             (tab && (tab.surface !== 'tab' || !valid(p, tab)))) return;
@@ -585,6 +630,7 @@ export function createBotUI(options: Options) {
       }
     }
     restrict(p, page);
+    retainPacks(p);
     const app = page.views.find(v => v.appOnly);
     if (p.receipts.size) {
       const active = options.active() && focused.has(p.id);
@@ -775,6 +821,7 @@ export function createBotUI(options: Options) {
           const status = (error as { status?: number })?.status;
           if (status === 401 || status === 403 || status === 404) {
             p.page = undefined;
+            retainPacks(p);
             p.drafts.clear();
             p.additions = [];
             p.receipts.clear();
@@ -807,6 +854,7 @@ export function createBotUI(options: Options) {
       if (revision !== undefined && count(version) && version < revision) {
         for (const p of peers.values()) {
           options.store.save(p.id);
+          packs?.retain(p.id, new Set());
           dropMoves(p);
         }
         peers.clear();
@@ -814,6 +862,10 @@ export function createBotUI(options: Options) {
       }
       revision = count(version) ? version : undefined;
       updateDirectory(revision === undefined ? [] : directory);
+      for (const id of focused.keys()) {
+        const p = peers.get(id);
+        if (p?.fresh && p.page?.revision === revision) loadPack(p, p.result?.selected);
+      }
       void drain();
     },
   };

@@ -159,8 +159,294 @@
     },
     "readOnlyTree": {
       "type": "object",
-      "not": {"properties": {"type": {"enum": ["button", "input", "toggle", "choice", "segments"]}}},
+      "not": {"properties": {"type": {"enum": ["button", "input", "toggle", "choice", "segments", "intent", "range"]}}},
       "properties": {"blocks": {"type": "array", "items": {"$ref": "#/$defs/readOnlyTree"}}}
+    },
+    "packDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "packKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "not": {
+        "enum": [
+          "__proto__",
+          "prototype",
+          "constructor"
+        ]
+      }
+    },
+    "packTerm": {
+      "type": "string",
+      "pattern": "^(?!\\s)(?!.*[\\u0000-\\u001f\\u007f-\\u009f])(?!.*\\s$).+$",
+      "maxLength": 96
+    },
+    "packRow": {
+      "type": "object",
+      "required": [
+        "id",
+        "label"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/packKey"
+        },
+        "label": {
+          "$ref": "#/$defs/packTerm"
+        },
+        "aliases": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/packTerm"
+          }
+        },
+        "related": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/packKey"
+          }
+        },
+        "tile": {
+          "$ref": "#/$defs/packKey"
+        },
+        "art": {
+          "$ref": "#/$defs/packKey"
+        },
+        "group": {
+          "$ref": "#/$defs/packKey"
+        },
+        "rank": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        }
+      }
+    },
+    "appPack": {
+      "type": "object",
+      "required": [
+        "version",
+        "rows"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "rows": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8192,
+          "items": {
+            "$ref": "#/$defs/packRow"
+          }
+        },
+        "art": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/packKey"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 300,
+            "maxLength": 3072,
+            "contentEncoding": "base64"
+          },
+          "maxProperties": 4096
+        },
+        "policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "qualities": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 256,
+              "items": {
+                "$ref": "#/$defs/packTerm"
+              }
+            },
+            "units": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 256,
+              "items": {
+                "$ref": "#/$defs/packTerm"
+              }
+            },
+            "quantityUnits": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 256,
+              "items": {
+                "$ref": "#/$defs/packTerm"
+              }
+            },
+            "unitPhrases": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 256,
+              "items": {
+                "$ref": "#/$defs/packTerm"
+              }
+            },
+            "uncertain": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 256,
+              "items": {
+                "$ref": "#/$defs/packTerm"
+              }
+            },
+            "connectors": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 256,
+              "items": {
+                "$ref": "#/$defs/packTerm"
+              }
+            },
+            "initials": {
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^[A-Z]$"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/packKey"
+              },
+              "maxProperties": 128
+            },
+            "artAliases": {
+              "type": "object",
+              "propertyNames": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/packTerm"
+                  },
+                  {
+                    "not": {
+                      "enum": [
+                        "__proto__",
+                        "prototype",
+                        "constructor"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/packKey"
+              },
+              "maxProperties": 8192
+            }
+          }
+        }
+      },
+      "description": "Separate UTF-8 document. Validate unique IDs, references, masks and byte budgets after parsing."
+    },
+    "collection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pack": {
+          "$ref": "#/$defs/packDigest"
+        },
+        "quantity": {
+          "$ref": "#/$defs/uiKey"
+        },
+        "moves": {
+          "const": true
+        },
+        "descriptions": {
+          "const": true
+        },
+        "secondaryCaption": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "\\S"
+        }
+      },
+      "minProperties": 1,
+      "dependentRequired": {
+        "secondaryCaption": [
+          "moves"
+        ]
+      }
+    },
+    "shape": {
+      "type": "object",
+      "required": [
+        "kind",
+        "x",
+        "y",
+        "x2",
+        "y2",
+        "color"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "box",
+            "line",
+            "oval"
+          ]
+        },
+        "x": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "y": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "x2": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "y2": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "color": {
+          "enum": [
+            "ink",
+            "muted",
+            "accent",
+            "success",
+            "danger",
+            "surface"
+          ]
+        },
+        "thickness": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        }
+      },
+      "if": {
+        "required": [
+          "thickness"
+        ]
+      },
+      "then": {
+        "properties": {
+          "kind": {
+            "const": "line"
+          }
+        }
+      }
     },
     "uiQuickAdd": {
       "type": "object",
@@ -169,6 +455,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {"const":"quickAdd"},
+        "collection": {"$ref":"#/$defs/collection"},
         "id": {"$ref":"#/$defs/uiKey"},
         "actionId": {"$ref":"#/$defs/uiKey"},
         "field": {"$ref":"#/$defs/uiKey"},
@@ -192,6 +479,209 @@
     "uiBlock": {
       "description": "Up to 128 blocks across the whole view, four levels deep. Byte limits and field uniqueness are checked separately.",
       "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "blocks"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "panel"
+            },
+            "blocks": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 128,
+              "items": {
+                "$ref": "#/$defs/uiBlock"
+              }
+            },
+            "direction": {
+              "enum": [
+                "row",
+                "column",
+                "wrap"
+              ]
+            },
+            "gap": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32
+            },
+            "padding": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32
+            },
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32
+            },
+            "tone": {
+              "enum": [
+                "plain",
+                "card",
+                "accent"
+              ]
+            },
+            "motion": {
+              "enum": [
+                "fade",
+                "rise"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "field",
+            "equals",
+            "blocks"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "when"
+            },
+            "field": {
+              "$ref": "#/$defs/uiKey"
+            },
+            "equals": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "blocks": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 128,
+              "items": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/uiBlock"
+                  },
+                  {
+                    "$ref": "#/$defs/readOnlyTree"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "id",
+            "label",
+            "min",
+            "max",
+            "value"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "range"
+            },
+            "id": {
+              "$ref": "#/$defs/uiKey"
+            },
+            "label": {
+              "$ref": "#/$defs/uiLabel"
+            },
+            "min": {
+              "type": "integer",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "max": {
+              "type": "integer",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "value": {
+              "type": "integer",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "step": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            },
+            "unit": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "pattern": "\\S"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "label",
+            "height",
+            "shapes"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "drawing"
+            },
+            "label": {
+              "$ref": "#/$defs/uiLabel"
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 40,
+              "maximum": 400
+            },
+            "shapes": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 48,
+              "items": {
+                "$ref": "#/$defs/shape"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "label",
+            "kind",
+            "text"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "intent"
+            },
+            "label": {
+              "$ref": "#/$defs/uiLabel"
+            },
+            "kind": {
+              "enum": [
+                "copy",
+                "share"
+              ]
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "pattern": "\\S"
+            }
+          }
+        },
         {
           "type": "object",
           "required": ["type", "id", "options"],
@@ -359,6 +849,8 @@
                 "mask": {"type": "string", "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$", "minLength": 300, "maxLength": 3072, "description": "ui.tiles.v1. Standard padded base64. Each byte encodes a two-bit alpha level in the high bits and run length minus one in the low six bits. Runs span exactly 120 by 120 pixels in row-major order. Use instead of image."},
                 "icon": {"type": "string", "maxLength": 32, "pattern": "\\S"},
                 "detail": {"type": "string", "maxLength": 128, "pattern": "\\S"},
+                "move": {"enum": ["primary", "secondary"]},
+                "order": {"type":"integer","minimum":0,"maximum":1000000},
                 "checked": {"type": "boolean"},
                 "image": {"$ref": "#/$defs/uiImage"}
               }
@@ -383,9 +875,13 @@
         {
           "type": "object",
           "required": ["type", "id", "label"],
+          "if": {"required":["submitActionId"]},
+          "then": {"properties":{"lines":{"const":1}}},
           "additionalProperties": false,
           "properties": {
             "type": {"const": "input"},
+            "keyboard": {"enum": ["text","phone","email","number","decimal"]},
+            "lines": {"type":"integer","minimum":1,"maximum":8},
             "submitActionId": {"$ref": "#/$defs/uiKey"},
             "id": {"$ref": "#/$defs/uiKey"},
             "label": {"$ref": "#/$defs/uiLabel"},
@@ -431,6 +927,97 @@
     }
   },
   "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "type",
+        "target",
+        "pack",
+        "offset",
+        "size",
+        "data"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "pack"
+        },
+        "pack": {
+          "$ref": "#/$defs/packDigest"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "const": "owner"
+            },
+            {
+              "$ref": "#/$defs/personalTarget"
+            },
+            {
+              "$ref": "#/$defs/destinationId"
+            },
+            {
+              "$ref": "#/$defs/groupAppTarget"
+            }
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4194304
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4194304
+        },
+        "data": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 43692,
+          "contentEncoding": "base64"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "type",
+        "target",
+        "pack",
+        "offset"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "pack"
+        },
+        "pack": {
+          "$ref": "#/$defs/packDigest"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "const": "owner"
+            },
+            {
+              "$ref": "#/$defs/personalTarget"
+            },
+            {
+              "$ref": "#/$defs/destinationId"
+            },
+            {
+              "$ref": "#/$defs/groupAppTarget"
+            }
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4194304
+        }
+      }
+    },
     {
       "type":"object",
       "required":["type","viewId","name","description"],
@@ -488,7 +1075,7 @@
         "capabilities": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Request ui.v1 for views. Add ui.apps.v1 for menus, embedded images, articles and feedback. Add ui.activity.v1 for notices, segments and read cursors. Add ui.tiles.v1 to those three for tile buttons. Add ui.group.v1 or ui.instances.v1 to ui.v1 and ui.apps.v1 for approved shared apps or separate tab instances. Add ui.groupChanges.v1 with ui.group.v1 and ui.activity.v1 for shared tab alerts. Add ui.personal.v1 to ui.v1, ui.apps.v1 and ui.activity.v1 for assigned local accounts, then ui.direct.v1 for DM-initiated cards. Request reactions, edit, delete, ownerVoice or ownerTimes independently on each connection. Check ready before use."
+          "description": "Request ui.v1 for views. Add ui.apps.v1 for native controls, menus, embedded images, articles and feedback. Add ui.packs.v1 to both to upload immutable app data. Add ui.activity.v1 for notices, segments and read cursors. Add ui.tiles.v1 to those three for tile buttons. Add ui.group.v1 or ui.instances.v1 to ui.v1 and ui.apps.v1 for approved shared apps or separate tab instances. Add ui.groupChanges.v1 with ui.group.v1 and ui.activity.v1 for shared tab alerts. Add ui.personal.v1 to ui.v1, ui.apps.v1 and ui.activity.v1 for assigned local accounts, then ui.direct.v1 for DM-initiated cards. Request reactions, edit, delete, ownerVoice or ownerTimes independently on each connection. Check ready before use."
         }
       }
     },

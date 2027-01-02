@@ -10,11 +10,20 @@ export type BotFeedback = { requestId: string; kind: 'toast' | 'error' | 'alert'
 
 export type TileEdit = { actionId: string; prompt: BotPrompt & { value: string } };
 
-export type ActionTile = { edit?: TileEdit; icon?: string; image?: string; mask?: string; detail?: string; checked?: boolean };
+export type Collection = {
+  pack?: string; quantity?: string; moves?: true; secondaryCaption?: string; descriptions?: true;
+};
+
+export type DrawingShape = {
+  kind: 'box' | 'oval' | 'line'; x: number; y: number; x2: number; y2: number;
+  color: 'ink' | 'muted' | 'accent' | 'success' | 'danger' | 'surface'; thickness?: number;
+};
+
+export type ActionTile = { order?: number; move?: 'primary' | 'secondary'; edit?: TileEdit; icon?: string; image?: string; mask?: string; detail?: string; checked?: boolean };
 
 /** Only these inert values cross from a bot into a Pepper control. */
 export type BotBlock =
-  | { type: 'quickAdd'; id: string; actionId: string; field: string; placeholder: string; allowCustom: true;
+  | { type: 'quickAdd'; collection?: Collection; id: string; actionId: string; field: string; placeholder: string; allowCustom: true;
       options: { label: string; aliases?: string[]; detail?: string; value?: string }[]; recent: string[] }
   | { type: 'article'; newSince?: number; title: string; source: string; url?: string; description?: string; image?: string; featured?: boolean }
   | { type: 'image'; image: string; alt: string }
@@ -29,7 +38,13 @@ export type BotBlock =
   | { type: 'progress'; label: string; value: number }
   | { type: 'button'; label: string; actionId: string; style?: 'primary' | 'secondary' | 'destructive'; confirm?: string; disabled?: boolean; tile?: ActionTile }
   | { type: 'link'; label: string; url: string }
-  | { type: 'input'; id: string; label: string; placeholder?: string; value?: string; required?: boolean; submitActionId?: string }
+  | { type: 'panel'; blocks: BotBlock[]; direction?: 'row' | 'column' | 'wrap'; gap?: number; padding?: number;
+      radius?: number; tone?: 'plain' | 'card' | 'accent'; motion?: 'fade' | 'rise' }
+  | { type: 'when'; field: string; equals: string; blocks: BotBlock[] }
+  | { type: 'drawing'; label: string; height: number; shapes: DrawingShape[] }
+  | { type: 'intent'; label: string; kind: 'copy' | 'share'; text: string }
+  | { type: 'range'; id: string; label: string; min: number; max: number; value: number; step?: number; unit?: string }
+  | { type: 'input'; keyboard?: 'text' | 'email' | 'number' | 'decimal' | 'phone'; lines?: number; id: string; label: string; placeholder?: string; value?: string; required?: boolean; submitActionId?: string }
   | { type: 'choice'; id: string; label: string; options: { id: string; label: string }[]; value?: string }
   | { type: 'toggle'; id: string; label: string; value?: boolean };
 
@@ -44,7 +59,7 @@ function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-function validMask(value: unknown) {
+export function validMask(value: unknown) {
   if (typeof value !== 'string' || value.length < 300 || value.length > 3072 ||
       value.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return false;
   const runs = toByteArray(value);
@@ -96,6 +111,27 @@ function prompt(value: unknown): value is BotPrompt {
     (value.placeholder === undefined || text(value.placeholder));
 }
 
+function integer(n: unknown, min: number, max: number): n is number {
+  return typeof n === 'number' && Number.isInteger(n) && n >= min && n <= max;
+}
+
+function validCollection(c: unknown) {
+  return object(c) && Object.keys(c).length > 0 &&
+    Object.keys(c).every(k => ['pack', 'quantity', 'moves', 'secondaryCaption', 'descriptions'].includes(k)) &&
+    (c.pack === undefined || (typeof c.pack === 'string' && /^[a-f0-9]{64}$/.test(c.pack))) &&
+    (c.quantity === undefined || id(c.quantity)) && (c.moves === undefined || c.moves === true) &&
+    (c.secondaryCaption === undefined || (c.moves === true && text(c.secondaryCaption, 128))) &&
+    (c.descriptions === undefined || c.descriptions === true);
+}
+
+function validShape(s: unknown) {
+  return object(s) && Object.keys(s).every(k => ['kind', 'x', 'y', 'x2', 'y2', 'color', 'thickness'].includes(k)) &&
+    (s.kind === 'box' || s.kind === 'oval' || s.kind === 'line') &&
+    typeof s.color === 'string' && ['ink', 'muted', 'accent', 'success', 'danger', 'surface'].includes(s.color) &&
+    [s.x, s.y, s.x2, s.y2].every(n => integer(n, 0, 1000)) &&
+    (s.thickness === undefined || (s.kind === 'line' && integer(s.thickness, 1, 12)));
+}
+
 function checkTree(value: unknown, cursor?: number, menu?: unknown[]) {
   if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor <= 0)) return false;
   const validMarker = (v: unknown) => v === undefined ||
@@ -139,7 +175,7 @@ function checkTree(value: unknown, cursor?: number, menu?: unknown[]) {
     if (++count > 128 || !object(item)) return false;
     const only = (...keys: string[]) => Object.keys(item).every(key => key === 'type' || keys.includes(key));
     const label = text(item.label);
-    if (item.type === 'input' || item.type === 'choice' || item.type === 'toggle') {
+    if (item.type === 'input' || item.type === 'choice' || item.type === 'toggle' || item.type === 'range') {
       if (section || readOnly || !label || !id(item.id) || fields.has(item.id)) return false;
       fields.add(item.id);
     }
@@ -149,13 +185,37 @@ function checkTree(value: unknown, cursor?: number, menu?: unknown[]) {
             fields.has(item.field) || !action(item.actionId)) return false;
         fields.add(item.field);
         const line = (v: unknown, limit = 4096) => typeof v === 'string' && text(v, limit) && !/\p{Cc}/u.test(v);
-        return only('id', 'actionId', 'field', 'placeholder', 'allowCustom', 'options', 'recent') &&
+        return (item.collection === undefined || validCollection(item.collection)) &&
+          only('collection', 'id', 'actionId', 'field', 'placeholder', 'allowCustom', 'options', 'recent') &&
           item.allowCustom === true && line(item.placeholder, 256) && Array.isArray(item.recent) &&
           item.recent.every(v => line(v)) && Array.isArray(item.options) && item.options.every(option =>
             object(option) && Object.keys(option).every(k => ['label', 'value', 'detail', 'aliases'].includes(k)) &&
             line(option.label, 256) && (option.value === undefined || line(option.value)) &&
             (option.detail === undefined || line(option.detail, 256)) &&
             (option.aliases === undefined || (Array.isArray(option.aliases) && option.aliases.every(v => line(v, 256)))));
+      }
+      case 'panel':
+        return only('blocks', 'direction', 'gap', 'padding', 'radius', 'tone', 'motion') &&
+          (item.direction === undefined || item.direction === 'column' || item.direction === 'row' || item.direction === 'wrap') &&
+          [item.padding, item.gap, item.radius].every(n => n === undefined || integer(n, 0, 32)) &&
+          (item.tone === undefined || item.tone === 'plain' || item.tone === 'card' || item.tone === 'accent') &&
+          (item.motion === undefined || item.motion === 'fade' || item.motion === 'rise') &&
+          list(item.blocks, depth + 1, section, readOnly);
+      case 'when':
+        return only('field', 'equals', 'blocks') && id(item.field) && text(item.equals, 256, true) &&
+          list(item.blocks, depth + 1, true, true);
+      case 'drawing':
+        return only('label', 'height', 'shapes') && label && integer(item.height, 40, 400) &&
+          Array.isArray(item.shapes) && item.shapes.length > 0 && item.shapes.length <= 48 && item.shapes.every(validShape);
+      case 'intent':
+        return !readOnly && only('label', 'kind', 'text') && label && (item.kind === 'copy' || item.kind === 'share') &&
+          text(item.text, 4096);
+      case 'range': {
+        const step = item.step === undefined ? 1 : item.step;
+        return only('id', 'label', 'min', 'max', 'step', 'value', 'unit') && integer(step, 1, 1000000) &&
+          integer(item.min, -1000000, 1000000) && integer(item.max, item.min + 1, 1000000) &&
+          integer(item.value, item.min, item.max) && (item.max - item.min) % step === 0 &&
+          (item.value - item.min) % step === 0 && (item.unit === undefined || text(item.unit, 32));
       }
       case 'article':
         return only('title', 'source', 'url', 'description', 'image', 'featured', 'newSince') && validMarker(item.newSince) &&
@@ -207,7 +267,9 @@ function checkTree(value: unknown, cursor?: number, menu?: unknown[]) {
       case 'button':
         return !readOnly && only('label', 'actionId', 'style', 'confirm', 'disabled', 'tile') && label && action(item.actionId) &&
           (item.tile === undefined || (object(item.tile) &&
-            Object.keys(item.tile).every(k => ['icon', 'image', 'mask', 'detail', 'checked', 'edit'].includes(k)) &&
+            Object.keys(item.tile).every(k => ['icon', 'image', 'mask', 'detail', 'checked', 'edit', 'move', 'order'].includes(k)) &&
+            (item.tile.order === undefined || integer(item.tile.order, 0, 1000000)) &&
+            (item.tile.move === undefined || item.tile.move === 'primary' || item.tile.move === 'secondary') &&
             (item.tile.edit === undefined || validEdit(item.tile.edit)) &&
             (item.tile.mask === undefined || (item.tile.image === undefined && validMask(item.tile.mask))) &&
             (item.tile.checked === undefined || typeof item.tile.checked === 'boolean') &&
@@ -219,7 +281,10 @@ function checkTree(value: unknown, cursor?: number, menu?: unknown[]) {
       case 'link':
         return only('label', 'url') && label && !!linkHost(item.url);
       case 'input':
-        return only('id', 'label', 'value', 'placeholder', 'required', 'submitActionId') &&
+        return only('id', 'label', 'value', 'placeholder', 'required', 'submitActionId', 'keyboard', 'lines') &&
+          (item.keyboard === undefined || (typeof item.keyboard === 'string' &&
+            ['text', 'email', 'number', 'decimal', 'phone'].includes(item.keyboard))) &&
+          (item.lines === undefined || integer(item.lines, 1, item.submitActionId === undefined ? 8 : 1)) &&
           (item.submitActionId === undefined || (scope === 0 && depth === 1 && id(item.submitActionId))) && (item.placeholder === undefined || text(item.placeholder)) &&
           (item.value === undefined || text(item.value, 4096, true)) && (item.required === undefined || typeof item.required === 'boolean');
       case 'choice': {

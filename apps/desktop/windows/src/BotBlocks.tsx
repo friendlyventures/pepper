@@ -4,6 +4,8 @@ import { Check, LayoutGrid, List, Pencil, Search } from 'lucide-react';
 import { blockRows, isTileGrid, useTileGrid, useBotChart, useBotBlocks, useBotFormKey, useBotSegments, type BotBlocksProps, type BotForm } from '../../../mobile/useBotBlocks';
 import { isMovingTile } from '../../../mobile/tileMoves';
 import { tileMaskUri } from '../../../mobile/tileMask';
+import { inputModes, rangeLabel } from '../../../mobile/botLayout';
+import { Drawing, Intent } from './BotLayout';
 import './BotBlocks.css';
 
 export function BotBlocks(props: BotBlocksProps) {
@@ -33,6 +35,30 @@ function Block({ block, path, form, gridCaption }: { block: BotBlock; path: stri
   switch (block.type) {
     // The tab host pins quick entry outside the scrolling block list.
     case 'quickAdd': return null;
+    case 'panel':
+      return <div className={'bb-flow bb-flow-' + (block.direction ?? 'column') + (block.motion ? ' bb-' + block.motion : '')}
+        style={{ gap: block.gap ?? 10, padding: block.padding ?? (block.tone && block.tone !== 'plain' ? 12 : 0),
+          borderRadius: block.radius ?? 12, backgroundColor: block.tone === 'card' ? 'var(--surface)' :
+            block.tone === 'accent' ? 'var(--selection)' : undefined }}>
+        {block.blocks.map((child, i) => <Block key={itemKey(child, i)} block={child} path={path + '.' + i} form={form} />)}
+      </div>;
+    case 'when':
+      return form.values.get(block.field) === block.equals
+        ? <div className="bb-stack">{block.blocks.map((child, i) =>
+          <Block key={itemKey(child, i)} block={child} path={path + '.' + i} form={form} />)}</div> : null;
+    case 'intent':
+      return <Intent key={JSON.stringify([block, form.blocked])} block={block} disabled={form.blocked} />;
+    case 'drawing':
+      return <Drawing block={block} />;
+    case 'range': {
+      const current = Number(form.values.get(block.id) ?? block.value);
+      const text = rangeLabel(block, current);
+      return <label className="bb-field">{block.label} · {text}
+        <input type="range" min={block.min} max={block.max} step={block.step ?? 1} value={current}
+          aria-label={block.label} aria-valuetext={text} disabled={form.blocked} style={{ accentColor: 'var(--primary)' }}
+          onChange={e => form.set(block.id, e.currentTarget.value)} />
+      </label>;
+    }
     case 'article':
       return <Article block={block} path={path} form={form} />;
     case 'image':
@@ -72,7 +98,11 @@ function Block({ block, path, form, gridCaption }: { block: BotBlock; path: stri
     case 'input':
       return <label className="bb-field">
         <span className="bb-caption">{block.label}{block.required ? ' *' : ''}</span>
-        <input className="bb-input" disabled={form.blocked} required={block.required} autoComplete="off" spellCheck={false}
+        {(block.lines ?? 1) > 1 ? <textarea className="bb-input" rows={block.lines} disabled={form.blocked}
+          required={block.required} autoComplete="off" spellCheck={false} inputMode={inputModes[block.keyboard ?? 'text']}
+          placeholder={block.placeholder} value={form.values.get(block.id) ?? ''}
+          onChange={e => form.set(block.id, e.currentTarget.value)} /> :
+        <input className="bb-input" inputMode={inputModes[block.keyboard ?? 'text']} disabled={form.blocked} required={block.required} autoComplete="off" spellCheck={false}
           onKeyDown={e => {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing && block.submitActionId) {
               e.preventDefault();
@@ -80,7 +110,7 @@ function Block({ block, path, form, gridCaption }: { block: BotBlock; path: stri
             }
           }}
           placeholder={block.placeholder} value={form.values.get(block.id) ?? ''}
-          onChange={e => form.set(block.id, e.currentTarget.value)} />
+          onChange={e => form.set(block.id, e.currentTarget.value)} />}
       </label>;
     case 'toggle':
       return <label className="bb-axis">
