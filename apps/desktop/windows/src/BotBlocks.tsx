@@ -99,6 +99,7 @@ function Block({ block, path, form, gridCaption }: { block: BotBlock; path: stri
     case 'button': case 'link': {
       const confirming = block.type === 'button' && form.confirming(path, block);
       const tile = block.type === 'button' && !confirming ? block.tile : undefined;
+      const art = block.type === 'button' && tile ? form.tileArt(block) : undefined;
       const edit = tile?.edit;
       const moving = isMovingTile(block);
       const change = edit && form.onEdit && block.type === 'button' && !block.disabled && !form.blocked
@@ -106,12 +107,13 @@ function Block({ block, path, form, gridCaption }: { block: BotBlock; path: stri
       return <div className="bb-field" data-editable={!!edit || undefined}>
         {confirming && <div role="alert">{block.confirm ?? block.label + '?'}</div>}
         <button type="button" role={block.type === 'link' ? 'link' : undefined} className={tile ? 'bb-tile' : 'bb-control'}
-          aria-pressed={tile?.checked} onContextMenu={change ? e => {
+          aria-pressed={tile?.checked} aria-keyshortcuts={change ? 'F2 Shift+F10' : undefined}
+          onContextMenu={change ? e => {
             e.preventDefault();
             e.stopPropagation();
             change();
           } : undefined} onKeyDown={e => {
-            if (change && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
+            if (change && (e.key === 'F2' || e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
               e.preventDefault();
               change();
             }
@@ -122,8 +124,8 @@ function Block({ block, path, form, gridCaption }: { block: BotBlock; path: stri
           data-waiting={tile && form.busy === path && block.type === 'button' && form.slowTile === block.actionId ? true : undefined}
           data-style={block.type === 'button' ? block.style : undefined} onClick={() => void form.press(path, block)}>
           {tile ? <>
-            {tile.mask ? <TileInk mask={tile.mask} /> : tile.image ? <Picture raw={tile.image} layout="tile-art" /> :
-              tile.icon && <span className="bb-glyph" aria-hidden>{tile.icon}</span>}
+            {art?.mask ? <TileInk mask={art.mask} /> : art?.image ? <Picture raw={art.image} layout="tile-art" /> :
+              art?.icon && <span className="bb-glyph" aria-hidden>{art.icon}</span>}
             <span className="bb-tile-text"><span className="bb-tile-name">{block.label}</span>
               {tile.detail && <span className="bb-caption">{tile.detail}</span>}</span>
             {tile.checked !== undefined && <span className="bb-ring" aria-hidden>{tile.checked && <Check size={13} strokeWidth={3} />}</span>}
@@ -131,7 +133,7 @@ function Block({ block, path, form, gridCaption }: { block: BotBlock; path: stri
           {block.type === 'link' && <>&nbsp;↗<span className="bb-caption">{linkHost(block.url)}</span></>}
         </button>
         {edit && form.onEdit && <button type="button" className="bb-edit" aria-label={'Edit ' + block.label}
-          title={'Edit ' + block.label} disabled={!change} onClick={change}>
+          title={'Edit ' + block.label + ' (F2)'} disabled={!change} onClick={change}>
           <Pencil size={14} aria-hidden />
         </button>}
         {confirming && <button className="bb-control" type="button" disabled={form.blocked} onClick={form.cancel}>Cancel</button>}

@@ -48,8 +48,11 @@ function Panel({ bot, title, sheetKey }: Props & { title: string; sheetKey: stri
   const cancel = useRef<View>(null);
   useLayoutEffect(() => {
     const frame = requestAnimationFrame(() => {
-      if (prompt) field.current?.focus();
-      else focusMacControl(cancel.current);
+      if (prompt) {
+        field.current?.focus();
+        // RCTUITextField has a field editor but doesn't implement selectAll:.
+        if (prompt.value !== undefined) field.current?.setSelection(0, prompt.value.length);
+      } else focusMacControl(cancel.current);
     });
     return () => cancelAnimationFrame(frame);
   }, [!!prompt, !!sheet]);

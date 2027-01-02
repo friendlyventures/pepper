@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 
-import { returnAction, linkHost, type BotBlock, type TileEdit } from './botBlock';
+import { returnAction, linkHost, type ActionTile, type BotBlock, type TileEdit } from './botBlock';
+import { groceryMask } from './groceryCatalog';
 
 type Button = Extract<BotBlock, { type: 'button' }>;
 export type BotBlocksProps = {
@@ -68,6 +69,17 @@ export function useBotBlocks({ blocks, onEdit, onAction, onLink, disabled, pendi
   const lock = useRef(false);
   const blocked = !!(busy || pending || disabled);
 
+  // The app may shed artwork to keep actions in a large view. Restore
+  // only missing art or a matching placeholder initial, for display only.
+  const grocery = blocks[0]?.type === 'quickAdd' && /^catalog\.grocery\.v1\..+/.test(blocks[0].id);
+  function tileArt({ tile = {}, label }: Button): ActionTile {
+    if (!grocery || tile.mask || tile.image) return tile;
+    if (tile.icon && (!/^\p{L}$/u.test(tile.icon) ||
+        tile.icon.toUpperCase() !== label.trim()[0]?.toUpperCase())) return tile;
+    const mask = groceryMask(label);
+    return mask ? { ...tile, icon: undefined, mask } : tile;
+  }
+
   function set(id: string, value: string) {
     if (blocked || lock.current) return;
     setIssue(undefined);
@@ -107,7 +119,7 @@ export function useBotBlocks({ blocks, onEdit, onAction, onLink, disabled, pendi
     const action = returnAction(blocks, input);
     if (action) void press(String(blocks.indexOf(action)), action);
   }
-  return { values, set, onEdit, submitInput, press, isNew, confirming, cancel: () => setConfirming(undefined), issue, blocked, busy,
+  return { values, set, tileArt, onEdit, submitInput, press, isNew, confirming, cancel: () => setConfirming(undefined), issue, blocked, busy,
     updating: !!(pending || busy), slowTile };
 }
 

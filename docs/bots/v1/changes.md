@@ -2,6 +2,12 @@
 
 This page tracks changes to the bot protocol. For any connection, use [`ready.capabilities`](https://docs.peppermessenger.com/bots/v1/protocol.md#capabilities) to decide which operations your worker can call.
 
+## January 2, 2027
+
+Use `quantity.v1.<stable-id>` as the `quickAdd` ID to offer [quantity choices](https://docs.peppermessenger.com/bots/v1/protocol.md#quick-quantity-choices) in search and after restoring a tile. Use `catalog.grocery.v1.<stable-id>` to include illustrated grocery suggestions too. Both use existing edit actions and require no new node capability. Older clients with `quickAdd` use the options and editor you supply. Keep a text fallback for clients without these controls.
+
+The [Python guide](https://docs.peppermessenger.com/bots/v1/examples.md#native-collections-in-python) shows how to compose native tabs with search, editable tiles and instant moves. Run the examples locally without a node or token.
+
 ## January 1, 2027
 
 Pepper Node 1.1.22 supports multiple reactions per person. Workers subscribed to [reaction feedback](https://docs.peppermessenger.com/bots/v1/protocol.md#reaction-feedback) receive changes in the existing event format. Track additions and removals by emoji, so adding a second reaction keeps the first.

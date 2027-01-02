@@ -202,7 +202,7 @@ export function BotPanel({ bot, hidden }: Props & { hidden: boolean }) {
         </div>}
       </div>
     </div>}
-    {panel && <QuickAdd bot={app} view={panel} />}
+    {panel && <QuickAdd bot={app} view={panel} kit={bot.kit} />}
     <AppError bot={bot}/>
   </div>;
 }

@@ -286,11 +286,25 @@ When a tab action changes shared data, echo its `eventId` as `changeEventId` on 
 
 ### Local search and entry
 
+Try the [Python packing list](https://docs.peppermessenger.com/bots/v1/examples.md#native-collections-in-python) to compose a tab with local search, editable tiles and instant moves. The example emits the same v1 blocks you can send from any language.
+
 With `ui.instances.v1`, use `quickAdd` as the first top-level block of a tab. The example above includes every required field. Supply `allowCustom:true`, an array of recent strings and an array of options. Each option has a `label` and optional `aliases`, `detail` and `value`. The device filters locally. Selecting an option submits its value or label. Choosing a recent item submits that string. Entering a custom line submits it only after confirmation. The action carries only the declared field. Other buttons never submit the search text. Use trimmed lines up to 4,096 UTF-8 bytes without control characters. Labels, aliases, details and placeholders allow 256 bytes each. The normal view size limit applies. Older group peers receive the tab fallback in place of this control.
 
-To build a collection, follow the entry field with a title and a `grid` of tile buttons. Use `style: "primary"` on active buttons and `style: "secondary"` on reusable ones. The field stays at the bottom as the collection scrolls. Results can reuse matching tile masks from this tab, including collapsed sections. A typed quantity stays with a completion, so handle it as part of the submitted string. Return a revised view with the same tab and field IDs to keep the keyboard and any new draft in place.
+Any app can opt in to Pepper’s illustrated grocery suggestions by setting the `quickAdd` block’s `id` to `catalog.grocery.v1.<stable-id>`, for example `catalog.grocery.v1.pantry`. Keep the full ID within 80 characters and reuse it across updates. Supporting clients supplement your options with a local catalog, so suggestions work without a network lookup. Older clients still use your supplied options. The `field` and `actionId` stay unchanged. A selection submits the same single field as a custom entry. Accept free text and validate each submitted value, including labels outside your supplied options.
 
-For example, give each active tile a completion action and each recent tile a restore action. Move the item between grids in the worker and send the new view to the same audience. Rotate the action ID when the item changes and deduplicate retries by request ID. Keep the checked state and accessible label meaningful without color.
+After an add, clients can suggest other items from the same shelf or grocery category. Picking one submits the normal `quickAdd` action. Shelf button actions stay separate.
+
+To build a collection, follow the entry field with an optional caption and a `grid` of tile buttons. Use `style: "primary"` on active buttons and `style: "secondary"` on reusable ones. The field stays at the bottom as the collection scrolls. Results can reuse matching tile masks from this tab, including collapsed sections. A typed quantity stays with a completion, so handle it as part of the submitted string. Return a revised view with the same tab and field IDs to keep the keyboard and any new draft in place.
+
+For example, give each active tile a completion action and each recent tile a restore action. Move the item between grids in the worker and send the new view to the same audience. Rotate the action ID when the item changes and deduplicate incoming actions by `eventId`. Keep the checked state and accessible label meaningful without color.
+
+#### Quick quantity choices
+
+Use `quantity.v1.<stable-id>` as the `quickAdd` ID to offer quantity chips with your own catalog. For example, `quantity.v1.gear` keeps the app’s suggestions and artwork and leaves product names as typed. The `catalog.grocery.v1.<stable-id>` prefix includes the same controls plus grocery suggestions, illustrations and grocery-specific text handling. Choose one prefix and keep the ID stable.
+
+For inline choices in search, return one matching, enabled, unchecked `primary` tile in a top-level grid. Give it a [tile editor](#edit-a-quantity) with `prompt.field` set to `quantity` and a simple `prompt.value` such as `2` or `1 kg`. Choosing a chip invokes that edit action with only the new `quantity` string. Older clients can still use the editor.
+
+For choices after a restore, use [instant tile moves](#instant-tile-moves). When someone taps a unique `secondary` tile, replace it in a newer revision with a single editable `primary` tile. Keep its label and detail identical and change its move action. Only the person who tapped sees the choices on that device, after confirmation. A local preview, a shelf pick or a change from another member won’t open them. See the [camera and rice examples](https://docs.peppermessenger.com/bots/v1/examples.md#native-collections-in-python).
 
 #### Instant tile moves
 

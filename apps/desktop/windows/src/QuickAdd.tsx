@@ -1,69 +1,190 @@
-import { Plus, Search } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { Pencil, Plus, Search, X } from 'lucide-react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { BotApp } from '../../shared/useBotApp';
+import type { TileEdit } from '../../../mobile/botBlock';
 import type { BotBlock, BotConversation, BotView } from '../../../mobile/botUi';
 import { useChat } from '../../../mobile/chatContext';
 import { tileMaskUri } from '../../../mobile/tileMask';
 import { useQuickAdd } from '../../../mobile/useQuickAdd';
 
-type Props = { bot: BotConversation; view: BotView };
+type Props = { bot: BotConversation; view: BotView; kit: BotApp['kit'] };
 type Catalog = Extract<BotBlock, { type: 'quickAdd' }>;
+type Suggestion = ReturnType<typeof useQuickAdd>['suggestions'][number];
 
-export function QuickAdd({ bot, view }: Props) {
+export function QuickAdd(props: Props) {
+  const { view } = props;
   const first = view.blocks[0];
   if (!view.approved || view.surface !== 'tab' || first?.type !== 'quickAdd') return null;
-  return <Entry key={JSON.stringify([view.id, first.id])} bot={bot} view={view} block={first} />;
+  const key = [view.botId, view.id, view.viewId, view.groupAppRevision, first.id, first.actionId, first.field];
+  return <Entry key={JSON.stringify(key)} {...props} block={first} />;
 }
 
-function Entry({ bot, view, block }: Props & { block: Catalog }) {
+function Artwork({ mask, image, icon }: Pick<Suggestion, 'mask' | 'image' | 'icon'>) {
+  const uri = useMemo(() => mask && tileMaskUri(mask, '#000000'), [mask]);
+  if (uri) return <span className="entry-art" aria-hidden style={{ maskImage: 'url(' + uri + ')' }}/>;
+  if (image) return <img alt="" draggable={false} src={'data:image/jpeg;base64,' + image} />;
+  return <span className="entry-initial" aria-hidden>{icon}</span>;
+}
+
+function Entry({ bot, view, block, kit }: Props & { block: Catalog }) {
   const online = useChat().connection === 'online';
   const field = useRef<HTMLInputElement>(null);
+  const list = useId();
   const [focused, setFocused] = useState(false);
+  const [selected, setSelected] = useState<string>();
+  const [last, setLast] = useState<{ label: string; amount?: string; revision: number }>();
   const entry = useQuickAdd(bot, view, block, online);
   const hasText = !!entry.text.trim();
-  const results = hasText ? entry.suggestions : entry.ideas;
-  const open = focused && !entry.error && results.length > 0;
-  function send(value?: string) {
-    if (!entry.send(value)) return;
-    field.current?.focus();
-    setFocused(false);
+  const open = focused && !entry.error;
+  const results = hasText ? entry.suggestions : last ? entry.related(last.label).filter(item => item.label !== last.label) : entry.ideas;
+  const expanded = open && results.length > 0;
+  const index = expanded && !entry.disabled ? results.findIndex(row => row.value === selected) : -1;
+  const options = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { options.current?.scrollTo(0, 0); }, [entry.text]);
+  const active = index >= 0 ? list + '-' + index : undefined;
+  useLayoutEffect(() => {
+    if (active) document.getElementById(active)?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
+
+  // The send acknowledgement can arrive before the updated board. Only
+  // offer an edit supplied by a unique, current tile on that same tab.
+  const name = hasText ? entry.text.trim() : last?.label;
+  const current = name && (!last || view.revision > last.revision) && entry.activeLabel(name);
+  const matches = open && current ? view.blocks.flatMap(b => b.type === 'grid' ? b.blocks : []).filter(
+    (b): b is Extract<BotBlock, { type: 'button' }> => b.type === 'button' && b.style === 'primary' &&
+      !!b.tile && !b.tile.checked && b.label === current) : [];
+  const match = matches.length === 1 ? matches[0] : undefined;
+  const edit = !entry.pending && !match?.disabled && !match?.confirm && match?.tile?.edit;
+  const added = !!last || matches.length > 0;
+  const quantities = edit && edit.prompt.field === 'quantity' ? entry.quantityChoices(edit.prompt.value) : [];
+  const updating = edit && kit.quantity?.actionId === edit.actionId ? kit.quantity.value : undefined;
+  const busy = entry.disabled || kit.disabled || !!kit.quantity;
+  const restored = !focused && !entry.error ? kit.restored : undefined;
+  const amount = restored && (kit.quantity?.actionId === restored.edit.actionId ? kit.quantity.value : restored.edit.prompt.value);
+  useLayoutEffect(() => {
+    if (!restored) return;
+    // The docked row replaces the transient confirmation in this same space.
+    if (kit.feedback?.kind === 'toast') kit.dismissFeedback();
+    // Restoring a tile can leave focus on the page body when its old button unmounts.
+    function escape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
+      const panel = field.current?.closest('.bot-app, .chat-pane');
+      if (!panel || panel.closest('[inert]') || (event.target !== document.body && !panel.contains(event.target as Node))) return;
+      event.preventDefault();
+      kit.dismissRestore();
+    }
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [kit, restored]);
+
+  function amounts(label: string, target: TileEdit, values: string[]) {
+    const current = kit.quantity?.actionId === target.actionId ? kit.quantity.value : target.prompt.value;
+    return <div className="bot-amounts" role="group" aria-label={target.prompt.label}>
+      {values.map(value => <button type="button" key={JSON.stringify([view.revision, target.actionId, value])}
+        disabled={busy || !!entry.pending || value === current} aria-pressed={value === current}
+        aria-label={'Set ' + label + ' to ' + value} onClick={() => {
+          if (kit.quickQuantity(label, target, value) && open) field.current?.focus({ preventScroll: true });
+        }}>{value}</button>)}
+    </div>;
   }
-  return <div className="bot-entry" data-search={open ? true : undefined}
+  function close() {
+    setFocused(false);
+    setSelected(undefined);
+    setLast(undefined);
+  }
+  function dismiss() {
+    field.current?.blur();
+    close();
+  }
+  function send(item?: Suggestion) {
+    const value = item?.value ?? entry.text.trim();
+    kit.dismissRestore();
+    if (!entry.send(value)) return;
+    const row = item ?? results.find(r => r.value === value);
+    setLast({ label: row?.label ?? value, amount: row?.amount, revision: view.revision });
+    setSelected(undefined);
+    field.current?.focus({ preventScroll: true });
+    setFocused(true);
+  }
+  return <div className="bot-entry" data-search={open || undefined}
     onKeyDown={e => {
-      if (e.key === 'Escape' && focused) {
+      if (e.key === 'Escape' && focused && !e.nativeEvent.isComposing) {
         e.preventDefault();
         e.stopPropagation();
-        field.current?.focus();
-        setFocused(false);
+        dismiss();
       }
     }}
-    onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}>
-    {open &&
-      <div className="bot-suggestions" data-ideas={!hasText || undefined} key={entry.text}>
-        {!hasText && <small>Suggestions</small>}
-        {results.map(item => <button key={item.value} type="button"
-          aria-label={['Add ' + item.label, item.amount, item.detail].filter(Boolean).join(', ')}
-          disabled={entry.disabled} onMouseDown={e => e.preventDefault()} onClick={() => send(item.value)}>
-          {item.mask ? <span className="entry-art" aria-hidden
-            style={{ maskImage: 'url(' + tileMaskUri(item.mask, '#000000') + ')' }}/> :
-            item.image ? <img alt="" draggable={false} src={'data:image/jpeg;base64,' + item.image}
-              style={{ width: 34, height: 34, borderRadius: 7, objectFit: 'cover' }} /> :
-            <span className="entry-initial" aria-hidden>{item.icon}</span>}
-          <bdi>{item.label}</bdi>
-          {hasText && (item.amount || item.detail) && <small>{item.amount || item.detail}</small>}
-        </button>)}
+    onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) close(); }}>
+    {restored && <div className="bot-restored">
+      <div role="status"><bdi title={restored.label}>{restored.label}</bdi> · {amount}</div>
+      {amounts(restored.label, restored.edit, restored.values)}
+      <button type="button" aria-label="Dismiss quantity options" onClick={kit.dismissRestore}><X size={16}/></button>
+    </div>}
+    {open && <div className="bot-entry-backdrop" aria-hidden onMouseDown={e => e.preventDefault()} onClick={dismiss} />}
+    <div className="bot-picker">
+      {open && (added || expanded) && <div className="bot-matches" onMouseDown={e => e.preventDefault()}>
+        {added && <div className="bot-added">
+          {match?.tile && <Artwork {...match.tile}/>}
+          <div role="status">
+            <small>{updating ? 'Updating…' : matches.length ? 'On the list' : entry.pending ? 'Sending…' : 'Last entry'}</small>
+            <bdi>{match ? [match.label, updating ?? match.tile?.detail].filter(Boolean).join(' · ') :
+              [last?.amount, name].filter(Boolean).join(' ')}</bdi>
+          </div>
+          {match && edit && <button type="button" aria-label={'Edit ' + match.label} disabled={busy}
+            onClick={() => { field.current?.focus(); kit.edit(match.label, edit); }}>
+            <Pencil size={14} aria-hidden /> Edit
+          </button>}
+        </div>}
+        {match && edit && quantities.length > 0 && amounts(match.label, edit, quantities)}
+        {expanded && <>
+          {!hasText && !last && <small>Suggestions</small>}
+          <div className="bot-suggestions" role="listbox" aria-label="Suggestions" id={list}
+            data-ideas={!hasText || undefined} ref={options}>
+            {results.map((item, i) => {
+              const marker = item.custom ? 'Custom' : item.recent ? 'Recent' : undefined;
+              const detail = [item.amount || item.detail, marker].filter(Boolean).join(' · ');
+              return <button key={item.value} type="button" role="option" tabIndex={-1}
+                id={list + '-' + i} aria-selected={i === index} data-custom={item.custom || undefined}
+                aria-label={['Add ' + item.label, item.amount, item.detail, marker].filter(Boolean).join(', ')}
+                disabled={entry.disabled} onClick={() => send(item)}>
+                <Artwork {...item}/>
+                <bdi>{item.label}</bdi>
+                {hasText && detail && <small data-amount={!!item.amount || undefined}>{detail}</small>}
+              </button>;
+            })}
+          </div>
+        </>}
       </div>}
-    <form onSubmit={e => { e.preventDefault(); if (hasText) send(); }}>
-      <label><Search size={16} />
-        <input ref={field} type="search" placeholder={block.placeholder} aria-label={block.placeholder}
-          autoComplete="off" spellCheck={false} value={entry.text} onFocus={() => setFocused(true)} onClick={() => setFocused(true)}
-          onChange={e => { setFocused(true); entry.setText(e.target.value); }}/>
-      </label>
-      {focused && !hasText && <button type="button" onClick={() => { field.current?.blur(); setFocused(false); }}>Done</button>}
-      {hasText && <button type="submit" aria-label="Add item" disabled={entry.disabled}><Plus size={19}/></button>}
-    </form>
+      <form onSubmit={e => { e.preventDefault(); if (hasText) send(); else dismiss(); }}>
+        <label><Search size={16} aria-hidden />
+          <input ref={field} type="search" placeholder={last ? 'Next item…' : block.placeholder} aria-label={block.placeholder}
+            role="combobox" aria-autocomplete="list" aria-expanded={expanded}
+            aria-controls={expanded ? list : undefined} aria-activedescendant={active}
+            autoComplete="off" spellCheck={false} value={entry.text} onFocus={() => { kit.dismissRestore(); setFocused(true); }} onClick={() => setFocused(true)}
+            onKeyDown={e => {
+              if (e.nativeEvent.isComposing) return;
+              // A repaint can remove a highlighted match before Enter. Never submit a partial draft in its place.
+              if (e.key === 'Enter' && (e.repeat || selected !== undefined)) {
+                e.preventDefault();
+                if (!e.repeat && index >= 0) send(results[index]);
+                else setSelected(undefined);
+              }
+              if (expanded && !entry.disabled && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                e.preventDefault();
+                const next = e.key === 'ArrowDown' ? index + 1 : (index < 0 ? results.length : index) - 1;
+                setSelected(results[next]?.value);
+              }
+            }}
+            onChange={e => { setFocused(true); setSelected(undefined); setLast(undefined); entry.setText(e.target.value); }}/>
+        </label>
+        {hasText && <button type="submit" aria-label="Add item" disabled={entry.disabled}><Plus size={19}/></button>}
+        {open && <button type="button" onClick={() => { entry.setText(''); dismiss(); }}>{hasText ? 'Cancel' : 'Done'}</button>}
+      </form>
+    </div>
     {entry.error ? <div role="alert">{entry.error}
       <button disabled={!online} onClick={entry.retry}>Retry</button>
-      <button onClick={entry.discard}>Discard</button>
-    </div> : !online || entry.pending > 0 ? <small role="status">{online ? entry.pending + ' pending' : 'Offline · Search only'}</small> : null}
+      <button onClick={() => { setLast(undefined); entry.discard(); }}>Discard</button>
+    </div> : !online ? <small role="status">Offline · Search only</small> :
+      entry.pending > 0 && !open ? <small className="bot-queued" role="status">{entry.pending} pending</small> : null}
   </div>;
 }

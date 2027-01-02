@@ -186,7 +186,7 @@ export function BotPage({ active, close, group, positions, keyboardManaged, ...c
       <Text style={[base.copy, { color: color.error }]} accessibilityRole="alert">{view.botName} · {kit.error}</Text>}
     <BotContent {...content} />
   </ScrollView>
-    {docked && <QuickAdd bot={bot} view={view} bottom={bottom} />}
+    {docked && <QuickAdd bot={bot} view={view} bottom={bottom} kit={kit} />}
     {kit && <BotPanels key={JSON.stringify([content.scope, view.botId, view.id])} kit={kit} view={view} />}
   </View>;
   return keyboardManaged ? page : <DockedPage>{page}</DockedPage>;
