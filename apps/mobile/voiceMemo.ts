@@ -5,6 +5,7 @@ import { useChat, VoicePreviewsEnabled } from './chatContext';
 import { columns, memoPeaks } from './voicePeaks';
 import { transcribeMemo } from './voiceRecognition';
 
+export const voiceRecordBars = [4, 8, 16, 8, 4] as const;
 export const memoRates = [1, 1.25, 1.5, 2] as const;
 export function memoTime(ms: number) {
   const seconds = Math.floor(Math.max(ms, 0) / 1000);

@@ -2,10 +2,53 @@
 //! restrictions as an ordinary page. Never follow discovered oEmbed links.
 use super::{HEAD_LIMIT, bounded_bytes, fetch, image_url, metadata, page_head, plain};
 use html5gum::{DefaultEmitter, Token, Tokenizer};
-use reqwest::{Client, Url};
+use reqwest::{
+    Client, Url,
+    header::{HeaderMap, LOCATION},
+};
 use serde_json::{Value, json};
 
 type Card = (Value, Option<Url>);
+
+// Reddit's Share menu produces a short path that oEmbed rejects. Only
+// recognize links already admitted by the ordinary page policy.
+pub(super) fn reddit_share(url: &Url) -> Option<&str> {
+    if !matches!(url.domain()?, "www.reddit.com" | "reddit.com") || url.query().is_some() {
+        return None;
+    }
+    let path = url.path().strip_prefix("/r/")?;
+    let (sub, code) = path.strip_suffix('/').unwrap_or(path).split_once("/s/")?;
+    ((1..=21).contains(&sub.len())
+        && sub.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && code.len() == 10
+        && code.bytes().all(|b| b.is_ascii_alphanumeric()))
+    .then_some(sub)
+}
+
+// Treat Location as data. Never visit it. Discard tracking fields and
+// require a public post in the same community before using fixed oEmbed.
+pub(super) fn reddit_post(sub: &str, status: u16, headers: &HeaderMap) -> Option<Url> {
+    if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+        return None;
+    }
+    let mut locations = headers.get_all(LOCATION).iter();
+    let raw = locations.next()?.to_str().ok()?;
+    if locations.next().is_some()
+        || raw.len() > 2048
+        || !raw.bytes().all(|b| b.is_ascii_graphic())
+        || raw.contains(['#', '\\', ','])
+    {
+        return None;
+    }
+    let page = raw.split('?').next()?;
+    let (community, _) = page
+        .strip_prefix("https://www.reddit.com/r/")?
+        .split_once("/comments/")?;
+    if !community.eq_ignore_ascii_case(sub) {
+        return None;
+    }
+    Url::parse(&pepper_relays::social_preview_url(page)?).ok()
+}
 
 // The input is a canonical public post from pepper_relays::social_preview_url.
 // Use one metadata request. A missing, restricted or unusable post stays a link.
@@ -190,6 +233,67 @@ mod tests {
             panic!("Expected a public post")
         };
         url
+    }
+
+    #[test]
+    fn reddit_shares_lookup_the_public_post_without_forwarding_tracking() {
+        let raw = "https://www.reddit.com/r/Example/s/3aBcDE0fGh";
+        let Some(Page::Standard(url)) = page_url(raw) else {
+            panic!("Expected an eligible share link")
+        };
+        let sub = reddit_share(&url).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(LOCATION, concat!(
+            "https://www.reddit.com/r/example/comments/abc123/pears/",
+            "?share_id=tracking&utm_content=1&utm_medium=ios_app&utm_name=ioscss&utm_source=share&utm_term=1"
+        ).parse().unwrap());
+        let canonical = reddit_post(sub, 301, &headers).unwrap();
+        assert_eq!(
+            canonical,
+            post("https://www.reddit.com/r/example/comments/abc123/pears/")
+        );
+        let lookup = endpoint(&canonical).unwrap();
+        assert_eq!(lookup.domain(), Some("www.reddit.com"));
+        assert_eq!(lookup.path(), "/oembed");
+        assert_eq!(lookup.query_pairs().count(), 1);
+        assert_eq!(lookup.query_pairs().next().unwrap().1, canonical.as_str());
+        assert_eq!(url.as_str(), raw);
+        assert!(reddit_post(sub, 200, &headers).is_none());
+        headers.append(
+            LOCATION,
+            "https://www.reddit.com/r/example/comments/def456"
+                .parse()
+                .unwrap(),
+        );
+        assert!(reddit_post(sub, 301, &headers).is_none());
+    }
+
+    #[test]
+    fn reddit_shares_cannot_follow_arbitrary_redirects() {
+        for raw in [
+            "https://www.reddit.com.example.org/r/example/s/3aBcDE0fGh",
+            "https://www.reddit.com/r/example/s/3aBcDE0fGh?s=",
+            "https://www.reddit.com/r/example/s/3aBcDE0fGh/path",
+            "https://www.reddit.com/r/example/s/private",
+        ] {
+            assert!(reddit_share(&Url::parse(raw).unwrap()).is_none(), "{raw}");
+        }
+        for raw in [
+            "https://reddit.com.example.org/r/example/comments/abc123/",
+            "https://www.reddit.com@evil.example/r/example/comments/abc123/",
+            "https://www.reddit.com:443/r/example/comments/abc123/",
+            "http://www.reddit.com/r/example/comments/abc123/",
+            "https://www.reddit.com/r/other/comments/abc123/",
+            "https://www.reddit.com/r/example/s/00aAbBcC12",
+            "https://www.reddit.com/r/example/comments/abc123/../secret",
+            "https://www.reddit.com/r/example/comments/abc123/invite/",
+            "https://www.reddit.com/r/example/comments/abc123/#fragment",
+            "https://www.reddit.com/r/example/comments/abc123/title/commentid/",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(LOCATION, raw.parse().unwrap());
+            assert!(reddit_post("example", 302, &headers).is_none(), "{raw}");
+        }
     }
 
     #[test]

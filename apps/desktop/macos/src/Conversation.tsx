@@ -72,6 +72,7 @@ import { OnlineDot } from '../../../mobile/OnlineDot';
 import { AttachmentContents, AttachmentRow, DraftAttachment } from './AttachmentRow';
 import { discardDraft } from './attachmentIO';
 import { withCopyMedia } from './receivedVideo';
+import { VoiceRecordIcon } from '../../../mobile/VoiceRecordIcon';
 import { useVoiceTranscriptChoice } from '../../../mobile/voiceTranscriptSettings';
 import { useAttachmentComposer, VoiceRecorder } from './AttachmentComposer';
 import { pendingUpload, UploadBadge } from '../../../mobile/TransferProgress';
@@ -2136,7 +2137,7 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
               <Glyph name="xmark" size={16} color={c.muted} />
             </GlassButton> : canAddMedia && supportsVoice && attachment.canRecord && !value && !editing && !forwarding && !flight ?
               <GlassButton label="Record Voice Message" onPress={attachment.record} style={circle}>
-                <Glyph name="mic.fill" size={17} color={c.primary} />
+                <VoiceRecordIcon color={c.muted} />
               </GlassButton> : <Button label={editing ? 'Save edit' : 'Send'} primary onPress={() => submit()} style={circle}
               disabled={editing ? !canSave : busy || invalidVoice || !media.available || !hasContent(draft)}>
               <Glyph name={editing ? 'checkmark' : 'arrow.up'} size={18} color={c.onPrimary} />
