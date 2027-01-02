@@ -112,6 +112,8 @@
     "Lemons": ["lemon"],
     "Basil": ["fresh basil"],
     "Eggs": ["egg"],
+    "Soy milk": ["soymilk", "soya milk"],
+    "Coffee": ["café", "kaffee", "caffè"],
     "Milk": ["milks", "leche", "lait", "milch", "leite"],
     "Bread": ["loaf"],
     "Extra virgin olive oil": ["evoo"],
@@ -161,6 +163,10 @@
     "Brown rice", "Pasta sauce", "Tomato paste", "Tomato sauce", "Diced tomatoes", "Sun dried tomatoes",
     "Cherry tomatoes", "Sweet potatoes", "Red onions", "Yellow onions", "Baby spinach", "Salad mix",
     "Fresh ginger", "Lemon juice", "Maple syrup", "Black pepper", "Hot sauce", "Sea salt",
+    "Canned coconut milk", "Evaporated coconut milk", "Unsweetened soy milk", "Unsweetened almond milk",
+    "Barista oat milk", "Kefir", "AA batteries", "Jasmine rice",
+    "Coffee beans", "Ground coffee", "Coconut yogurt", "Rye bread", "White bread", "Multigrain bread",
+    "Organic milk", "Chocolate milk", "Mint tea", "Cocoa powder", "Extra large eggs",
     "Baking powder", "Brown sugar", "Vanilla extract", "Chocolate chips", "Tortilla chips", "Frozen peas",
     "Frozen berries", "Granola bars", "Laundry detergent", "Trash bags", "Hand soap", "Dishwasher tablets",
     "Dish towels", "Batteries", "Plastic wrap", "Paper plates", "Toothpaste", "Dog treats",
@@ -180,10 +186,11 @@
     'Apple cider','Almond flour','Apple butter','Apple chips','Applesauce pouches',
     'Gala apples','Fuji apples','Green apples','Honeycrisp apples','Granny Smith apples','Red apples','Pink Lady apples',
     'Dried apples','Crab apples','Baking apples','Pineapple juice','Canned pineapple','Pineapple chunks',
-    'Milk chocolate','Whole milk','Soy milk','Coconut milk','Lactose-free milk','Skim milk','2% milk','1% milk',
+    'Mini cucumbers','Minced garlic','Mineral water','Mint','Dark chocolate','Milk chocolate','Whole milk','Soy milk','Coconut milk','Lactose-free milk','Skim milk','2% milk','1% milk',
     'Egg whites','Eggplant','Egg substitute','Egg noodles','Egg yolks','Eggnog','Egg salad','Free range eggs','Large eggs','Brown eggs',
     'Button mushrooms','Baby carrots','Bagels','Brown rice','Body wash','Baby potatoes','Blueberry muffins','Basmati rice',
     'Biscuits','Black grapes','Baguette','Buffalo sauce','Black tea',
+    'Hot sauce','Hot dogs','Hot chocolate','Hot sauces','Hot dog buns','Hot cereal',
     'Banana chips','Banana peppers','Bandages','Banana bread','Green bananas','Ripe bananas','Baby bananas','Red bananas','Frozen bananas',
   ];
 
@@ -250,7 +257,17 @@
   // Exact product drawings supplement the original sheet. Keep the broader
   // artwork family for aisle sorting and for suggesting related products.
   const drawings = new Map();
-  [
+  // CSS positions span nine steps. The small sheets use every third step.
+  function sheet(name, width, cells) {
+    const step = 9 / (width - 1);
+    cells.forEach((labels, index) => {
+      const column = (index % width) * step;
+      const row = Math.floor(index / width) * step;
+      const classes = name + ' column-' + column + ' row-' + row;
+      for (const label of labels.split('|')) drawings.set(label, classes);
+    });
+  }
+  sheet('produce-extra', 4, [
     'almond|almonds|raw almonds|roasted almonds|whole almonds|salted almonds',
     'apple juice|apple juices|apple juice box|apple juice boxes|apple juice carton',
     'apple sauce|applesauce|apple sauces|applesauces|unsweetened applesauce',
@@ -265,19 +282,17 @@
     'flour|all-purpose flour|all purpose flour|plain flour|bread flour|whole wheat flour|wheat flour|cake flour|self-rising flour',
     'aluminum foil|aluminium foil|tin foil|tinfoil|kitchen foil|foil|foil roll|aluminum foil roll|aluminium foil roll',
     'gift wrap|wrapping paper|gift wrapping paper|gift wrap roll|wrapping paper roll',
-    'salt|table salt|kosher salt|sea salt|fine salt|iodized salt',
+    'salt|table salt|kosher salt|fine salt|iodized salt',
     'zucchini|zucchinis|courgette|courgettes',
-  ].forEach((labels, index) => {
-    for (const name of labels.split('|')) drawings.set(name, index);
-  });
+  ]);
+  const waiting = new WeakMap();
+  let ready = false;
   function picture(art, label) {
-    const extra = drawings.get(normalize(label.split(':')[0]));
-    // The position classes divide each axis into ninths. A four-column
-    // sheet uses every third position (0, 3, 6 and 9).
-    const index = extra == null ? sprite.indexOf(art) : (extra % 4) * 3 + Math.floor(extra / 4) * 30;
-    const icon = index < 0 ? element('span', 'g-letter', art)
-      : element('span', 'produce column-' + index % 10 + ' row-' + Math.floor(index / 10));
-    if (extra != null) icon.classList.add('produce-extra');
+    const exact = drawings.get(normalize(label.split(':')[0]));
+    const index = sprite.indexOf(art);
+    const classes = exact || (index >= 0 && 'column-' + (index % 10) + ' row-' + Math.floor(index / 10));
+    const icon = classes ? element('span', 'produce ' + classes) : element('span', 'g-letter', art);
+    if (!ready) waiting.set(icon, [art, label]);
     icon.setAttribute('aria-hidden', 'true');
     return icon;
   }
@@ -294,7 +309,19 @@
   let items, sequence, revision;
   const nextId = () => (++sequence).toString(16).padStart(16, '0');
   const bytes = text => new TextEncoder().encode(text).length;
-  const amount = /^(?:\d+\s+\d+\/\d+|\d+(?:[.,/]\d+)?|\d*[¼½¾⅓⅔])\s*(?:(?:x|×|g|kg|lbs?|oz|ml|l|gal|pt|qt|fl oz|dozen|bunch(?:es)?|bags?|boxes|box|cartons?|packs?|bottles?|cans?|jars?|pieces?|rolls?)\s+|\s+)/i;
+  const amount = /^(?:\d+\s+\d+\/\d+|\d+(?:[.,/]\d+)?|\d*[¼½¾⅓⅔])\s*(?:((?:x|×|g|kg|lbs?|oz|ml|l|gal|pt|qt|fl oz|dozen|bunch(?:es)?|bags?|boxes|box|cartons?|packs?|bottles?|cans?|jars?|pieces?|rolls?)\s+)|\s+)/i;
+  const productWithUnit = /^(?:(?:bottle|can)\s+openers?|box\s+of\s+tissues|roll\s+on\s+deodorant)$/i;
+  const suffixQuantity = /^(.+?) (\d+(?:[.,/]\d+)?(?: ?(?:kg|g|oz|lbs?|ml|l))?)$/i;
+  // A unit can also be the first word in a product name.
+  function quantityPrefix(text) {
+    const [prefix = '', unit] = text.match(amount) || [];
+    if (unit) {
+      const number = prefix.slice(0, -unit.length);
+      const name = normalize(text.slice(number.length).split(':')[0]);
+      if (/\s$/.test(number) && productWithUnit.test(name)) return number;
+    }
+    return prefix;
+  }
   const detail = item => [item.qty, item.note].filter(Boolean).join(' · ');
   const line = item => (item.qty ? item.qty + ' ' : '') + item.label + (item.note ? ': ' + item.note : '');
   function insert(text) {
@@ -302,8 +329,9 @@
     for (const entry of text.split(/(?<!\d),|,(?!\d)|;/)) {
       if (!entry.trim()) continue;
       const [raw, ...notes] = entry.trim().replace(/\s+/g, ' ').split(':');
-      const qty = raw.match(amount)?.[0].trim() || '';
-      const name = raw.replace(amount, '').trim();
+      const prefix = quantityPrefix(raw);
+      const qty = prefix.trim();
+      const name = raw.slice(prefix.length).trim();
       const label = name.slice(0, 1).toUpperCase() + name.slice(1);
       const note = notes.join(':').trim();
       if (!label) return 'Give this item a name.';
@@ -331,7 +359,7 @@
     inspect.querySelector('b').textContent = title;
     inspect.querySelector('code').textContent = JSON.stringify(value, null, 2);
   }
-  const move = item => (item.checked ? 'move.v1.primary.undo.' : 'move.v1.secondary.recent.buy.') + item.id;
+  const move = item => (item.checked ? 'restore.' : 'complete.') + item.id;
   // Both fields identify the shared tab. The temporary participant grant
   // only addresses a private keyboard.
   const target = 'cga_' + 'a'.repeat(32);
@@ -356,7 +384,7 @@
     if (items.some(other => other !== item && other.identity === identity)) return 'That variant is already on this list.';
     const id = item.id;
     Object.assign(item, {qty, note, identity, id:nextId()});
-    update('quantity.' + id, {quantity:value}, 'Details saved');
+    update('edit.' + id, {quantity:value}, 'Details saved');
   }
   function editQuantity(item) {
     restore.hidden = true;
@@ -451,7 +479,7 @@
         grid.append(tile(name, illustration(name), '', () => {
           const error = insert(name);
           if (error) return get('.g-find [role=alert]').textContent = error;
-          update('move.v1.primary.shelf.' + key.replaceAll(' ', '-'), {}, name + ' added');
+          update('choose.' + key.replaceAll(' ', '-'), {}, name + ' added');
           focusItem(items.at(-1));
         }));
       }
@@ -462,25 +490,86 @@
     }
   }
 
-  // Index the example once. A typed quantity replaces the previous one;
+  // Index the example. A typed quantity replaces the previous one;
   // different notes remain distinct choices for the same product.
   const names = new Map();
+  const ambiguous = new Set();
   const catalog = [];
+  const productsByKey = new Map();
   // Follow the shelf order for related picks, separating fruit and vegetables.
   const fruits = new Set('apples bananas cherries fruit grapes lemons oranges pineapple strawberries watermelon'.split(' '));
   const family = art => fruits.has(art) ? 'fruit' : aisles.find(row => row.includes(art));
-  const excluded = new Set(['shopping', 'groceries', 'fruit', 'drink', 'snack', 'vegetable']);
+  const excluded = new Set(['shopping', 'groceries', 'drink', 'snack', 'vegetable']);
   const popular = new Set();
-  const products = Object.values(artwork).flat().sort().map(key => key[0].toUpperCase() + key.slice(1));
-  for (const label of [...staples, ...Object.keys(synonyms), ...extra, ...products]) {
-    const key = normalize(label);
-    if (excluded.has(key) || names.has(key)) continue;
-    const keys = [key, ...(synonyms[label] || []).map(normalize)];
-    for (const alias of keys) if (!names.has(alias)) names.set(alias, key);
-    catalog.push({label, key, keys, art:illustration(label)});
+  // The client lists regional products after everyday items. A pipe links
+  // aliases of one product. A semicolon groups distinct products on one
+  // result tile, so an exact match can surface the requested variant.
+  const tileNames = new Map();
+  function indexCatalog(groups) {
+    catalog.length = 0;
+    ambiguous.clear();
+    names.clear();
+    productsByKey.clear();
+    tileNames.clear();
+    const illustrated = new Map();
+    for (const group of groups) {
+      for (const product of group.split(';')) {
+        const [label, ...aliases] = product.split('|');
+        illustrated.set(label, aliases);
+        if (group.includes(';')) tileNames.set(normalize(label), group);
+      }
+    }
+    const products = Object.values(artwork).flat().sort().map(key => key[0].toUpperCase() + key.slice(1));
+    const aliasesOnly = new Set([...illustrated.values(), ...Object.values(synonyms)].flat().map(normalize));
+    for (const label of [...staples, ...Object.keys(synonyms), ...extra, ...illustrated.keys(), ...products]) {
+      const key = normalize(label);
+      if (excluded.has(key) || names.has(key) || (aliasesOnly.has(key) && !illustrated.has(label))) continue;
+      const keys = [...new Set([label, ...(synonyms[label] || []), ...(illustrated.get(label) || [])].map(normalize))];
+      names.set(key, key);
+      const row = {label, key, keys, art:illustration(label)};
+      catalog.push(row);
+      productsByKey.set(key, row);
+    }
+    // Literal names win over aliases. Artwork alone never creates an alias.
+    for (const {key, keys} of catalog) {
+      for (const alias of keys) {
+        if (!names.has(alias)) names.set(alias, key);
+        else if (names.get(alias) !== key) ambiguous.add(alias);
+      }
+    }
+    indexFamilies();
   }
-  const lookup = key => names.get(key) || names.get(key + 's') || key;
-  const productKey = text => lookup(normalize(text.split(':')[0]));
+  const families = new Map();
+  function indexFamilies() {
+    families.clear();
+    for (const row of catalog) {
+      for (let i = row.key.indexOf(' '); i >= 0; i = row.key.indexOf(' ', i + 1)) {
+        const tail = row.key.slice(i + 1);
+        if (!names.has(tail)) continue;
+        if (!families.has(tail)) families.set(tail, []);
+        families.get(tail).push(row);
+      }
+    }
+    for (const [name, rows] of families) {
+      const strength = row => (families.get(row.key)?.length || 0) * 10 +
+        row.keys.filter(key => key.endsWith(' ' + name)).length;
+      rows.sort((a, b) => strength(b) - strength(a) || a.label.length - b.label.length);
+    }
+  }
+  indexCatalog([]);
+  function lookup(key) {
+    if (key.length < 3 || names.has(key)) return names.get(key);
+    const singular = /[^aeiou]ies$/.test(key) ? key.slice(0, -3) + 'y'
+      : /(ches|shes|xes|sses)$/.test(key) ? key.slice(0, -2)
+      : key.length > 3 && /[^siu]s$/.test(key) ? key.slice(0, -1) : key;
+    const plural = /[^aeiou]y$/.test(key) ? key.slice(0, -1) + 'ies'
+      : /(ch|sh|x|s|z|o)$/.test(key) ? key + 'es' : key + 's';
+    return names.get(singular) || names.get(plural);
+  }
+  const productKey = text => {
+    const key = normalize(text.split(':')[0]);
+    return lookup(key) || key;
+  };
   function score(key, query) {
     if (key === query) return 0;
     if (key.startsWith(query)) return 2;
@@ -488,21 +577,105 @@
     if (key.includes(' ' + query) || key.includes('-' + query)) return 4;
     return key.includes(query) ? 6 : Infinity;
   }
-  function suggestions(text, last) {
-    const prefix = text.match(amount)?.[0] || '';
+  // Only recognized qualities may split an exact product. For example,
+  // coconut milk stays a product, while whole can describe several milks.
+  const qualities = new Set([
+    'whole', 'organic', 'free range', 'free-range', 'fair trade', 'fresh', 'ripe', 'seedless',
+    'gala', 'fuji', 'granny smith', 'honeycrisp', 'extra firm', 'full fat', 'unsweetened',
+    'unsalted', 'unfiltered', 'crisp', 'dark roast', 'extra large', 'medium', 'large', 'small',
+  ]);
+  const sameNote = (a, b) => a.toLowerCase().normalize() === b.trim().replace(/\s+/g, ' ').toLowerCase().normalize();
+  function modifiers(text) {
+    const picks = [];
+    const prefix = quantityPrefix(text);
+    const input = text.slice(prefix.length).trim();
+    if (!input.includes(' ') || /[:,;\p{C}]/u.test(input) || input.length > 192 ||
+        productWithUnit.test(input) || (!prefix && suffixQuantity.test(input))) return {picks};
+    const query = normalize(input);
+    const exact = lookup(query);
+    const words = input.split(/\s+/);
+    if (words.length > 16) return {picks};
+    const keys = words.map(normalize);
+    const hits = new Map();
+    function add(row, note, complete = false) {
+      const id = tileNames.get(row.key) || row.key;
+      if (hits.has(id) || /\b(and|or|plus|with|for|of|buy|please)\b|[+&/]/iu.test(note) ||
+          !/\p{L}/u.test(note) || bytes(note) > 96 ||
+          bytes(row.label) > 96 || bytes(prefix.trim() + ' · ' + note) > 128) return;
+      hits.set(id, {row, note, complete});
+    }
+    // Prefer the longest complete name. Keep words on either side as
+    // typed, including accents, spelling and punctuation in a brand.
+    for (let n = Math.min(6, words.length - 1); n && !hits.size; n--) {
+      const aliases = [];
+      for (let i = 0; i + n <= words.length; i++) {
+        const key = keys.slice(i, i + n).join(' ');
+        if (key.length < 2) continue;
+        const row = productsByKey.get(names.get(key));
+        if (!row) continue;
+        if (ambiguous.has(key)) return {picks};
+        const note = [...words.slice(0, i), ...words.slice(i + n)].join(' ');
+        if (exact && !qualities.has(normalize(note))) continue;
+        if (key === row.key) add(row, note, true);
+        else aliases.push({row, note});
+      }
+      for (const {row, note} of aliases) add(row, note, true);
+      if (!exact && !hits.size) {
+        const key = keys.slice(-n).join(' ');
+        if (key.length < 2) continue;
+        const note = words.slice(0, -n).join(' ');
+        for (const row of catalog) {
+          if (row.key.startsWith(key)) add(row, note);
+          if (hits.size === 6) break;
+        }
+      }
+    }
+    const first = hits.values().next().value;
+    if (!first) return {picks};
+    const noteKey = normalize(first.note);
+    const other = lookup(noteKey);
+    const partial = !exact && catalog.some(row => row.key.startsWith(query));
+    const uncertain = /^(cups?|tbsp|tsp|tablespoons?|teaspoons?|pounds?|ounces?|cases?|liters?|grams?)\b/.test(noteKey) ||
+      /\b(cooker|opener|press|watch|card|pencil|filter|teeth|powder|bar|overnight|less)\b/.test(noteKey);
+    const confident = hits.size === 1 && first.complete && !partial && !uncertain &&
+      (!other || (other === first.row.key && noteKey !== other) || qualities.has(noteKey));
+    for (const row of families.get(first.row.key) || []) {
+      if (hits.size >= 6) break;
+      if (row.key !== exact && !row.key.startsWith(noteKey + ' ') &&
+          !qualities.has(row.key.slice(0, -first.row.key.length).trim())) add(row, first.note);
+    }
+    let preferred, blocked;
+    for (const hit of [...hits.values()].slice(0, 6)) {
+      const {row, note} = hit;
+      const existing = items.find(item => productKey(item.label) === row.key && sameNote(item.note, note));
+      if (existing && !existing.checked && !prefix) {
+        if (hit === first && confident) blocked = existing;
+        continue;
+      }
+      const label = existing?.label || row.label;
+      const qty = prefix.trim() || existing?.qty;
+      const variant = {label, qty, note:existing?.checked ? existing.note : note};
+      const value = line(variant);
+      if (hit === first && confident) preferred = value;
+      picks.push({label, hint:detail(variant), value, preferred:value === preferred, mask:existing?.art || row.art, amount:qty});
+    }
+    return {picks, preferred, blocked};
+  }
+  function suggestions(text, last, picks) {
+    const prefix = quantityPrefix(text);
     const input = text.slice(prefix.length).trim();
     const query = normalize(input);
     const exact = lookup(query);
-    const suffix = !prefix && !names.has(query) && !query.includes(':') &&
-      query.match(/^(.+?) (\d+(?:[.,/]\d+)?(?: ?(?:kg|g|oz|lbs?|ml|l))?)$/);
-    const adjust = suffix && names.get(suffix[1]);
+    const suffix = !prefix && !exact && !query.includes(':') &&
+      query.match(suffixQuantity);
+    const adjust = suffix && lookup(suffix[1]);
     const active = new Set(items.filter(item => !item.checked).map(item => productKey(item.label)));
     const history = new Set(recent().map(item => productKey(item.label)));
     const rows = [];
     const related = last && family(last.art);
     function add(label, key, keys, art, item) {
       const qty = key === adjust ? suffix[2] : prefix.trim();
-      if (!qty && active.has(key)) return;
+      if (!qty && active.has(key) && !item?.checked) return;
       let rank = 0;
       if (!query) {
         rank = Number(!popular.has(label));
@@ -513,24 +686,37 @@
       }
       if (!Number.isFinite(rank)) return;
       const value = qty ? qty + ' ' + label : item ? line(item) : label;
-      const hint = [qty || (item ? item.qty : details[label]), item && 'Recent'].filter(Boolean).join(' · ');
-      rows.push({label, value, hint, mask:art, rank, amount:qty || item?.qty});
+      const hint = [qty || (item ? item.qty : details[label]), item?.checked && 'Recent'].filter(Boolean).join(' · ');
+      rows.push({label, value, hint, mask:art, rank, group:!item && tileNames.get(key), amount:qty || item?.qty});
     }
     if (text) {
-      for (const item of recent()) {
+      for (const item of [...items.filter(row => !row.checked), ...recent()]) {
         const key = productKey(item.label);
-        const label = line(item).replace(amount, '');
-        add(label, key, [normalize(item.label), normalize(label), key], item.art, item);
+        const label = [item.label, item.note].filter(Boolean).join(': ');
+        const keys = productsByKey.get(key)?.keys || [key];
+        add(label, key, [normalize(item.label), normalize(label), ...keys], item.art, item);
       }
     }
     for (const {label, key, keys, art} of catalog) {
-      if (!history.has(key)) add(label, key, keys, art);
+      if (!history.has(key) && !active.has(key)) add(label, key, keys, art);
     }
-    const matches = rows.sort((a, b) => a.rank - b.rank).slice(0, query ? 24 : 8);
-    if (query && !names.has(query) && (prefix || !active.has(query)) &&
+    const matches = [], groups = new Set();
+    for (const row of rows.sort((a, b) => a.rank - b.rank)) {
+      if (row.group && groups.has(row.group)) continue;
+      if (row.group) groups.add(row.group);
+      matches.push(row);
+      if (matches.length === (query ? 24 : 8)) break;
+    }
+    if (picks.length) {
+      const at = picks[0].preferred || exact ? 0 : matches.length;
+      matches.splice(at, 0, ...picks.slice(0, 3));
+      matches.push(...picks.slice(3));
+      matches.splice(24);
+    }
+    if (query && !exact && (prefix || !active.has(query)) &&
         !matches.some(row => normalize(row.label) === query || normalize(row.value) === normalize(text))) {
       matches.push({label:input, value:text, hint:[prefix.trim(), 'Custom'].filter(Boolean).join(' · '),
-        mask:initial(input), custom:true, amount:prefix});
+        mask:aliases.get(normalize(input.split(':')[0])) || initial(input), custom:true, amount:prefix});
     }
     return matches;
   }
@@ -591,8 +777,13 @@
     error.textContent = '';
     if (!show) return;
     restore.hidden = true;
-    const key = productKey((text || last).replace(amount, ''));
-    const hits = items.filter(item => !item.checked && productKey(item.label) === key);
+    const {picks, preferred, blocked} = modifiers(text);
+    action.setAttribute('aria-label', preferred || blocked ? 'Add as typed, ' + text : 'Add item');
+    const entry = preferred || (blocked && line(blocked)) || text || last;
+    const [name, ...notes] = entry.slice(quantityPrefix(entry).length).split(':');
+    const key = productKey(name);
+    const hits = items.filter(item => !item.checked && productKey(item.label) === key &&
+      (!notes.length || sameNote(item.note, notes.join(':'))));
     const item = hits.length === 1 && hits[0];
     selected.hidden = !last && !item;
     selected.querySelector('[aria-hidden]')?.remove();
@@ -613,7 +804,7 @@
     };
     ideas.querySelector('.g-caption').hidden = !!text || !!last;
     results.classList.toggle('g-chips', !text);
-    results.replaceChildren(...suggestions(text, last && item).map(({label, hint, mask, value, custom, amount}) => {
+    results.replaceChildren(...suggestions(text, last && item, picks).map(({label, hint, mask, value, custom, amount}) => {
       const button = tile(label, mask, text && hint, () => submit(value));
       if (custom) button.classList.add('g-custom');
       if (amount) button.classList.add('g-with-amount');
@@ -643,7 +834,19 @@
   field.oninput = field.onfocus = field.onclick = () => search(true);
   form.onkeydown = e => {
     if (e.isComposing) return;
-    if (e.key === 'Escape') {
+    // Return chooses a confident interpretation. The + button and
+    // form submission still add the original text, including compounds.
+    if (e.key === 'Enter' && e.target === field) {
+      const {preferred, blocked} = modifiers(field.value.trim());
+      if (blocked) {
+        e.preventDefault();
+        get('.g-live').textContent = 'Already on the list';
+        return;
+      }
+      if (!preferred) return;
+      e.preventDefault();
+      submit(preferred);
+    } else if (e.key === 'Escape') {
       e.preventDefault();
       dismiss();
     } else if ((e.target === field || results.contains(e.target)) &&
@@ -680,7 +883,7 @@
     const tomato = items[0];
     packet('Worker → Pepper · Button without artwork', {
       type:'button', label:tomato.label, actionId:move(tomato), style:'primary',
-      tile:{checked:false, edit:{actionId:'quantity.' + tomato.id, prompt:{
+      tile:{checked:false, move:'secondary', edit:{actionId:'edit.' + tomato.id, prompt:{
         title:'Edit Tomatoes', label:'Quantity or quantity: details', field:'quantity', value:'1', submit:'Save',
       }}},
     });
@@ -699,4 +902,30 @@
   }
   start();
   root.hidden = false;
+
+  // Keep the basic list usable even when the extra catalog is unavailable.
+  // Upgrade icons in place without disturbing dialog state or list focus.
+  let loading;
+  function loadCatalog() {
+    if (loading) return;
+    loading = import('./bushel-catalog.js').then(({sheets, products}) => {
+      for (const [name, width, cells] of sheets) sheet(name, width, cells);
+      indexCatalog(products);
+      ready = true;
+      for (const icon of root.querySelectorAll('.produce, .g-letter')) {
+        const args = waiting.get(icon);
+        if (args) icon.replaceWith(picture(...args));
+      }
+      if (document.activeElement === field && field.value.trim() && !error.textContent) search(true);
+    }, () => { loading = null; });
+  }
+  root.addEventListener('focusin', loadCatalog);
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      loadCatalog();
+    }, {rootMargin:'300px'});
+    observer.observe(root);
+  } else loadCatalog();
 })();

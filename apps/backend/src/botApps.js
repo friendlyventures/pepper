@@ -27,6 +27,7 @@ const action = {
 
 export const appLinks = [
   ["run", "Run the app"],
+  ["native-sdk", "Python SDK"],
   ["connect", "Enable app features"],
   ["accounts", "Route by account"],
   ["publish", "Draw a shopping list"],
@@ -48,6 +49,35 @@ export const apps = `
   <li>Tap Milk on one account. Open Basket on its paired device and on the other account. Only the first shopper’s devices should show the change.</li>
 </ol>
 <p>When you’re done, <a href="/bots/start#restore">restore the chats</a> before removing access. Use <strong>Remove from contacts</strong> to revoke one assignment. Turn off <strong>Personal apps</strong> to revoke all guest routes. The owner has separate permissions.</p>
+
+<h2 id="native-sdk">Build native views with the Python SDK</h2>
+<p>In this lighting panel, moving the slider to zero shows a warning on the device. Only <strong>Apply</strong> sends an action to the worker. Save the example as <code>lights.py</code> beside <a href="https://github.com/friendlyventures/pepper/blob/main/examples/bots/python/pepper_ui.py">pepper_ui.py</a>. Run <code>python3 lights.py</code> to see the view as JSON.</p>
+${sample("python", `import json
+import pepper_ui as ui
+
+lights = ui.Panel(
+    ui.Range(
+        "level", "Brightness",
+        min=0, max=100,
+        value=60, step=5, unit="%",
+    ),
+    ui.When(
+        "level", "0",
+        ui.Text("Lights will turn off."),
+    ),
+    ui.Button("apply", "Apply"),
+)
+view = ui.View(
+    "lights", "Studio", lights,
+    fallback="Set the brightness",
+)
+print(json.dumps(view.wire()))`)}
+<p>The <a href="/bots/reference#actions">action</a> carries the brightness in <code>fields.level</code>. Check the sender’s access and validate the value in your worker before changing the lights.</p>
+<p>From the root of a <a href="https://github.com/friendlyventures/pepper/tree/main/examples/bots/python">Pepper checkout</a>, run <a href="https://github.com/friendlyventures/pepper/blob/main/examples/bots/python/studio.py">studio.py</a> to print the views locally. You don’t need credentials.</p>
+${sample("shell", `cd examples/bots/python
+python3 studio.py gear
+python3 studio.py home`)}
+<p>Compare the <a href="https://github.com/friendlyventures/pepper/blob/main/docs/bots/v1/fixtures/gear.json">equipment tab</a> with its <a href="/bots/reference#packs">search data</a>. Then compare the <a href="https://github.com/friendlyventures/pepper/blob/main/docs/bots/v1/fixtures/home.json">home panel</a> with its <a href="https://github.com/friendlyventures/pepper/blob/main/docs/bots/v1/fixtures/home-active.json">active state</a>. See the <a href="/bots/reference#blocks">block reference</a> for layout, visibility and input controls.</p>
 
 <h2 id="connect">Enable app features</h2>
 <p>Look at <code>session</code> in the download. After checking the node identity, it sends the following capabilities. These examples use fictional values. Send each JSON object on one line followed by a newline.</p>

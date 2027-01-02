@@ -10,14 +10,14 @@ export const shopping = `<section id="bushel" class="bushel" aria-labelledby="bu
     <p>Everyone in the group can add groceries to the same list. Check off Tomatoes, then tap it under Recently used to put it back.</p>
     ${tour('bushel', 'Bushel')}
     <div class="market-example">
-      <p>Try adding <strong>2 kg apples, eggs</strong> in one go. Hold a tile or use its pencil to change the quantity.</p>
+      <p>Type <strong>Whole milk</strong> and press Return to add Milk with a note. Tap <strong>+</strong> to keep the exact name. Try <strong>2 kg apples, eggs</strong> to add two items at once.</p>
       <details class="inspect">
         <summary>Inspect the JSON</summary>
         <p>Start with the Tomatoes button. Try a tile or add an item to see the event Pepper sends to the worker. The IDs and grant are fictional.</p>
         <div><b id="wire-title">Worker → Pepper · Button</b><pre tabindex="0" aria-label="Bushel JSON sample"><code></code></pre>
         <button type="button" data-copy><span aria-live="polite">Copy</span></button></div>
       </details>
-      <a href="/bots/reference#tiles">Build a searchable grid →</a><br>
+      <a href="/bots/reference#packs">Build a searchable collection →</a><br>
       <a href="/bots/start">Run the Basket starter in Python →</a>
     </div>
   </div>

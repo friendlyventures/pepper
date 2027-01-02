@@ -125,6 +125,18 @@
 .groceries .g-chips :is(.produce,.g-letter) { width:24px; height:24px }
 .produce { background:currentColor; mask:url(/site/produce.webp) var(--produce-x,0%) var(--produce-y,0%)/1000% no-repeat }
 .produce-extra { mask-image:url(/site/produce-extra.webp); mask-size:400% }
+.produce-staples { mask-image:url(/site/produce-staples.webp); mask-size:400% }
+.produce-1 { mask-image:url(/site/produce-1.webp) }
+.produce-2 { mask-image:url(/site/produce-2.webp) }
+.produce-3 { mask-image:url(/site/produce-3.webp) }
+.produce-4 { mask-image:url(/site/produce-4.webp) }
+.produce-5 { mask-image:url(/site/produce-5.webp) }
+.produce-6 { mask-image:url(/site/produce-6.webp) }
+.produce-7 { mask-image:url(/site/produce-7.webp) }
+.produce-8 { mask-image:url(/site/produce-8.webp) }
+.produce-9 { mask-image:url(/site/produce-9.webp) }
+.produce-10 { mask-image:url(/site/produce-10.webp) }
+.produce-11 { mask-image:url(/site/produce-11.webp); mask-size:400% }
 .column-1 { --produce-x:calc(100% * 1 / 9) }
 .column-2 { --produce-x:calc(100% * 2 / 9) }
 .column-3 { --produce-x:calc(100% * 3 / 9) }
