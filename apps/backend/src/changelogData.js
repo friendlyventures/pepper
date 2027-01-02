@@ -1,6 +1,22 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-02', id: 'public-link-previews',
+    builds: { ios: '1.1.24 · Internal TestFlight build 43', android: '1.1.24 · Google Play internal build 33', mac: '1.1.64', windows: '1.1.57', linux: '1.1.34' },
+    changes: [
+      'Update to Pepper Node 1.1.25 or later to share previews for more public links, including articles with accented characters in their addresses.',
+      'When you paste an Amazon product link, the preview can show the product photo even if the link includes a referral code.',
+      'Pepper leaves common tracking parameters out of preview requests and keeps the original link for taps.',
+    ],
+  },
+  {
+    date: '2027-01-02', id: 'node-public-link-previews', builds: { node: '1.1.25' },
+    changes: [
+      'Updated apps can share previews for more public product and article links.',
+      'People on older nodes can still open the original link when a preview is unavailable.',
+    ],
+  },
+  {
     date: '2027-01-02', id: 'shopping-list-search',
     builds: { ios: 'App update · Internal TestFlight 1.1.23 (42)', android: 'App update · Google Play internal 1.1.23 (32)', mac: '1.1.63', windows: '1.1.56', linux: '1.1.33' },
     changes: [
