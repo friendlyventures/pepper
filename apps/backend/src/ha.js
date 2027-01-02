@@ -32,6 +32,8 @@ const neighborhood = `<svg class="ha-sky" viewBox="0 0 600 240" fill="none" aria
 
 // On the homepage, start with the fan shortcut so there is no timed request.
 export function homeStage(textFirst = false) {
+  // Keep the hook for cached ha.js, which toggles it whenever the mode changes.
+  const shortcut = textFirst ? '' : 'The owner approved this shortcut in advance.';
   return `<div class="ha-stage">
     ${neighborhood}
     <div class="ha-device">
@@ -58,7 +60,7 @@ character warm</p>
         </div>
         <div class="ha-actions" hidden></div>
       </div>
-      <p class="ha-shortcut" hidden>The owner approved this shortcut in advance.</p>
+      <p class="ha-shortcut" hidden>${shortcut}</p>
       <button class="ha-replay" type="button" hidden>Replay example</button>
     </div>
     <div class="ha-switch" role="group" aria-label="Choose an example" hidden>
