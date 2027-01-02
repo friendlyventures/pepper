@@ -1,6 +1,16 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-02', id: 'instant-tiles',
+    builds: { ios: 'App update · Internal TestFlight 1.1.22 (41)', android: 'App update · Google Play internal 1.1.22 (31)', mac: '1.1.60', windows: '1.1.53', linux: '1.1.30' },
+    changes: [
+      'Apps can now move a tile as soon as you tap it. In Bushel, check off an item and it moves out of your shopping list right away.',
+      'If the app rejects the change, the tile moves back.',
+      'Search suggests new items instead of repeating your recent ones. Type a name to find it again.',
+      'On iPhone and Android, tap the menu on a list to see its name and actions. Send and Save also respond to taps a little beyond the button.',
+    ],
+  },
+  {
     date: '2027-01-02', id: 'app-tab-keyboard',
     builds: { ios: 'App update · Internal TestFlight 1.1.22 (41)', android: 'App update · Google Play internal 1.1.22 (31)' },
     changes: [
