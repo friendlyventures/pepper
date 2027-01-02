@@ -47,7 +47,7 @@ pub(super) fn sensitive(path: &str) -> bool {
 
 /// Accept only explicit share parameters on a recognized host and route.
 /// Drop every parameter except YouTube's video ID when constructing the URL.
-/// See apps/desktop/windows/src/adapters/socialPreview.ts for the synchronous
+/// See apps/mobile/links/socialPreview.ts for the synchronous
 /// Windows check. Do not use this policy for image sources or arbitrary links.
 pub fn social_preview_url(raw: &str) -> Option<String> {
     if raw.len() > 2048 || !raw.is_ascii() || !raw.get(..8)?.eq_ignore_ascii_case("https://") {

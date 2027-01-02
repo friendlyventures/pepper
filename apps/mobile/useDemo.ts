@@ -118,7 +118,7 @@ export function useDemoEcho(
     schedule(250, () => advance('delivered'));
     schedule(800, () => advance('read'));
     if (!file) void (prepared ? prepared.pending ?? Promise.resolve(prepared.page)
-      : createLinkPreview(body, true, true, true)).then(value => {
+      : createLinkPreview(body, true, true, true, true)).then(value => {
       if (value || prepared?.pending) preview(id, value ?? null);
     }).catch(() => {});
     // One continuous typing indicator per peer, even for a burst of photos.

@@ -1,7 +1,7 @@
 import type { LinkPreview } from '../model';
 import { createLinkPreview, previewLink } from './preview';
 
-type Support = { rich: boolean; social: boolean; maps: boolean; saved: boolean; local: string };
+type Support = { rich: boolean; social: boolean; maps: boolean; publicPages?: boolean; saved: boolean; local: string };
 export type PreparedPreview = {
   href: string;
   page?: LinkPreview | null;
@@ -14,7 +14,7 @@ type Entry = PreparedPreview & { token: string; card?: ComposerCard };
 // One cache per signed-in mailbox, never shared between accounts or processes.
 // Restoring a draft can reuse its local result but cannot initiate a request.
 export function createComposerPreviews(
-  initial: Support | null = { rich: true, social: true, maps: true, saved: true, local: '' },
+  initial: Support | null = { rich: true, social: true, maps: true, publicPages: true, saved: true, local: '' },
   onDismiss?: (peer: string, body: string) => void,
 ) {
   let support = initial;
@@ -27,7 +27,7 @@ export function createComposerPreviews(
   }
   function link(peer: string, text: string) {
     if (!support || (peer === support.local && !support.saved) || text.length > 4000) return;
-    return previewLink(text, support.rich, support.social, support.maps);
+    return previewLink(text, support.rich, support.social, support.maps, support.publicPages === true);
   }
   return {
     subscribe(notify: () => void) {
@@ -54,7 +54,7 @@ export function createComposerPreviews(
       const { href, host } = target;
       const existing = entries.get(peer);
       if (existing?.href === href && existing.card) return true;
-      const pending = createLinkPreview(pasted, support.rich, support.social, support.maps);
+      const pending = createLinkPreview(pasted, support.rich, support.social, support.maps, support.publicPages === true);
       const token = target.destination ?? target.text;
       const entry = { href, token, pending, card: { href, host, loading: true } };
       set(peer, entry);

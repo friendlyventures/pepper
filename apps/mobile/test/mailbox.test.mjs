@@ -6461,12 +6461,13 @@ test('a quick Maps share sends the text first and queues one card after confirma
   assert.equal(mail.nextPreviewUpdate().id, draft.id);
 });
 
-test('reconnect drops unsupported saved, map and social cards before uploading an ordinary preview', async t => {
+test('reconnect drops unsupported saved, public, map and social cards before uploading an ordinary preview', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const old = { ...page, canSaveMessages: true, canLinkPreview: true, canRichLinkPreview: true, messages: [] };
   mail.applyPage(device, { ...old, canSavedLinkPreview: true, canSocialLinkPreview: true });
   for (const [recipient, body] of [[account.id, href], [peer.id, 'https://www.tiktok.com/@author/video/1234'],
-    [peer.id, 'https://x.com/author/status/1234?s=12'], [peer.id, 'https://maps.app.goo.gl/Example123?g_st=ic'], [peer.id, href]]) {
+    [peer.id, 'https://x.com/author/status/1234?s=12'], [peer.id, 'https://maps.app.goo.gl/Example123?g_st=ic'],
+    [peer.id, 'https://example.org/article?id=123'], [peer.id, href]]) {
     const draft = mail.enqueue(device, recipient, body);
     mail.accepted(device, { ...draft, status: 'delivered' });
     mail.finishPreviewFetch(mail.nextPreviewFetch(), { href: body, title: 'Example' });
@@ -6479,7 +6480,7 @@ test('reconnect drops unsupported saved, map and social cards before uploading a
   };
   useMailbox(device, assert.fail, () => {}, {});
   await setImmediate();
-  for (let i = 0; i < 5 && mail.nextPreviewUpdate(); i++) {
+  for (let i = 0; i < 6 && mail.nextPreviewUpdate(); i++) {
     t.mock.timers.tick(0);
     await setImmediate();
   }

@@ -159,7 +159,9 @@ Type `@` and part of a name to mention someone. Mentions respect mute settings. 
 
 Paste a public link to see a preview as you write. You can send right away. Select **×** to keep the link and send without the preview. That choice stays with this draft on this device.
 
-Pasting or sending a link, including to **Saved Messages**, may request a title, description and thumbnail. The site and its image host can see your IP address even if you remove the preview or never send. Typing, opening a chat or restoring a draft won’t start a lookup.
+Pasting or sending a link, including to **Saved Messages**, may request a title, description and thumbnail. Your device contacts the site directly. The site, a supported short-link service and the image host can see your IP address even if you remove the preview or never send. Typing, opening a chat or restoring a draft won’t start a lookup.
+
+Pepper keeps the link you pasted. When requesting a preview, it leaves out recognized tracking tags and keeps supported details such as article numbers and language choices. Private invitations, sign-in links and unrecognized query parameters can prevent a preview. If a site requires sign-in or an older node can’t share the card, you can still send and open the link.
 
 Web links in chats, **Shared links** and bot apps open inside Pepper by default. For example, select an RSS headline, picture or **Read article**, then close the browser to return to the same story. The browser’s Back button steps through pages you’ve visited.
 

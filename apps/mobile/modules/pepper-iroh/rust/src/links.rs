@@ -30,8 +30,8 @@ const IMAGE_LIMIT: usize = 2 * 1024 * 1024;
 const THUMBNAIL_LIMIT: usize = 12 * 1024;
 static SLOTS: Semaphore = Semaphore::const_new(3);
 
-// Only simple, credential-free HTTPS links. Reject unrecognized queries, fragments, ports,
-// token-like paths and escapes before URL parsing can normalize them away.
+// Images have stricter rules than user-supplied pages. Never transfer a
+// page's new query permissions to URLs supplied by remote markup.
 fn eligible(raw: &str) -> Option<Url> {
     static PUBLIC_PAGE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)\Ahttps://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?:/[a-z0-9._~/-]*)?\z").unwrap()
@@ -113,6 +113,8 @@ impl Resolve for PublicDns {
     }
 }
 
+mod transport;
+
 fn preview_client() -> Option<Client> {
     // Explicit trust roots and provider keep this independent from Iroh's
     // initialization and avoid platform-specific certificate APIs on Android.
@@ -129,6 +131,12 @@ fn preview_client() -> Option<Client> {
         .dns_resolver(PublicDns)
         .https_only(true)
         .no_proxy()
+        // Limit both sides of the decoder in transport, even when another
+        // dependency enables an automatic decoding feature on reqwest.
+        .no_gzip()
+        .no_deflate()
+        .no_brotli()
+        .no_zstd()
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .build()
@@ -139,6 +147,7 @@ async fn request(client: &Client, url: &Url, accept: &'static str) -> Option<req
     client
         .get(url.clone())
         .header(ACCEPT, accept)
+        .header(reqwest::header::ACCEPT_ENCODING, "gzip, deflate, br")
         .send()
         .await
         .ok()
@@ -168,14 +177,27 @@ async fn fetch_with_www(
     url: &Url,
     accept: &'static str,
 ) -> Option<reqwest::Response> {
-    let response = request(client, url, accept).await?;
-    if response.status().is_redirection() {
-        let target = www_alias(url, response.status().as_u16(), response.headers())?;
-        // Use the same filtered DNS resolver and original timeout. The
-        // second request must return 200. No general redirect handling.
-        return fetch(client, &target, accept).await;
+    let mut visited = vec![url.clone()];
+    loop {
+        let current = visited.last()?;
+        let response = request(client, current, accept).await?;
+        if !response.status().is_redirection() {
+            return accepted(response, accept);
+        }
+        let status = response.status().as_u16();
+        let target = if accept == "text/html" {
+            transport::redirect(current, status, response.headers(), visited.len())?
+        } else {
+            // Preserve the validated path, and only accept a known alias.
+            let target = www_alias(current, status, response.headers())
+                .or_else(|| transport::image_alias(current, status, response.headers()))?;
+            return fetch(client, &target, accept).await;
+        };
+        if visited.contains(&target) {
+            return None;
+        }
+        visited.push(target);
     }
-    accepted(response, accept)
 }
 
 fn accepted(response: reqwest::Response, accept: &str) -> Option<reqwest::Response> {
@@ -197,20 +219,8 @@ async fn page_head(client: &Client, url: &Url) -> Option<Vec<u8>> {
     read_head(fetch(client, url, "text/html").await?).await
 }
 
-async fn read_head(mut response: reqwest::Response) -> Option<Vec<u8>> {
-    let mut head = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        let start = head.len().saturating_sub(6);
-        head.extend_from_slice(&chunk[..chunk.len().min(HEAD_LIMIT - head.len())]);
-        if head.len() == HEAD_LIMIT
-            || head[start..]
-                .windows(7)
-                .any(|w| w.eq_ignore_ascii_case(b"</head>"))
-        {
-            break;
-        }
-    }
-    Some(head)
+async fn read_head(response: reqwest::Response) -> Option<Vec<u8>> {
+    transport::html(response).await
 }
 
 // GitHub's generated repository artwork has a 64-hex cache key. Never
@@ -229,6 +239,13 @@ fn github_repository(page: &Url) -> Option<&str> {
 // paths, then apply the same URL and DNS policy as the document itself.
 fn image_url(page: &Url, raw: &str) -> Option<Url> {
     let raw = raw.trim();
+    strict_image_url(page, raw).or_else(|| transport::thumbnail_url(page, raw))
+}
+
+fn strict_image_url(page: &Url, raw: &str) -> Option<Url> {
+    if let Some(image) = transport::product_image(page, raw) {
+        return Some(image);
+    }
     if let Some(path) = raw.strip_prefix("https://opengraph.githubassets.com/") {
         let (digest, repo) = path.split_once('/')?;
         if digest.len() != 64
@@ -256,21 +273,8 @@ fn image_url(page: &Url, raw: &str) -> Option<Url> {
     eligible(page.join(raw).ok()?.as_str())
 }
 
-async fn bounded_bytes(mut response: reqwest::Response, limit: usize) -> Option<Vec<u8>> {
-    if response
-        .content_length()
-        .is_some_and(|size| size > limit as u64)
-    {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if chunk.len() > limit - bytes.len() {
-            return None;
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Some(bytes)
+async fn bounded_bytes(response: reqwest::Response, limit: usize) -> Option<Vec<u8>> {
+    transport::complete(response, limit).await
 }
 
 async fn image_bytes(client: &Client, url: &Url) -> Option<Vec<u8>> {
@@ -341,80 +345,8 @@ fn plain(bytes: &[u8], limit: usize) -> Option<String> {
     (!text.is_empty()).then(|| text.chars().take(limit).collect())
 }
 
-// Tokenize a bounded prefix without building a DOM or executing scripts.
-// Pick the first eligible image in each format, then fetch at most one.
-fn metadata(url: &Url, bytes: &[u8]) -> Option<(serde_json::Value, Option<Url>)> {
-    let mut emitter = DefaultEmitter::default();
-    emitter.naively_switch_states(true);
-    let mut title = Vec::new();
-    let mut in_title = false;
-    let mut og_title = None;
-    let mut twitter_title = None;
-    let mut og_image = None;
-    let mut twitter_image = None;
-    let mut og_description = None;
-    let mut twitter_description = None;
-    let mut description = None;
-    for token in Tokenizer::new_with_emitter(bytes, emitter).flatten() {
-        match token {
-            Token::EndTag(tag) if tag.name == b"head" => break,
-            Token::StartTag(tag) if tag.name == b"body" => break,
-            Token::StartTag(tag) if tag.name == b"title" && title.is_empty() => in_title = true,
-            Token::EndTag(tag) if tag.name == b"title" => in_title = false,
-            Token::String(text) if in_title => title.extend_from_slice(&text),
-            Token::StartTag(tag) if tag.name == b"meta" => {
-                let attr = |key: &[u8]| tag.attributes.get(key).map(|a| a.as_slice());
-                let Some(key) = attr(b"property").or_else(|| attr(b"name")) else {
-                    continue;
-                };
-                let Some(content) = attr(b"content") else {
-                    continue;
-                };
-                if key.eq_ignore_ascii_case(b"og:title") && og_title.is_none() {
-                    og_title = plain(content, 160);
-                } else if key.eq_ignore_ascii_case(b"twitter:title") && twitter_title.is_none() {
-                    twitter_title = plain(content, 160);
-                } else if content.len() <= 2048
-                    && og_image.is_none()
-                    && (key.eq_ignore_ascii_case(b"og:image")
-                        || key.eq_ignore_ascii_case(b"og:image:url")
-                        || key.eq_ignore_ascii_case(b"og:image:secure_url"))
-                {
-                    og_image = str::from_utf8(content)
-                        .ok()
-                        .and_then(|raw| image_url(url, raw));
-                } else if content.len() <= 2048
-                    && twitter_image.is_none()
-                    && (key.eq_ignore_ascii_case(b"twitter:image")
-                        || key.eq_ignore_ascii_case(b"twitter:image:src"))
-                {
-                    twitter_image = str::from_utf8(content)
-                        .ok()
-                        .and_then(|raw| image_url(url, raw));
-                } else if key.eq_ignore_ascii_case(b"og:description") && og_description.is_none() {
-                    og_description = plain(content, 280);
-                } else if key.eq_ignore_ascii_case(b"twitter:description")
-                    && twitter_description.is_none()
-                {
-                    twitter_description = plain(content, 280);
-                } else if key.eq_ignore_ascii_case(b"description") && description.is_none() {
-                    description = plain(content, 280);
-                }
-            }
-            _ => {}
-        }
-    }
-    let title = og_title.or(twitter_title).or_else(|| plain(&title, 160))?;
-    let title = title
-        .strip_prefix("GitHub - ")
-        .filter(|suffix| !suffix.is_empty() && github_repository(url).is_some())
-        .unwrap_or(&title);
-    let mut page = serde_json::json!({ "title": title });
-    if let Some(description) = og_description.or(twitter_description).or(description) {
-        page["description"] = description.into();
-    }
-    Some((page, og_image.or(twitter_image)))
-}
+mod metadata;
+use metadata::metadata;
 
 // Social and map parameters are only meaningful for pages. Image URLs must
 // still pass the original, stricter policy even when supplied by a provider.
@@ -430,7 +362,12 @@ fn page_url(raw: &str) -> Option<Page> {
     }
     match pepper_relays::social_preview_url(raw) {
         Some(clean) => Some(Page::Social(Url::parse(&clean).ok()?)),
-        None => eligible(raw).map(Page::Standard),
+        None => {
+            // Only the lookup URL loses tracking fields. The original href
+            // remains the identity of the preview and its tap destination.
+            let clean = pepper_relays::public_preview_url(raw)?;
+            Some(Page::Standard(Url::parse(&clean).ok()?))
+        }
     }
 }
 
@@ -516,6 +453,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn product_ref_is_removed_for_lookup_only() {
+        let clean = "https://www.amazon.com/dp/B0F37YL8T8";
+        let raw = format!("{clean}?ref=fed_asin_title");
+        let Some(Page::Standard(page)) = page_url(&raw) else {
+            panic!("expected a public product page");
+        };
+        assert_eq!(page.as_str(), clean);
+        assert!(image_url(&page, &raw).is_none());
+        assert!(page_url(&format!("{raw}&token=private")).is_none());
+    }
+
+    #[test]
     fn refuses_unsafe_preview_targets() {
         for raw in [
             "http://example.com/",
@@ -538,6 +487,7 @@ mod tests {
             "https://peppermessenger.com/bot#payload.signature",
         ] {
             assert!(eligible(raw).is_none(), "{raw}");
+            assert!(page_url(raw).is_none(), "{raw}");
         }
         assert!(eligible("https://peppermessenger.com/download").is_some());
         for raw in [

@@ -382,6 +382,8 @@ pub struct Page {
     pub can_social_link_preview: bool,
     #[serde(rename = "canMapLinkPreview")]
     pub can_map_link_preview: bool,
+    #[serde(rename = "canPublicLinkPreview")]
+    pub can_public_link_preview: bool,
     #[serde(rename = "canSendImages")]
     pub can_send_images: bool,
     #[serde(rename = "canSendPngPhotos")]
@@ -1651,6 +1653,7 @@ impl Store {
             can_saved_link_preview: true,
             can_social_link_preview: true,
             can_map_link_preview: true,
+            can_public_link_preview: true,
             can_send_images: true,
             can_send_png_photos: true,
             can_read_edit_alerts: true,

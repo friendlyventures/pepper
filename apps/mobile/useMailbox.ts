@@ -591,6 +591,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     let savedPreviews = false;
     let socialPreviews = false;
     let mapPreviews = false;
+    let publicPreviews = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let delay = 1200;
     const hints = createTypingRoster(showTyping, device.account.id, showTypingMembers);
@@ -1027,7 +1028,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           const job = mail.nextPreviewFetch();
           if (!job) break;
           const preview = !canLinkPreview || (job.peer === device.account.id && !savedPreviews)
-            ? null : await createLinkPreview(job.body, richPreviews === true, socialPreviews, mapPreviews);
+            ? null : await createLinkPreview(job.body, richPreviews === true, socialPreviews, mapPreviews, publicPreviews);
           if (!open()) return;
           if (mail.finishPreviewFetch(job, preview)) {
             setData(mail.snapshot());
@@ -1261,7 +1262,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         if (update) {
           const preview = update.preview === null ? null : JSON.parse(update.preview);
           const incompatible = !canLinkPreview || (update.peer === device.account.id && !savedPreviews) ||
-            (preview && ((!richPreviews && preview.image) || !supportsPreviewHref(preview.href, richPreviews === true, socialPreviews, mapPreviews)));
+            (preview && ((!richPreviews && preview.image) || !supportsPreviewHref(preview.href, richPreviews === true, socialPreviews, mapPreviews, publicPreviews)));
           const result = incompatible ? { accepted: false } : await previews.attempt(() => isGroupId(update.peer)
             ? changeGroup(device, update.peer, { action: 'preview', id: update.id, preview })
             : activity(device, update.peer, { linkPreview: { id: update.id, preview } }));
@@ -1391,8 +1392,10 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
             savedPreviews = !!page.canLinkPreview && !!page.canSaveMessages && page.canSavedLinkPreview === true;
             socialPreviews = richPreviews && page.canSocialLinkPreview === true;
             mapPreviews = socialPreviews && page.canMapLinkPreview === true;
+            publicPreviews = mapPreviews && page.canPublicLinkPreview === true;
             composerPreviews.setSupport(page.canLinkPreview ? {
-              rich: richPreviews, social: socialPreviews, maps: mapPreviews, saved: savedPreviews, local: device.account.id,
+              rich: richPreviews, social: socialPreviews, maps: mapPreviews, publicPages: publicPreviews,
+              saved: savedPreviews, local: device.account.id,
             } : null);
             if (page.canLinkPreview) void fetchPreviews().catch(() => {});
             const batch = mail.nextReceipts(page.canReadEditAlerts);
