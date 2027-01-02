@@ -189,7 +189,7 @@ export function BotPage({ active, close, group, positions, keyboardManaged, ...c
     {docked && <QuickAdd bot={bot} view={view} bottom={bottom} />}
     {kit && <BotPanels key={JSON.stringify([content.scope, view.botId, view.id])} kit={kit} view={view} />}
   </>;
-  return docked && !keyboardManaged ? <DockedPage>{page}</DockedPage> : page;
+  return keyboardManaged ? page : <DockedPage>{page}</DockedPage>;
 }
 
 // The full-screen app already tracks the keyboard. Conversation tabs live
