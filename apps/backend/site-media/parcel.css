@@ -39,24 +39,12 @@
   border-radius: 18px 18px 4px;
   font-size: 14px;
 }
-.parcel-actions:not([hidden]) { display: flex; gap: 8px; margin-top: 12px }
-.parcel-actions button { flex: 1; padding: 6px; min-height: 44px; background: var(--paper); color: var(--accent); border-radius: 11px; font-size: 14px; font-weight: 550 }
-.parcel-actions button:last-child { color: var(--p-error) }
-.parcel-actions button:hover { text-decoration: underline }
-.parcel-reply dialog { background: var(--soft); color: var(--ink); padding: 22px; border: none; border-radius: 19px; width: min(90%, 328px); text-align: center }
-.parcel-reply dialog::backdrop { background: #18181572 }
-html:has(.parcel-reply dialog[open]) { overflow: hidden }
-.parcel-controls:not([hidden]) { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; gap: 8px; font-size: 15px; color: var(--quiet) }
-.parcel-controls button { display: inline-flex; justify-content: center; gap: 10px; align-items: center; background: var(--ink); color: var(--paper); min-height: 44px; min-width: 9.5em; padding: 8px 18px; border-radius: 32px; font-weight: 550 }
-.parcel-controls button:hover { background: var(--accent) }
 @media (max-width: 760px) {
   #parcel { grid-template-columns: minmax(0, 510px); justify-content: center; gap: 22px; padding-block: 30px }
   .parcel-about p, .parcel-about p:first-of-type { max-width: none; font-size: 17px }
   .parcel-about h2 br { display: none }
 }
 @media (max-width: 410px) {
-  .parcel-controls:not([hidden]) { font-size: 13px }
-  .parcel-controls button { padding-inline: 13px; gap: 6px }
   .parcel-chat { padding: 11px; min-height: 390px }
   .parcel-reply { padding: 10px }
   .parcel-reply b { font-size: 13px }

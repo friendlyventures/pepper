@@ -180,11 +180,19 @@ test('capabilities and starter guides precede the showcase, with seekable local 
   assert.ok(home.indexOf('id="tour"') < home.indexOf('id="discover"'));
   assert.match(home, /Shared <em>apps<\/em>/);
   assert.match(home, /Interactive <em>bots<\/em>/);
+  assert.doesNotMatch(home, /Bushel|Parcel|Pepper RSS|Tally|Pepper Home/);
+  assert.equal((home.match(/class="try-view"/g) ?? []).length, 2);
   for (const [path, names] of [['/apps', ['bushel', 'rss']], ['/bots', ['parcel', 'tally', 'home']]]) {
     const response = await page(path);
     assert.match(response.headers.get('content-security-policy'), /media-src 'self'/);
     const html = await response.text();
-    const steps = ['class="sandbox"', 'class="how"', 'id="showcase"', 'id="playground"', 'class="tour-link"'];
+    const demo = html.match(/class="walk-pair">([\s\S]*?)<\/output>/)[1];
+    const json = demo.match(/<code class="language-json">([\s\S]*?)<\/code>/)[1];
+    const view = JSON.parse(json.replace(/<[^>]*>/g, ''));
+    assert.equal(view.surface, path === '/apps' ? 'tab' : 'message');
+    assert.deepEqual(view.blocks.filter(b => b.type === 'button').map(b => b.actionId),
+      [...demo.matchAll(/data-action="([^"]+)"/g)].map(m => m[1]));
+    const steps = ['class="capabilities"', 'id="example"', 'class="how"', 'id="showcase"', 'id="playground"', 'class="tour-link"'];
     assert.ok(steps.every((step, i) => html.includes(step) && (!i || html.indexOf(step) > html.indexOf(steps[i-1]))));
     assert.deepEqual([...html.matchAll(/data-tour="(\w+)"/g)].map(m => m[1]), names);
     for (const name of names) {

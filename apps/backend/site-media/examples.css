@@ -1,6 +1,4 @@
 /* Product details shared by the homepage and full interactive examples. */
-/* Tint the list badge on the website only. Keep the source portrait intact. */
-img[src="/site/bot-bushel.webp"] { filter: hue-rotate(-143deg) }
 .delivery-stage, .parcel-scene {
   background: radial-gradient(color-mix(in srgb, var(--p-outgoingNote) 24%, transparent) 1px, transparent 1px) 0 0/16px 16px,
     color-mix(in srgb, var(--p-avatarPeach) 55%, var(--p-background));
@@ -11,38 +9,104 @@ img[src="/site/bot-bushel.webp"] { filter: hue-rotate(-143deg) }
   background-image:linear-gradient(90deg,var(--tint) 50%,transparent 50%),linear-gradient(var(--tint) 50%,transparent 50%);
   background-size:44px 44px;
 }
-:is(.market-device, .groceries) progress { width:100%; display:block; height:6px; accent-color:var(--p-primary); margin-bottom:12px; appearance:none; border:none }
-:is(.market-device, .groceries) progress::-webkit-progress-bar { background:var(--p-line); border-radius:12px }
-:is(.market-device, .groceries) progress::-webkit-progress-value { background:var(--p-primary); border-radius:12px }
-.products { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; max-height:265px; overflow:auto; padding:4px; margin:-4px; overscroll-behavior:contain }
-.products button { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:7px 4px; min-height:120px; background:var(--p-panel); border-radius:13px; font-size:14px; font-weight:600; overflow-wrap:anywhere }
-.products button>span:last-child { min-width:0; max-width:100% }
-.products button[hidden] { display:none }
-.products button:enabled:hover { box-shadow:inset 0 0 0 2px var(--p-primaryHover) }
-.products button::after { content:''; position:absolute; top:9px; right:8px; width:14px; height:14px; font-size:12px; color:var(--p-onPrimary); border:1.5px solid var(--p-muted); border-radius:50% }
-.products button[aria-pressed=true] { background:var(--p-selection); color:var(--p-text) }
-.products button[aria-pressed=true]>span:last-child>span { text-decoration:line-through }
-.products button[aria-pressed=true]::after { content:'✓'; border-color:var(--p-primary); background:var(--p-primary) }
-.products button[aria-pressed=true] .produce { background-color:var(--p-muted); opacity:.72 }
-.produce,.recipe-plate {
-  background:var(--p-primary); mask:url(/site/produce.webp) var(--produce-x,0%) var(--produce-y,0%)/800% no-repeat;
-  width:48px; height:48px; display:block; flex:none;
+
+.groceries {
+  width:min(100%,375px); min-width:0; border-radius:22px; overflow:hidden;
+  background:var(--p-background); color:var(--p-text); font:15px/1.3 system-ui,sans-serif;
+  letter-spacing:normal; text-align:left; box-shadow:0 16px 32px -16px #3e2a2b49,0 1px 5px #351b241c;
 }
-.column-1 { --produce-x:calc(100% * 1 / 7) }
-.column-2 { --produce-x:calc(100% * 2 / 7) }
-.column-3,.recipe-plate { --produce-x:calc(100% * 3 / 7) }
-.column-4 { --produce-x:calc(100% * 4 / 7) }
-.column-5 { --produce-x:calc(100% * 5 / 7) }
-.column-6 { --produce-x:calc(100% * 6 / 7) }
-.column-7 { --produce-x:calc(100% * 7 / 7) }
-.row-1,.recipe-plate { --produce-y:calc(100% * 1 / 7) }
-.row-2 { --produce-y:calc(100% * 2 / 7) }
-.row-3 { --produce-y:calc(100% * 3 / 7) }
-.row-4 { --produce-y:calc(100% * 4 / 7) }
-.row-5 { --produce-y:calc(100% * 5 / 7) }
-.row-6 { --produce-y:calc(100% * 6 / 7) }
-.row-7 { --produce-y:calc(100% * 7 / 7) }
-.products small { display:block; font-weight:430; color:var(--p-muted); font-size:12px; min-height:16px; margin-top:1px }
+.groceries [hidden] { display:none }
+.g-bar { display:flex; gap:8px; padding:6px 16px 0; align-items:center; font-weight:600; border-bottom:1px solid var(--p-line) }
+.g-bar img { border-radius:50%; margin-bottom:6px }
+.g-bar strong { margin-left:10px; padding:11px 4px; color:var(--p-primary); border-bottom:3px solid; font-weight:600 }
+.g-board,.g-ideas { height:324px; overflow:auto; scrollbar-width:thin; padding:14px 16px; overflow-anchor:none }
+.bushel .g-board,.bushel .g-ideas { height:416px }
+@media (max-width:410px) { .g-board { padding-inline:10px } }
+.g-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,92px),1fr)); gap:8px }
+.g-board>:not(:first-child,:empty,[hidden]) { margin-top:12px }
+.g-board>.g-active:empty + .g-caption { margin-top:0 }
+.g-cell { position:relative; display:flex; min-width:0 }
+.g-tile {
+  width:100%; display:flex; flex-direction:column; justify-content:flex-start; align-items:center; gap:4px;
+  min-width:0; min-height:100px; background:var(--p-selection); color:var(--p-primary); border-radius:12px;
+  font-weight:600; padding:12px 6px 10px; text-align:center; overflow-wrap:anywhere;
+  -webkit-touch-callout:none; user-select:none; touch-action:manipulation;
+}
+.g-name,.g-detail { max-width:100% }
+.g-active .g-tile { background:var(--p-primary); color:var(--p-onPrimary) }
+.g-detail { margin-top:-3px; font-size:13px; font-weight:500 }
+.g-caption,.g-recent .g-detail { color:var(--p-muted); font-weight:600 }
+.g-tile:active { opacity:.85 }
+.groceries button:focus-visible,.g-shelves summary:focus-visible { outline:2px solid var(--p-text); outline-offset:2px }
+.g-pencil {
+  position:absolute; left:2px; top:2px; width:28px; height:28px; border-radius:50%;
+  color:var(--p-primary); background:var(--p-background); font-size:20px;
+  opacity:0; pointer-events:none;
+}
+.g-pencil svg { margin:auto; display:block }
+.g-cell:has(:focus-visible) .g-pencil { opacity:1; pointer-events:auto }
+@media (hover:hover) {
+  .g-cell:hover .g-pencil { opacity:1; pointer-events:auto }
+  .g-tile:hover { opacity:.9 }
+}
+.g-shelves { padding:0 12px; border-radius:14px; background:var(--p-surface) }
+.g-shelves summary { cursor:pointer; display:flex; min-height:50px; align-items:center; justify-content:space-between; font-weight:500 }
+.g-shelves summary::-webkit-details-marker { display:none }
+.g-shelves summary::after { content:""; width:6px; height:6px; border:solid var(--p-muted); border-width:2px 2px 0 0; transform:rotate(45deg); margin-right:5px }
+.g-shelves details[open] summary::after { transform:rotate(135deg) }
+.g-shelves details + details { border-top:1px solid var(--p-line) }
+.g-shelves .g-grid { padding:6px 0 12px }
+.g-shelves .g-tile { background:var(--p-panel); color:var(--p-text); border:1px solid var(--p-line); border-radius:15px; min-height:116px; padding-top:17px; gap:7px }
+.g-ideas { padding-inline:14px }
+.g-ideas .g-caption { font-weight:400; margin-bottom:7px }
+.g-results { gap:6px; grid-template-columns:repeat(auto-fill,minmax(min(100%,90px),1fr)) }
+.g-results .g-tile { min-height:87px; padding:7px; justify-content:center; gap:3px; background:var(--p-surface); color:var(--p-text) }
+.g-results .g-detail { font-size:14px; margin:0; color:var(--p-muted); font-weight:400 }
+.g-chips { display:flex; flex-wrap:wrap }
+.g-chips .g-tile { width:auto; min-height:44px; max-width:100%; padding:5px 12px; flex-direction:row; gap:7px; border-radius:22px }
+.g-input { display:flex; align-items:center; gap:8px; padding:9px 14px 10px; border-top:1px solid var(--p-line) }
+.groceries input {
+  font:16px system-ui,sans-serif; padding:0 12px; background:var(--p-surface); min-width:0;
+  border-radius:12px; border:1px solid var(--p-line); color:var(--p-text); width:100%; height:44px;
+}
+.groceries input:focus { border-color:var(--p-primary); outline:1px solid var(--p-primary) }
+.groceries input::placeholder { color:var(--p-muted); opacity:1 }
+.g-input button { color:var(--p-primary); font-size:16px; min-height:44px }
+.g-input .g-add { background:var(--p-primary); color:var(--p-onPrimary); font-size:25px; min-width:44px; border-radius:50% }
+.groceries [role=alert]:not(:empty) { color:var(--p-error); padding:4px 14px 10px }
+.g-live { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden }
+.g-edit { width:min(90%,360px); padding:0; border:none; color:var(--p-text); background:var(--p-panel); border-radius:22px; overflow-wrap:anywhere }
+.g-edit::backdrop { background:#15131e66 }
+.g-edit form { padding:18px }
+.g-edit span { color:var(--p-muted); font-size:13px }
+.g-edit strong { font-size:20px; display:block; margin:6px 0 16px }
+.g-edit input { margin:8px 0 12px }
+.g-edit form>div:last-child { display:flex; gap:10px }
+.g-edit button { border-radius:24px; flex:1; min-height:44px; color:var(--p-primary); font-weight:600 }
+.g-edit button[type=submit] { background:var(--p-primary); color:var(--p-onPrimary) }
+.groceries :is(.produce,.g-letter) { width:40px; height:40px; display:grid; place-items:center; flex:none; font-size:24px }
+.g-shelves .produce,.g-results .produce,.g-results .g-letter { color:var(--p-primary) }
+.groceries .g-results :is(.produce,.g-letter) { width:34px; height:34px }
+.groceries .g-chips :is(.produce,.g-letter) { width:24px; height:24px }
+.produce { background:currentColor; mask:url(/site/produce.webp) var(--produce-x,0%) var(--produce-y,0%)/1000% no-repeat }
+.column-1 { --produce-x:calc(100% * 1 / 9) }
+.column-2 { --produce-x:calc(100% * 2 / 9) }
+.column-3 { --produce-x:calc(100% * 3 / 9) }
+.column-4 { --produce-x:calc(100% * 4 / 9) }
+.column-5 { --produce-x:calc(100% * 5 / 9) }
+.column-6 { --produce-x:calc(100% * 6 / 9) }
+.column-7 { --produce-x:calc(100% * 7 / 9) }
+.column-8 { --produce-x:calc(100% * 8 / 9) }
+.column-9 { --produce-x:calc(100% * 9 / 9) }
+.row-1 { --produce-y:calc(100% * 1 / 9) }
+.row-2 { --produce-y:calc(100% * 2 / 9) }
+.row-3 { --produce-y:calc(100% * 3 / 9) }
+.row-4 { --produce-y:calc(100% * 4 / 9) }
+.row-5 { --produce-y:calc(100% * 5 / 9) }
+.row-6 { --produce-y:calc(100% * 6 / 9) }
+.row-7 { --produce-y:calc(100% * 7 / 9) }
+.row-8 { --produce-y:calc(100% * 8 / 9) }
+.row-9 { --produce-y:calc(100% * 9 / 9) }
 .parcel-reply, .parcel-stopped {
   background: var(--soft);
   width: min(100%, 312px);
@@ -52,13 +116,18 @@ img[src="/site/bot-bushel.webp"] { filter: hue-rotate(-143deg) }
 .parcel-reply b { font-size: 14px; letter-spacing: 0 }
 .parcel-reply strong { display: block; font-size: 22px; letter-spacing: -.04em; margin-top: 8px }
 .parcel-reply small { display: block; color: var(--quiet); font-size: 13px; margin-top: 4px }
-.parcel-street { display: block; width: 100%; height: auto; border-radius: 10px; margin-top: 8px }
-.parcel-van { transform: translateX(20%) }
-.parcel-box { opacity: 0 }
-[data-stop="1"] .parcel-van { transform: translateX(46%) }
-[data-stop="2"] .parcel-van { transform: translateX(60%) }
-[data-stop="2"] .parcel-box { opacity: 1 }
-@media (prefers-reduced-motion: no-preference) {
-  .parcel-van { transition: transform .48s ease-in-out }
-  [data-stop="2"] .parcel-box { transition: opacity .24s ease .4s }
+.parcel-reply img { display: block; width: 100%; height: auto; border-radius: 10px; margin-top: 8px }
+.parcel-actions:not([hidden]) { display: flex; gap: 8px; margin-top: 12px }
+.parcel-actions:has([role=alert]:not([hidden])) { flex-direction: column }
+.parcel-actions button { flex: 1; padding: 6px; min-height: 44px; background: var(--paper); color: var(--accent); border-radius: 11px; font-size: 14px; font-weight: 550 }
+.parcel-actions [data-stop-tracking] { color: var(--p-error) }
+.parcel-actions button:hover { text-decoration: underline }
+.parcel-actions [data-cancel] { background: transparent }
+.parcel-stopped b { display: block; margin-bottom: 8px }
+.parcel-controls:not([hidden]) { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; gap: 8px; font-size: 15px; color: var(--quiet) }
+.parcel-controls button { display: inline-flex; justify-content: center; gap: 10px; align-items: center; background: var(--ink); color: var(--paper); min-height: 44px; min-width: 9.5em; padding: 8px 18px; border-radius: 32px; font-weight: 550 }
+.parcel-controls button:hover { background: var(--accent) }
+@media (max-width: 410px) {
+  .parcel-controls:not([hidden]) { font-size: 13px }
+  .parcel-controls button { padding-inline: 13px; gap: 6px }
 }

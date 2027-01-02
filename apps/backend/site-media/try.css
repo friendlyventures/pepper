@@ -1,0 +1,49 @@
+/* Local simulations on the homepage and in the API examples. */
+.try-view {
+  width: 100%;
+  display: grid;
+  place-items: center;
+  position: relative;
+  isolation: isolate;
+  padding: clamp(28px, 4vw, 60px) 16px;
+  min-height: 330px;
+  border-radius: 24px;
+  background: var(--p-selection);
+  text-align: left;
+  font: 16px/1.4 system-ui, sans-serif;
+}
+.try-view [hidden] { display: none }
+.try-sky { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; border-radius: inherit }
+.try-window {
+  background: var(--p-background);
+  width: min(100%, 322px);
+  min-height: 238px;
+  border-radius: 22px;
+  padding: 16px;
+  box-shadow: 0 16px 32px -10px #270e2866, 0 2px 4px #270e2822;
+}
+.try-window button { font-weight: 600; border-radius: 10px; min-height: 44px; color: var(--p-primary) }
+.try-window button:hover { background: var(--p-selection) }
+.try-tabs { display: flex; background: var(--p-surface); border-radius: 13px; padding: 3px }
+.try-tabs button { flex: 1; color: var(--p-muted); font-size: 15px; min-height: 36px }
+.try-tabs button[aria-pressed=true] { color: var(--p-text); background: var(--p-background); box-shadow: 0 1px 3px #291f2326 }
+.try-chat { display: grid; gap: 12px }
+.try-chat b { display: block; font-size: 14px; color: var(--p-primary) }
+.try-chat span { background: var(--p-surface); border-radius: 17px 17px 17px 4px; justify-self: start; padding: 9px 14px }
+.try-tabs + .try-chat { margin-top: 20px }
+.try-chat span:last-child { background: var(--p-outgoing); color: var(--p-onOutgoing); justify-self: end; border-radius: 17px 17px 4px }
+.try-list { display: grid }
+.try-list div { color: var(--p-muted); font-size: 14px; padding: 10px 12px 3px }
+.try-list button { padding: 0 12px; text-align: left; word-spacing: .25em }
+.try-list [aria-pressed=true] { color: var(--p-muted); font-weight: 400 }
+.try-card { margin: 14px 5% 0 0; background: var(--p-panel); border-radius: 19px 19px 19px 5px; padding: 14px }
+.try-card strong { display: block; font-size: 17px; color: var(--p-text); margin-bottom: 5px }
+.try-card div { color: var(--p-muted); font-size: 14px }
+.try-card progress { width: 72%; height: 14px; margin-right: 10px; vertical-align: middle }
+.try-card button { width: 100%; background: var(--p-background); margin-top: 14px }
+.try-view button:focus-visible { outline-offset: 0 }
+@media (prefers-reduced-motion: no-preference) {
+  .try-view button { transition: color .2s, background .2s }
+  .try-tabs:focus-within ~ .try-chat, .try-tabs:focus-within ~ .try-list { animation: try-slide .2s ease-out }
+  @keyframes try-slide { from { opacity: .2; transform: translateY(6px) } }
+}

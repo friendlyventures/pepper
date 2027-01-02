@@ -34,28 +34,37 @@
 .tally-head { text-align: center; font-weight: 650; padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--line) }
 .tally-card { padding: 16px; border-radius: 18px 18px 18px 4px; background: var(--soft) }
 .tally-card > b { color: var(--accent); font-size: 14px }
-.tally-card h3 { font-size: 20px; margin-top: 5px; line-height: 1.2; letter-spacing: -.03em }
-.tally-card small, .tally-card legend { display: block; color: var(--quiet); font-size: 14px; padding: 0; margin-top: 10px }
+.tally-chat h3 { font-size: 20px; margin-top: 5px; line-height: 1.2; letter-spacing: -.03em }
+.tally-chat small { display: block; color: var(--quiet); font-size: 14px; padding: 0; margin-top: 10px }
 .tally-card ul { padding-left: 1.2em; margin-block: 10px }
 .tally-card li { padding-block: 3px }
-.tally-card li b { float: right; font-variant-numeric: tabular-nums }
+.tally-card li i { font-style: normal }
+.tally-card li b { float: right; color: var(--accent); font-variant-numeric: tabular-nums }
 .tally-card li:has(progress:not([hidden])) { list-style: none; margin-left: -1.2em }
 .tally-card progress:not([hidden]) { display: block; width: 100%; height: 10px; margin-block: 3px; accent-color: var(--accent) }
 .tally-row { margin-top: 14px }
 .tally-row button { flex: 1; background: var(--paper); font-size: 15px }
-.tally-private > div:first-child { color: var(--accent); font-size: 14px; margin-block: 10px }
-.tally-private svg { width: 15px; height: 15px; margin-right: 5px; fill: none; stroke: currentColor; stroke-width: 1.5; vertical-align: -.1em }
+.tally-private { border-top: 1px solid var(--line); margin-top: 12px; padding: 0 4px 4px }
+.tally-chat:has(.tally-private:not([hidden])) .tally-shared > :not([role=status]) { display: none }
+.tally-panel-title { display: flex; align-items: center; gap: 6px; font-size: 14px }
+.tally-panel-title small { margin: 0 0 0 auto; white-space: nowrap }
+.tally-panel-title button { min-width: 40px; color: var(--quiet) }
+.tally-panel-title svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round }
+.tally-private p { margin-top: 8px }
+.tally-private .tally-success { color: var(--p-online); margin-top: 0 }
+.tally-private form [role=alert] { color: var(--p-error) }
 .tally-private fieldset { border: none; padding: 0; margin: 0 }
 .tally-private label { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; min-height: 44px; cursor: pointer; border-bottom: 1px solid var(--line) }
 .tally-private input { appearance: none; margin: 0; width: 40px; padding: 3px; background: var(--quiet); border-radius: 14px; cursor: pointer }
 .tally-private input::before { content: ""; display: block; background: var(--paper); width: 18px; height: 18px; border-radius: 50% }
 .tally-private input:checked { background: var(--accent) }
-.tally-private input:checked::before { margin-left: auto }
-.tally-stage [data-close] { width: 100%; margin-top: 6px; color: var(--accent) }
-.tally-stage dialog { color: var(--ink); background: var(--soft); border: none; border-radius: 20px; width: min(90%, 324px); text-align: center; padding: 22px }
-.tally-stage dialog::backdrop { background: #18181572 }
-.tally-stage dialog p { margin-top: 8px }
-.tally-stage dialog button:last-child { background: var(--p-error); color: var(--p-onPrimary) }
+.tally-private input:checked::before { transform: translateX(16px) }
+@media (prefers-reduced-motion: no-preference) {
+  .tally-private input::before { transition: transform .15s }
+  .tally-private input, .tally-view button { transition: background-color .15s }
+}
+.tally-private :is([data-change], [data-cancel], [data-close]) { width: 100%; margin-top: 8px; background: var(--soft); color: var(--accent) }
+.tally-private [data-close] { color: var(--p-error) }
 .tally-tools { justify-content: space-between; font-size: 14px; margin-top: 8px }
 @media (max-width: 760px) {
   #tally { grid-template-columns: minmax(0, 510px); justify-content: center; gap: 22px; padding-block: 30px }

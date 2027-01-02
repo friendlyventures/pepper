@@ -119,9 +119,8 @@ function html(path, remote, downloads) {
   <title>Pepper · ${title}</title>
   <meta property="og:title" content="Pepper · ${title}">
   <meta property="og:description" content="${description}">
-  ${path === '/bots' ? `<meta property="og:image" content="https://peppermessenger.com/site/bot-parcel.webp">
-  <meta property="og:image:alt" content="A delivery box in a Pepper chat bubble.">` : docs ? `<meta property="og:image" content="https://peppermessenger.com/site/bushel.webp">
-  <meta property="og:image:alt" content="An illustrated market bag full of fresh ingredients.">` : landing ? `<meta property="og:image" content="https://peppermessenger.com/site/jump-small.webp">
+  ${docs ? `<meta property="og:image" content="https://peppermessenger.com/apple-touch-icon.png">
+  <meta property="og:image:alt" content="Pepper">` : landing ? `<meta property="og:image" content="https://peppermessenger.com/site/jump-small.webp">
   <meta property="og:image:type" content="image/webp">
   <meta property="og:image:width" content="1440">
   <meta property="og:image:height" content="960">
@@ -137,10 +136,12 @@ function html(path, remote, downloads) {
   <link rel="stylesheet" href="${docs ? '/site/bots.css' : landing ? '/site/home.css' : '/site.css'}">
   ${!docs && !landing && !privateLink ? '<link rel="stylesheet" href="/site/pages.css">' : ''}
   <script defer${privateLink ? '' : ' blocking="render"'} src="/site.js"></script>
-  ${landing || demos.length ? '<link rel="stylesheet" href="/site/examples.css">' : ''}
+  ${landing || demos.length ? '<link rel="stylesheet" href="/site/try.css"><script defer src="/site/try.js"></script>' : ''}
+  ${demos.length ? '<link rel="stylesheet" href="/site/examples.css">' : ''}
   ${demos.map(name =>
     `<link rel="stylesheet" href="/site/${name}.css"><script defer src="/site/${name}.js"></script>`).join('')}
   ${docs ? '<script defer src="/site/bots.js"></script>' : ''}
+  ${path === '/apps' ? '<script defer src="/site/bushel.js"></script>' : ''}
   ${landing ? '<script defer src="/site/home.js"></script>' : ''}
   ${privateLink ? '<script defer src="/contact.js"></script>' : ''}
 </head>

@@ -30,6 +30,7 @@ export const referenceLinks = [
 
 const methods = [
   ['auth', 'ready', 'Identify the worker and negotiate capabilities.'],
+  ['groupApp', 'groupApps', 'Declare a shared app and receive its approved group destinations.'],
   ['ping', 'pong', 'Keep the stream open while idle.'],
   ['delivered', 'delivered', 'Confirm delivery of a direct message.'],
   ['typing', 'typing', 'Start or stop the typing indicator.'],
@@ -59,6 +60,7 @@ ${frame({ type: 'auth', token: 'pepper_demo_only_1', capabilities: ['ui.v1', 'ui
 <ul>
 <li>For plain messages, require <code>reply</code> and <code>ack</code>. Opt into <code>reactions</code>, <code>edit</code> and <code>delete</code> individually in <code>auth.capabilities</code>.</li>
 <li>Request <code>ui.v1</code> for views. Add <code>ui.apps.v1</code> for menus, feedback and illustrated articles. Add <code>ui.activity.v1</code> to both for segments, read positions and tab notices.</li>
+<li>For <a href="#groupApp">shared tabs</a>, request <code>ui.group.v1</code> with <code>ui.v1</code> and <code>ui.apps.v1</code>.</li>
 <li>With those three capabilities, add <code>ui.personal.v1</code> for <a href="#accounts">account routes</a>. To update a card in someone’s chat after they message the bot, add <a href="#direct"><code>ui.direct.v1</code></a> as well.</li>
 <li>For <a href="#tiles">tile grids</a>, add <code>ui.tiles.v1</code> to the first three. You can use tiles without personal routes or direct cards.</li>
 <li>Ask for <a href="#voice"><code>ownerVoice</code></a> to accept the owner’s voice messages. Independently request <a href="#times"><code>ownerTimes</code></a> to date owner events.</li>
@@ -161,8 +163,13 @@ ${frame({
 </ul>
 <h3 id="target">Choose an audience</h3>
 <p>Use a current <a href="#accounts">account route</a> for a private tab or an authorized <a href="#direct">direct message card</a>. The <code>owner</code> shortcut always addresses the hosting owner’s private chat. This requires assignment, direct messages and Owner alerts. Keep each card on its original target, even for the owner.</p>
-<p>For a shared view, use a group posting destination (<code>cng_</code> and 32 lowercase hex digits). For a private card or keyboard in response to a group action, copy the action’s <code>actorGrant</code> into <code>target</code>. Keep grants secret. They expire after 24 hours or sooner if access changes.</p>
+<p>To post a card to a group, use the <a href="#post">posting destination</a> (<code>cng_</code> and 32 lowercase hex digits). To answer just the person who tapped the card, copy the action’s <code>actorGrant</code> into <code>target</code> for a private card or keyboard. Keep grants secret. They expire after 24 hours or sooner if access changes.</p>
 <aside>Never retry a private result as a group post. A sender ID cannot replace a grant.</aside>
+<h3 id="groupApp">Shared tabs</h3>
+<p>If <code>ready</code> includes <code>ui.group.v1</code>, send <code>groupApp</code> as your next frame within ten seconds. For a single tab, use the same ID and title every time.</p>
+${frame({ type: 'groupApp', viewId: 'shopping', name: 'Groceries', description: 'Keep a shared list for the group.' })}
+<p>Wait for <code>groupApps</code>. Each snapshot replaces the list of approved destinations. Use the current <code>cga_</code> address for that group as your tab’s <code>target</code>. Send <code>notify: false</code> and omit <code>appOnly</code>. Stop publishing when the address disappears. Posting messages requires separate permission.</p>
+<p>On each action, check that <code>target</code> and <code>destinationId</code> both match the approved address. Check the tab ID and revision, then process the event once. A shared tab’s <code>actorGrant</code> only allows a private keyboard with notifications off. See the <a href="${docs}/protocol.html#shared-group-apps">full exchange and multi-tab setup</a>.</p>
 <h3 id="direct">Direct message cards</h3>
 <p><a href="/bots#parcel">Parcel</a> can keep a single delivery card up to date in chat. On Pepper Node 1.1.17 or later, add <code>ui.direct.v1</code> to the four capabilities in the <a href="#auth">auth example</a>. Check all five in <code>ready</code>.</p>
 <p>Here Parcel has one assigned reader. Their <a href="#accounts">accounts snapshot</a> tells the bot where to route updates.</p>
