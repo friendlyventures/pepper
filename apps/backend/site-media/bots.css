@@ -33,6 +33,7 @@ a { color: inherit; text-decoration: none }
 a:hover, .pw-theme:hover, nav [aria-current] { color: var(--accent) }
 :focus-visible { outline: 3px solid var(--p-primary); outline-offset: 3px; border-radius: 4px }
 .skip { position: fixed; top: -100px; left: 12px; z-index: 5; padding: 8px; background: var(--paper) }
+.skip:not(:focus) { clip-path: inset(50%) }
 .skip:focus { top: 8px }
 .wrap { width: min(89%, 1160px); margin-inline: auto }
 header { border-bottom: 1px solid var(--line) }
@@ -59,7 +60,6 @@ h2 { font-size: clamp(36px, 3.5vw, 48px) }
 }
 .hero h1 { font-size: clamp(50px, 6.6vw, 90px); line-height: .99; letter-spacing: -.038em }
 .hero em { margin-left: .04em; color: var(--accent) }
-.parcel-art { width: 100%; max-width: 560px; margin-inline: auto; color: var(--p-primary); --art-paper: var(--paper) }
 .hero p { font-size: clamp(17px, 1.46vw, 20px); color: var(--quiet); max-width: 445px; line-height: 1.47; text-wrap: pretty; margin: 20px 24px 28px 0 }
 .actions { gap: clamp(16px, 2vw, 30px); font-size: 16px; font-weight: 580 }
 .actions span { margin-left: .25em }
@@ -85,7 +85,21 @@ h2 { font-size: clamp(36px, 3.5vw, 48px) }
   .demo-index a { font-size: clamp(13px,3.5vw,15px); padding-inline: 0 }
   .demo-index b { white-space: nowrap }
 }
-.how > p { max-width: 58ch; color: var(--quiet); margin-top: 12px }
+.how > p, .walk > p { max-width: 70ch; color: var(--quiet); margin-top: 12px; text-wrap: pretty }
+.how p a, .walk a { text-decoration: underline; text-underline-offset: 3px; color: var(--accent); font-weight: 550 }
+.walk { scroll-margin-top: 10px; border-top: 1px solid var(--line); padding-block: clamp(32px,4vw,56px) }
+.walk em { color: var(--accent) }
+.walk-pair { display: grid; gap: 24px; grid-template-columns: 4fr 6fr; margin: 26px 0 }
+.walk-code { display: flex; flex-direction: column; min-width: 0; border-radius: 24px; overflow: hidden; background: var(--p-surface) }
+.walk .snippet { margin: 0; border-radius: 0; flex: 1 }
+.walk .format { font-size: 12px }
+.walk pre { font-size: clamp(13px, 1vw, 14px); line-height: 1.6; padding-block: 16px }
+.walk output { padding: 12px 22px; font-size: 14px; font-weight: 550; color: var(--ink) }
+@media (max-width: 900px) {
+  .walk-pair { grid-template-columns: 1fr; gap: 14px }
+  .walk .try-view { min-height: 310px }
+  .walk output { order: -1; padding-inline: 14px }
+}
 .how a, .pager a { color: var(--accent); font-weight: 550; white-space: nowrap }
 .how a:hover, .pager a:hover { text-decoration: underline; text-underline-offset: 3px }
 .how { border-top: 1px solid var(--line); padding-top: 54px; margin-bottom: 74px }
@@ -172,7 +186,6 @@ article td:first-child { min-width: 90px }
   .hero,.route,.guide { display: block }
   .hero { padding: 38px 0 28px; text-align: center }
   .hero h1 { font-size: clamp(42px, 13.3vw, 70px) }
-  .parcel-art { display: block; max-width: 350px; margin-top: 24px }
   .hero p { margin: 14px auto 22px; text-wrap: balance }
   .actions { justify-content: center; flex-wrap: wrap }
   .how { padding-top: 32px; margin-bottom: 48px }
@@ -242,52 +255,24 @@ html:has(.finder[open]) { overflow: hidden }
 .example .snippet { margin-top: 2px }
 .example pre { max-height: 60vh }
 
-/* Try one action before connecting a worker. */
-.sandbox {
-  margin-left: 6%;
-  padding: clamp(18px, 2.5vw, 32px);
-  border-radius: 32px;
-  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 14%, transparent) 1px, transparent 1.4px) 0 0/13px 13px,
-    color-mix(in srgb, var(--accent) 8%, var(--paper));
-  text-align: left;
-  font-size: 15px;
-}
-.sample-view, .sample-log { max-width: 390px; margin-inline: auto }
-.sample-view {
-  background: var(--paper);
-  border-radius: 18px;
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--ink) 9%, transparent);
-  overflow: hidden;
-}
-.sample-heading, .sample-row, .tour-player form {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px 18px;
-  font-weight: 600;
-}
-.sample-heading span, .sample-row span, .sample-log span {
+
+.capabilities { margin-left: 9%; text-align: left }
+.capabilities svg { width: 26px; height: 26px; fill: none; color: var(--accent); stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; margin-top: 2px }
+.capabilities a {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 16px;
+  border-top: 1px solid var(--line);
+  padding-block: 16px;
   color: var(--quiet);
-  font-size: 13px;
-  display: block;
-  font-weight: 450;
+  line-height: 1.45;
+  font-size: 16px;
+  text-wrap: pretty;
 }
-.lake-scene { display: block; width: 100%; height: auto }
-.sample-row strong { font-size: 19px; letter-spacing: -.03em }
-.sample-row button {
-  background: var(--accent);
-  color: var(--p-onPrimary);
-  padding: 11px 16px;
-  border-radius: 12px;
-  font-weight: 600;
-  flex-shrink: 0;
-}
-.sample-row button:hover { background: var(--p-primaryHover) }
-.sample-log { padding: 18px 10px 0 }
-.sample-log pre { background: transparent; padding: 0; margin: 6px 0; border: 0; color: var(--ink); font: 14px/1.4 ui-monospace,monospace; white-space: pre-wrap; overflow-wrap: anywhere }
-.sample-log b, .showcase-heading a, .showcase-heading em { color: var(--accent) }
-.sample-log output { font-size: 14px; display: block }
+.capabilities a:first-child { border-top: 0 }
+.capabilities strong { display: flex; justify-content: space-between; font-size: 19px; font-weight: 600; color: var(--ink); margin-bottom: 3px; letter-spacing: -.02em }
+.capabilities a:hover strong, .capabilities strong span, .showcase-heading a, .showcase-heading em { color: var(--accent) }
+.tour-player form { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-inline: 18px; font-weight: 600 }
 .showcase-heading { border-top: 1px solid var(--line); padding: 60px 0 30px; text-align: center }
 .showcase-heading h2 { font-size: clamp(42px, 5vw, 68px) }
 .showcase-heading p { max-width: 62ch; margin: 14px auto 0; text-wrap: balance; color: var(--quiet) }
@@ -317,15 +302,7 @@ main a.tour-link:hover { text-decoration: underline; text-underline-offset: 4px 
 main dialog.tour-player p { color: var(--quiet); font-size: 14px; margin: 0; padding: 12px 18px 16px; line-height: 1.4 }
 .tour-player p a { color: var(--accent); white-space: nowrap }
 @media(max-width: 760px) {
-  .sandbox { margin: 28px auto 0; max-width: 470px }
+  .capabilities { margin: 28px auto 0; max-width: 510px }
   .showcase-heading { padding: 36px 0 24px }
 }
-@media(max-width: 450px) {
-  .sandbox { padding: 12px; border-radius: 24px }
-  .sample-heading, .sample-row { font-size: 14px; padding: 12px }
-  .sample-row strong { font-size: 16px }
-  .sample-row button { padding-inline: 10px }
-  .sample-log pre { font-size: 12px }
-}
-
 .showcase-heading a { text-decoration: underline; text-underline-offset: 3px }

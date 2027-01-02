@@ -1,239 +1,259 @@
-// Local demonstration with synthetic shoppers. No storage, messaging or network API.
+// Separate sample accounts on one RSS worker. Nothing persists across visits.
 (() => {
-  const root = document.querySelector('.bushel');
-  const el = selector => root.querySelector(selector);
-  function theme(value) {
-    el('.market-stage').dataset.theme = value;
-    for (const b of root.querySelectorAll('[data-ink]')) b.setAttribute('aria-pressed', b.dataset.ink === value);
-  }
-  for (const b of root.querySelectorAll('[data-ink]')) b.onclick = () => theme(b.dataset.ink);
-  const followTheme = () => theme(document.body.dataset.theme);
-  followTheme();
-  new MutationObserver(followTheme).observe(document.body, {attributes:true, attributeFilter:['data-theme']});
-
-  const catalog = [
-    ['Tomatoes', '3 · Roma'], ['Basil', 'fresh'], ['Garlic', ''],
-    ['Spaghetti', '500 g'], ['Lemons', '1'], ['Olive oil', ''],
-    ['Eggs', '6'], ['Milk', 'whole'], ['Bread', '']
-  ];
-  // Sprite order matches Bushel's artwork. Entered labels never become URLs.
-  const glyphs = [
-    'tomatoes', 'basil', 'garlic', 'spaghetti', 'lemons', 'olive oil', 'eggs', 'milk',
-    'bread', 'coffee', 'apples', 'market', 'avocado', 'cheese', 'mushrooms', 'carrots',
-    'groceries', 'fruit', 'vegetables', 'fish', 'meat', 'poultry', 'dairy', 'bakery',
-    'snacks', 'drinks', 'cleaning', 'toiletries', 'cereal', 'beans', 'spices', 'rice',
-    'frozen', 'bananas', 'grapes', 'strawberries', 'pineapple', 'watermelon', 'oranges', 'cherries',
-    'onions', 'peppers', 'cucumbers', 'chili', 'potatoes', 'corn', 'lettuce', 'peas',
-    'shrimp', 'canned food', 'jam', 'butter', 'chocolate', 'cookies', 'ice cream', 'cupcakes',
-    'water', 'tea', 'wine', 'soda', 'toilet paper', 'toothbrush', 'cat food', 'dog food',
-  ];
-  const aliases = {pasta:'spaghetti', chicken:'poultry', salmon:'fish', chips:'snacks',
-    shampoo:'toiletries', steaks:'meat', oats:'cereal', 'oat milk':'milk', 'dish soap':'cleaning',
-    broccoli:'vegetables', 'bell peppers':'peppers', 'tomato sauce':'tomatoes'};
-  function ingredient(name) {
-    const key = name.trim().toLowerCase();
-    return glyphs.find(label => label === key || label === key + 's' ||
-      label === key + 'es' || label === key.replace(/y$/, 'ies')) || key;
-  }
-  function glyph(name) {
-    const key = ingredient(name);
-    const found = glyphs.indexOf(Object.hasOwn(aliases, key) ? aliases[key] : key);
-    const id = found === -1 ? glyphs.indexOf('groceries') : found;
-    return 'produce column-' + id % 8 + ' row-' + Math.floor(id / 8);
-  }
-  const item = ([name, detail], id) => ({name, detail, id, checked: false});
-  const recipe = [0, 1, 2, 3, 4, 5];
-  let lists, scope, scene, watching, added;
-  const current = () => lists[scope];
-  function reset() {
-    lists = {group: [0, 1, 3, 4, 7, 8], private: [2, 5, 6]};
-    for (const [key, ids] of Object.entries(lists)) {
-      lists[key] = {items: ids.map(id => item(catalog[id], id)), messages: [], draft: '2 eggs, milk: oat'};
-    }
-    scope = 'group';
-    watching = false;
-    added = false;
-    el('.products').classList.remove('compact');
-    show('shop');
-  }
-  function packet(label, object) {
-    el('#wire-title').textContent = 'Worker → Pepper · ' + label;
-    el('.inspect code').textContent = JSON.stringify(object, null, 2);
-  }
-  function example(product) {
-    const {name, detail, id, checked} = product;
-    // Omit the optional alpha mask from this sample.
-    packet('Button without artwork', {
-      type: 'button', label: name, actionId: (checked ? 'undo.' : 'buy.') + id,
-      tile: {detail: detail || undefined, checked}
-    });
-  }
-  function filter() {
-    const query = el('#find-food').value.trim().toLowerCase();
-    let matched = 0;
-    for (const tile of el('.products').children) {
-      tile.hidden = !tile.textContent.toLowerCase().includes(query);
-      if (!tile.hidden) matched++;
-    }
-    el('.m-feedback').textContent = query && !matched ? 'No matches in this list.' : '';
-  }
-  el('#find-food').oninput = filter;
-  function draw() {
-    const products = el('.products');
-    const {items} = current();
-    const count = items.filter(product => product.checked).length;
-    el('progress').max = items.length;
-    el('progress').value = count;
-    el('#progress-text').textContent = (items.length - count) + ' to get · ' + count + ' in basket';
-    el('#arrange').textContent = products.classList.contains('compact') ? 'Grid view' : 'List view';
-    products.replaceChildren();
-    for (const product of items) {
-      const tile = document.createElement('button');
-      const image = document.createElement('span');
-      const label = document.createElement('span');
-      const detail = document.createElement('small');
-      image.className = glyph(product.name);
-      image.setAttribute('aria-hidden', 'true');
-      const title = document.createElement('span');
-      title.textContent = product.name;
-      label.append(title);
-      detail.textContent = product.detail;
-      label.append(detail);
-      tile.append(image, label);
-      tile.setAttribute('aria-pressed', product.checked);
-      tile.onclick = () => {
-        product.checked = !product.checked;
-        tile.setAttribute('aria-pressed', product.checked);
-        const change = product.checked ? 1 : -1;
-        const progress = el('progress');
-        progress.value += change;
-        el('#progress-text').textContent = (items.length-progress.value) + ' to get · ' + progress.value + ' in basket';
-        el('.m-feedback').textContent = product.name + (product.checked ? ' in basket' : ' back on list');
-        el('#wire-title').textContent = 'Pepper → Worker · Action';
-        el('.inspect code').textContent = JSON.stringify({
-          type: 'event', kind: 'action', surface: 'tab', viewId: 'bushel',
-          actionId: (product.checked ? 'buy.' : 'undo.') + product.id, fields: {},
-          senderId:'user2', owner:false, chatId:scope === 'group' ? 'chat1' : 'chat2', revision:1,
-          eventId:'e408c0d2-f389-4898-9957-dfee86aa53c1',
-          requestId:'787b243f-723b-4e7f-9ed2-42abbc20bc6e',
-          ...(scope === 'group'
-            ? {destinationId:'cng_' + 'a'.repeat(32), actorGrant:'cua_' + 'b'.repeat(43)}
-            : {target:'cnp_' + 'c'.repeat(32)})
-        }, null, 2);
-      };
-      products.append(tile);
-    }
-    example(items[0]);
-    filter();
-  }
-  function show(next, announce = '') {
-    scene = next;
-    for (const b of root.querySelectorAll('[data-tab]')) b.setAttribute('aria-pressed', b.dataset.tab === scene);
-    for (const b of root.querySelectorAll('[data-list]')) b.setAttribute('aria-pressed', b.dataset.list === scope);
-    for (const p of root.querySelectorAll('[data-scene], [data-hint]')) p.hidden = (p.dataset.scene || p.dataset.hint) !== scene;
-    el('.m-feedback').textContent = announce;
-    const {items, messages, draft} = current();
-    if (scene === 'shop') {
-      el('#find-food').value = '';
-      draw();
-      el('.m-feedback').textContent = announce;
-    }
-    if (scene === 'recipe') {
-      const missing = recipe.filter(id => !items.some(x => x.id === id));
-      const button = el('#cook');
-      button.textContent = missing.length ? 'Add ' + missing.length + ' missing' : 'All on list · View list';
-      packet('Recipe button', {type:'button', label:missing.length ? button.textContent : 'All on list', actionId:'cook.market', disabled:!missing.length});
-      button.onclick = () => {
-        items.push(...missing.map(id => item(catalog[id], id)));
-        show('shop', missing.length ? 'Added ' + missing.map(id => catalog[id][0]).join(' and ') : '');
-        el('[data-open="recipe"]').focus({preventScroll:true});
-      };
-    }
-    if (scene === 'alert') {
-      el('#watch').textContent = watching ? 'Cancel my alert' : 'Alert me on the next addition';
-      el('#watch').hidden = added;
-      el('#simulate').disabled = !watching || added;
-      el('#simulate').hidden = added;
-      el('.m-banner').textContent = added ? 'Bushel · Coffee added to Household' : watching ? 'Waiting for another shopper…' : 'Household · Private alerts';
-      if (added) packet('Notification', {type:'appNotice', target:'cua_' + 'b'.repeat(43), viewId:'bushel', text:'Coffee added to Household', notify:true, requestId:'d'.repeat(64)});
-      else packet('Menu command', {label:el('#watch').textContent, actionId:watching ? 'unwatch' : 'watch'});
-    }
-    if (scene === 'chat') {
-      packet('Add items prompt', {label:'Add items', actionId:'add', prompt:{title:'Add items', field:'items', label:'Items', placeholder:'3 tomatoes, milk: oat, eggs', submit:'Add'}});
-      const bubbles = el('.m-messages');
-      bubbles.replaceChildren();
-      for (const [i, text] of messages.entries()) {
-        const bubble = document.createElement('p');
-        bubble.className = i % 2 ? 'answer' : 'ask';
-        bubble.textContent = text;
-        bubbles.append(bubble);
-      }
-      el('#shopping-add').value = draft;
-      bubbles.scrollTop = bubbles.scrollHeight;
-    }
-  }
-  el('#watch').onclick = () => { watching = !watching; show('alert'); };
-  el('#simulate').onclick = () => {
-    const shared = lists.group.items;
-    if (!shared.some(entry => entry.name === 'Coffee')) shared.push(item(['Coffee',''], 50));
-    added = true;
-    watching = false;
-    show('alert');
-    el('[data-tab="shop"]').focus({preventScroll:true});
-  };
-  for (const b of root.querySelectorAll('[data-list]')) b.onclick = () => {
-    scope = b.dataset.list;
-    show(scene === 'alert' && scope === 'private' ? 'shop' : scene);
-  };
-  for (const b of root.querySelectorAll('[data-tab], [data-open]')) b.onclick = () => {
-    if (b.dataset.tab === 'alert') scope = 'group';
-    show(b.dataset.tab || b.dataset.open);
-    if (b.dataset.open) el(scene === 'recipe' ? '#cook' : scene === 'chat' ? '#shopping-add' : '#arrange').focus({preventScroll:true});
-  };
-  el('#arrange').onclick = () => {
-    el('.products').classList.toggle('compact');
-    draw();
-  };
-  el('#market-reset').onclick = reset;
-  el('#shopping-add').oninput = e => { current().draft = e.target.value; };
-  el('#shopping-add').form.onsubmit = e => {
-    e.preventDefault();
-    const data = current();
-    const value = el('#shopping-add').value.trim();
-    const rows = value.split(',').map(entry => entry.trim().match(/^(?:(\d+)\s+)?([^:]+)(?::(.+))?$/u));
-    if (!value || rows.some(match => !match || !match[2].trim()) || rows.some(match => new TextEncoder().encode([match[1], match[3]].filter(Boolean).join(' · ')).length > 128 ||
-      new TextEncoder().encode(match[2]).length > 256) || data.items.length + rows.length > 24) {
-      el('.m-feedback').textContent = 'Use short, comma-separated items, up to 24 per demo list.';
-      return;
-    }
-    const changes = [];
-    for (const [, amount, raw, note] of rows) {
-      const key = ingredient(raw);
-      let product = data.items.find(x => ingredient(x.name) === key);
-      if (!product) {
-        const index = catalog.findIndex(([name]) => name.toLowerCase() === key);
-        product = index < 0 ? item([raw.trim()[0].toUpperCase() + raw.trim().slice(1), ''], catalog.length + data.items.length) : item(catalog[index], index);
-        data.items.push(product);
-      }
-      product.checked = false;
-      if (note || amount) product.detail = [amount, note?.trim()].filter(Boolean).join(' · ');
-      changes.push(product.name);
-    }
-    data.messages.push(value, 'On the list · ' + changes.join(', '));
-    data.draft = '';
-    show('chat', 'List updated');
-  };
-  reset();
-
   const reader = document.querySelector('.reader-demo');
-  const readers = reader.querySelectorAll('[data-reader]');
-  for (const b of readers) b.onclick = () => {
-    for (const other of readers) other.setAttribute('aria-pressed', b === other);
-    for (const screen of reader.querySelectorAll('[data-screen]')) screen.hidden = b.dataset.reader !== screen.dataset.screen;
-    reader.querySelector('.reader-description').textContent = b.dataset.reader === 'market'
-      ? 'Jo follows The Kitchen Window. Sam’s reading progress stays private.'
-      : 'Sam follows Orbit. Jo can’t see Sam’s subscriptions.';
+  const find = selector => reader.querySelector(selector);
+  const device = find('.rss-device');
+  const screens = reader.querySelectorAll('[data-reader]');
+  const bell = find('.rss-bell');
+  const more = find('.rss-more');
+  const options = find('#rss-options');
+  const result = find('.rss-result');
+  const dialog = find('.rss-device dialog');
+  const form = dialog.querySelector('form');
+  const cancel = form.querySelector('button[type=button]');
+  const submit = form.querySelector('button[type=submit]');
+
+  // Only the two bundled examples resolve. Never request a visitor's URL.
+  const sources = {
+    night: { name:'Orbit', path:'orbit', stories: [
+      ['When to look for Saturn’s rings', 'A clear horizon, dark skies and a little patience can bring a distant world into focus.',
+        'saturn', 'Look for Saturn high above the horizon on a clear night. A small telescope on a steady tripod can show the rings as two thin slivers of light on either side of the planet.'],
+      ['A guide to the moons of Jupiter', '', 'jupiter', 'The four brightest moons line up like tiny dots. Sketch their positions, then look again tomorrow to see how far they’ve moved.'],
+    ] },
+    market: { name:'The Kitchen Window', path:'kitchen', stories: [
+      ['Tomato pasta for two', 'A handful of basil, a squeeze of lemon and a generous splash of olive oil bring this market supper together.',
+        'pasta', 'Salt three chopped tomatoes and let them sit while the pasta cooks. Toss the hot pasta with the tomatoes and their juices. Add olive oil, torn basil and lemon to taste.'],
+      ['The best way to keep herbs fresh', '', 'herbs', 'Trim the stems and stand the herbs in a glass of water. Keep basil on the counter, out of direct sunlight, and change the water every day.'],
+    ] },
   };
+  const sampleURL = key => 'https://example.org/' + sources[key].path;
+  const users = {};
+  for (const key of Object.keys(sources)) {
+    users[key] = { feeds:new Map([[key, { fresh:true, paused:false }]]), until:0, alerts:true };
+  }
+  let active = 'night', user = users[active], expiry;
+  let feedbackTimer;
+  function feedback(text) {
+    clearTimeout(feedbackTimer);
+    result.textContent = text;
+    feedbackTimer = setTimeout(() => { result.textContent = ''; }, 3500);
+  }
+  function part(tag, text, action) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    if (action) { node.type = 'button'; node.onclick = action; }
+    return node;
+  }
+
+  function sheet(title, content, label, run, back = () => dialog.close()) {
+    clearTimeout(timer);
+    cancel.onclick = back;
+    find('#rss-title').textContent = title;
+    find('.rss-body').replaceChildren(...content);
+    cancel.textContent = run ? 'Cancel' : 'Close';
+    submit.hidden = !run;
+    submit.textContent = label || '';
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (run) run();
+      else dialog.close();
+    };
+    if (!dialog.open) dialog.showModal();
+    (dialog.querySelector('input') || (run ? submit : cancel)).focus();
+  }
+  dialog.onclick = event => {
+    if (event.target !== dialog) return;
+    const r = dialog.getBoundingClientRect();
+    if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) dialog.close();
+  };
+
+  function read([title, , path, text]) {
+    sheet('Open example.org?', [part('p', 'https://example.org/' + path), part('small', 'Sample article · Opens in this demo')], 'Open',
+      () => sheet(title, [part('small', 'example.org · Sample article'), part('p', text)]));
+  }
+  function addFeed(first = false) {
+    const input = part('input', '');
+    input.type = 'url';
+    input.required = true;
+    input.placeholder = 'https://example.com';
+    input.autocomplete = 'off';
+    const label = part('label', 'Feed or website URL');
+    label.append(input);
+    const error = part('p', '');
+    error.setAttribute('role', 'alert');
+    const choices = Object.keys(sources).map(key => part('button', sources[key].name, () => {
+      input.value = sampleURL(key);
+      input.focus();
+    }));
+    const content = [label, part('small', 'Choose a sample feed. Only these addresses work here.'), ...choices, error];
+    function subscribe() {
+      const key = Object.keys(sources).find(k => sampleURL(k) === input.value.trim());
+      if (!key) { error.textContent = 'Choose one of the two sample feeds.'; return; }
+      if (user.feeds.has(key)) { error.textContent = 'You already follow this feed.'; return; }
+      user.feeds.set(key, { fresh:false, paused:false });
+      if (!first) dialog.close();
+      renderStories();
+      if (first) find('.rss-stories button')?.focus();
+      feedback('Now following ' + sources[key].name);
+    }
+    if (first) {
+      const entry = part('form', '');
+      const add = part('button', 'Add feed');
+      add.type = 'submit';
+      entry.append(part('strong', 'Add your first feed'), ...content, add);
+      entry.onsubmit = event => { event.preventDefault(); subscribe(); };
+      find('.rss-stories').append(entry);
+    } else sheet('Add feed', content, 'Subscribe', subscribe);
+  }
+  function subscriptions() {
+    const sections = [];
+    for (const [key, feed] of user.feeds) {
+      const name = sources[key].name;
+      const section = part('details', '');
+      const summary = part('summary', '');
+      const status = part('p', '');
+      const pause = part('button', '', () => {
+        feed.paused = !feed.paused;
+        refresh();
+      });
+      function refresh() {
+        summary.textContent = name + (feed.paused ? ' · Paused' : '');
+        status.textContent = 'example.org · Alerts ' + (feed.paused ? 'paused' : 'on');
+        pause.textContent = feed.paused ? 'Resume alerts' : 'Pause alerts';
+      }
+      refresh();
+      section.append(summary, status, pause, part('button', 'Unsubscribe', () => {
+        sheet('Unsubscribe', [part('p', 'Unsubscribe from ' + name + '?')], 'Unsubscribe', () => {
+          user.feeds.delete(key);
+          renderStories();
+          subscriptions();
+          feedback('Unsubscribed from ' + name);
+        }, subscriptions);
+      }));
+      sections.push(section);
+    }
+    if (!sections.length) sections.push(part('p', 'No subscriptions yet.'));
+    sheet('Subscriptions', sections);
+  }
+
+  function renderStories() {
+    const list = find('.rss-stories');
+    list.replaceChildren();
+    if (!user.feeds.size) return addFeed(true);
+    for (const index of [0, 1]) for (const [key, feed] of user.feeds) {
+      const source = sources[key];
+      const story = source.stories[index];
+      const open = () => read(story);
+      const row = part('div', '');
+      if (!list.childElementCount) {
+        const art = part('button', '', open);
+        art.dataset.screen = key;
+        art.setAttribute('aria-label', 'Read article: ' + story[0]);
+        row.append(art);
+      }
+      const byline = part('small', source.name + (index ? ' · 31 Dec 2026' : ' · 1 Jan 2027'));
+      if (!index && feed.fresh) byline.prepend(part('b', 'New'));
+      row.append(byline, part('button', story[0], open));
+      if (story[1]) row.append(part('p', story[1]));
+      const link = part('button', 'Read article ↗ ', open);
+      link.append(part('span', '· example.org'));
+      row.append(link);
+      list.append(row);
+    }
+  }
+
+  // The app's bell combines timed conversation mutes with a separate tab toggle.
+  const muted = () => user.until === -1 || user.until > Date.now();
+  function renderBell() {
+    clearTimeout(expiry);
+    if (user.until > Date.now()) expiry = setTimeout(renderBell, user.until - Date.now() + 1);
+    const state = user.until === -1 ? 'Muted forever' : muted() ?
+      'Muted until ' + new Date(user.until).toLocaleString() : user.alerts ? 'On' : 'Tab muted';
+    bell.classList.toggle('quiet', !user.alerts || muted());
+    bell.title = 'Notifications, ' + state;
+    bell.setAttribute('aria-label', bell.title);
+  }
+  function closeOptions() {
+    options.hidden = true;
+    options.replaceChildren();
+    for (const button of [bell, more]) button.setAttribute('aria-expanded', 'false');
+  }
+  function choose(trigger, items) {
+    const wasOpen = trigger.getAttribute('aria-expanded') === 'true';
+    closeOptions();
+    if (wasOpen) return;
+    options.replaceChildren(...items.map(([label, run]) => part('button', label, () => {
+      closeOptions();
+      trigger.focus({preventScroll:true});
+      run();
+    })));
+    options.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    options.firstChild.focus({preventScroll:true});
+    device.onkeydown = event => {
+      if (options.hidden) return;
+      const backward = event.key === 'Tab' && event.shiftKey && event.target === options.firstChild;
+      if (event.key === 'Escape' || backward) {
+        event.preventDefault();
+        closeOptions();
+        trigger.focus();
+        return;
+      }
+      if (!options.contains(event.target)) return;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const next = event.key === 'ArrowDown' ? event.target.nextSibling || options.firstChild : event.target.previousSibling || options.lastChild;
+        next.focus();
+      }
+    };
+  }
+  for (const type of ['click', 'focusin']) document.addEventListener(type, event => {
+    if (!options.hidden && !options.contains(event.target) && !event.target.closest('.rss-head button')) closeOptions();
+  });
+  more.onclick = () => choose(more, [['Add feed', addFeed], ['Subscriptions', subscriptions]]);
+  bell.onclick = () => {
+    const durations = [['Mute for 1 hour',1], ['Mute for 8 hours',8], ['Mute for 1 day',24], ['Mute for 1 week',168], ['Mute forever',-1]];
+    const items = (muted() ? [['Unmute',0]] : durations).map(([label, hours]) => [label, () => {
+      user.until = hours > 0 ? Date.now() + hours * 3600000 : hours;
+      renderBell();
+      feedback(bell.title);
+    }]);
+    choose(bell, [...items, [user.alerts ? 'Mute tab notifications' : 'Enable tab notifications', () => {
+      user.alerts = !user.alerts;
+      renderBell();
+      feedback('Tab notifications ' + (user.alerts ? 'on' : 'muted'));
+    }]]);
+  };
+
+  // Keep New badges until the next visit. Only count a settled, visible visit.
+  let visible = false, settled = false, timer;
+  function trackVisit() {
+    clearTimeout(timer);
+    if (visible && !document.hidden && options.hidden && !dialog.open) timer = setTimeout(() => { settled = true; }, 450);
+  }
+  new IntersectionObserver(([entry]) => {
+    visible = entry.intersectionRatio >= .5;
+    trackVisit();
+  }, {threshold:0.5}).observe(device);
+  document.addEventListener('visibilitychange', trackVisit);
+  dialog.addEventListener('close', trackVisit);
+  new MutationObserver(trackVisit).observe(options, { attributes:true, attributeFilter:['hidden'] });
+  for (const button of screens) button.onclick = () => {
+    if (button.dataset.reader === active) return;
+    for (const other of screens) other.setAttribute('aria-pressed', button === other);
+    if (settled) for (const feed of user.feeds.values()) feed.fresh = false;
+    settled = false;
+    trackVisit();
+    active = button.dataset.reader;
+    user = users[active];
+    device.dataset.theme = active === 'market' ? 'cayenne' : 'ember';
+    result.textContent = '';
+    renderStories();
+    renderBell();
+  };
+  renderStories();
+  renderBell();
+  device.hidden = false;
   const copy = reader.querySelector('.install-rss button');
   copy.hidden = !navigator.clipboard?.writeText;
   copy.onclick = async () => {

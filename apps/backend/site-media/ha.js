@@ -14,7 +14,24 @@
   const reviewTitle = title.textContent;
   const proposal = detail.textContent;
 
+  // Start the two-minute review period when the example first comes into view.
+  let timer, deadline;
+  const visible = new IntersectionObserver(entries => {
+    if (!entries.some(entry => entry.isIntersecting)) return;
+    visible.disconnect();
+    deadline = Date.now() + 120000;
+    timer = setTimeout(expire, 120000);
+  });
+  function expire() {
+    const focused = actions.contains(document.activeElement);
+    finish('Request expired', 'Nothing changed. Send a new message to try again.');
+    if (focused) replay.focus({preventScroll: true});
+  }
+
   function reply(label, description = '') {
+    clearTimeout(timer);
+    visible.disconnect();
+    deadline = undefined;
     title.textContent = label;
     detail.textContent = description;
     actions.replaceChildren();
@@ -28,7 +45,8 @@
     button.textContent = label;
     if (primary) button.className = 'ha-primary';
     button.addEventListener('click', () => {
-      activate();
+      if (deadline && Date.now() >= deadline) expire();
+      else activate();
       (actions.firstElementChild || replay).focus({ preventScroll: true });
     });
     actions.append(button);
@@ -53,8 +71,9 @@
     command.textContent = speaker ? request : 'Is the laundry fan running?';
     if (speaker) {
       reply(reviewTitle, proposal);
+      visible.observe(actions);
       option('Cancel', () => finish('Cancelled', 'No change was made.'));
-      option('Apply', () => finish('Current state', 'Studio speaker · Warm sound'), true);
+      option('Apply', () => finish('Current state', 'Studio speaker · Idle · character warm'), true);
     } else {
       fan(true);
     }

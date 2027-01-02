@@ -1,4 +1,4 @@
-import { deliveryCard } from './parcel.js';
+import { preview } from './platform.js';
 
 const brand = `<a class="brand" href="#top" aria-label="Pepper home"><svg aria-hidden="true"><use href="#pepper-cayenne"/></svg><svg aria-hidden="true"><use href="#pepper-sans"/></svg></a>`;
 const go = `<svg viewBox="0 0 24 24" class="icon go" aria-hidden="true"><path d="M3 12h18m-8-8 8 8-8 8"/></svg>`;
@@ -93,39 +93,22 @@ export const home = linux => /* HTML */ `
     </section>
     <div class="discover in" id="discover">
       <div class="discover-intro">
-        <h2>Apps in your <em>group chat.</em></h2>
-        <p>Add an app to a group in Pepper and everyone can use it together. It gets its own tab next to Chat, so you can always find it, even a hundred messages later.</p>
+        <h2>What else can you do <em>in a chat?</em></h2>
+        <p>A bot can answer questions, send updates or put buttons right in a message. Add an app in a tab beside Chat and everyone in your group can use it together.</p>
       </div>
       <section aria-labelledby="app-story">
         <h3 id="app-story">Shared <em>apps</em></h3>
-        <p>Your roommate adds milk to the grocery list in your chat. You pick it up on the way home and check it off for both of you.</p>
-        <div class="market-stage">
-          <div class="groceries">
-            <div class="identity"><img src="/site/bot-bushel.webp" loading="lazy" width="36" height="36" alt="">Bushel <span>Example app</span></div>
-            <div role="status" id="in-basket">6 to get · 0 in basket</div>
-            <progress max="6" value="0" aria-labelledby="in-basket"></progress>
-            <div class="products" role="group" aria-label="Try checking off ingredients">
-              ${['Tomatoes', 'Basil', 'Garlic', 'Spaghetti', 'Lemons', 'Olive oil'].map((item, i) =>
-                `<button type="button" aria-pressed="false" disabled><span class="produce column-${i}"></span><span><span>${item}</span></span></button>`
-              ).join('')}
-            </div>
-          </div>
-        </div>
+        <p>Your roommate adds milk to the grocery list. You check it off at the store. You both see the same list, even a hundred messages later.</p>
+        ${preview(true)}
         <a class="line" href="/apps">Explore Pepper Apps ${go}</a>
       </section>
       <section aria-labelledby="bot-story">
         <h3 id="bot-story">Interactive <em>bots</em></h3>
-        <p>Send a bot a tracking number. As your package makes its way to you, the bot updates the same message.</p>
-        <div class="delivery-stage">
-          <div class="delivery" data-stop="0">
-            <div class="identity"><img src="/site/bot-parcel.webp" loading="lazy" width="36" height="36" alt="">Parcel <span>Example bot</span></div>
-            <div class="sample-number">1Z8A3V620349273456</div>
-            <div class="parcel-reply">${deliveryCard}</div>
-            <button type="button" hidden>Next update →</button>
-          </div>
-        </div>
-        <a class="line" href="/bots">Explore Pepper Bots ${go}</a>
+        <p>Ask a bot how your photo backup is going. Its reply shows the progress and lets you pause or resume the backup right there.</p>
+        ${preview(false)}
+        <a class="line" href="/bots">Explore the Bot API ${go}</a>
       </section>
+      <small>These examples run in your browser with sample data.</small>
     </div>
     <section class="friends" id="network">
       <img

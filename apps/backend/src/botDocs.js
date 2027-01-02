@@ -1,6 +1,6 @@
 import { start, startLinks } from './botStart.js';
 import { shopping, reader } from './showcase.js';
-import { build, preview } from './platform.js';
+import { build, capabilities, walkthrough } from './platform.js';
 import { parcel } from './parcel.js';
 import { tally } from './tally.js';
 import { ha } from './ha.js';
@@ -10,11 +10,11 @@ import { reference, referenceLinks } from './botReference.js';
 const pages = [
   {
     path: '/apps', label: 'Apps', title: 'Apps',
-    intro: 'Build a full-screen app that opens in a tab alongside your group chat. Planning a camping trip? Let everyone sign up for what they’ll bring, so you can see who’s got the tent.',
+    intro: 'Give a group a full-screen tab beside Chat, or build a private view for each person. With the Pepper Bot API, your app can answer messages and keep the tab up to date.',
   },
   {
-    path: '/bots', label: 'Bots', title: 'Bots',
-    intro: 'Put buttons right in a bot’s reply. Ask when the ferry leaves, then tap “Next ferry” to see the next sailing in the same message.',
+    path: '/bots', label: 'Bots', title: 'Bot API',
+    intro: 'Run a bot on your own server. It can answer questions, send alerts and put buttons in a message. When someone taps, your code can update that same message.',
   },
   {
     path: '/bots/start', label: 'Quickstart', title: 'Your first Pepper app',
@@ -78,7 +78,7 @@ const arrow = '<span aria-hidden="true">→</span>';
 const copy = '<button type="button" data-copy><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg><span aria-live="polite">Copy</span></button>';
 
 // Samples are escaped at the source. Decorate their text without changing the clipboard value.
-function snippets(html) {
+function snippets(html, interactive = false) {
   return html.replace(/<pre><code class="language-(\w+)">([\s\S]*?)<\/code><\/pre>/g, (_, lang, source) => {
     const json = lang === 'json';
     const code = json || lang === 'python'
@@ -86,10 +86,11 @@ function snippets(html) {
         (s, i) => {
           const kind = s[0] !== '"' ? 'lit' : source[i + s.length] === ':' ? 'key' : 'str';
           const token = json && /^"\S{32,}"$/.test(s) ? ' token' : '';
-          return `<span class="${kind}${token}">${s}</span>`;
+          const field = interactive && /"(label|actionId|fallback)": $/.exec(source.slice(0, i));
+          return `<span class="${kind}${token}"${field ? ` data-field="${field[1]}"` : ''}>${s}</span>`;
         })
       : source;
-    return `<div class="snippet"><div class="format">${lang}</div><pre tabindex="0" aria-label="${lang} example"><code class="language-${lang}">${code}</code></pre>${copy}</div>`;
+    return `<div class="snippet"><div class="format">${interactive ? 'Current view · JSON' : lang}</div><pre tabindex="0" aria-label="${lang} example"><code class="language-${lang}">${code}</code></pre>${copy}</div>`;
   });
 }
 
@@ -132,20 +133,21 @@ function gallery(page) {
   const examples = demos.filter(d => d.path === page.path);
 
   return `<div class="hero">
-    <div><h1>Pepper <em>${page.title}</em></h1>
+    <div><h1>Pepper <em>${isApps ? 'Apps' : 'Bot API'}</em></h1>
       <p>${page.intro}</p>
-      <div class="actions"><a class="cta" href="${isApps ? '/bots/start' : firstBot}">${isApps ? 'Build an app' : 'Build a bot'} ${arrow}</a>
-        <a href="#showcase">See examples <span aria-hidden="true">↓</span></a></div>
+      <div class="actions"><a class="cta" href="${isApps ? '/bots/start' : firstBot}">${isApps ? 'Run the Python starter' : 'Build a bot'} ${arrow}</a>
+        <a href="#example">Try an example <span aria-hidden="true">↓</span></a></div>
     </div>
-    ${preview(isApps)}
+    ${capabilities(isApps)}
   </div>
+  ${snippets(walkthrough(isApps), true)}
   ${build(isApps, [terminal, cabin, phone], arrow)}
   <div class="showcase-heading" id="showcase">
-    <h2>${isApps ? 'App' : 'Bot'} <em>showcase</em></h2>
-    <p>Try these examples with sample data, or watch them in action. ${isApps ? 'Fork <a href="https://github.com/friendlyventures/pepper-rss">Pepper RSS</a> or adapt the <a href="/bots/start">Python starter</a> for your own node.' : 'Run <a href="https://github.com/friendlyventures/pepper-parcel">Parcel</a> or <a href="https://github.com/friendlyventures/pepper-home-assistant">Pepper Home</a> on your node, or fork either project.'}</p>
+    <h2>${isApps ? 'App' : 'Bot'} <em>examples</em></h2>
+    <p>Explore these projects in your browser. The simulations and videos use sample data. ${isApps ? 'Fork <a href="https://github.com/friendlyventures/pepper-rss">Pepper RSS</a> or adapt the <a href="/bots/start">Python starter</a> for your own node.' : 'Run <a href="https://github.com/friendlyventures/pepper-parcel">Parcel</a> or <a href="https://github.com/friendlyventures/pepper-home-assistant">Pepper Home</a> on your node, or fork either project.'}</p>
   </div>
   <nav id="playground" class="demo-index" aria-label="${isApps ? 'App' : 'Bot'} demos">
-    ${examples.map(({id, icon, title, label}) => `<a href="#${id}" aria-label="Try ${title} · ${label}"><img src="/site/bot-${icon}.webp" width="46" height="46" alt="">
+    ${examples.map(({id, icon, title, label}) => `<a href="#${id}"><img src="/site/bot-${icon}.webp" width="46" height="46" alt="">
       <span><b>${title}</b><small>${label}</small></span></a>`).join('')}
   </nav>
   ${isApps ? shopping + snippets(reader) : `<noscript>

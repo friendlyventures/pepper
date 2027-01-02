@@ -32,11 +32,11 @@ const neighborhood = `<svg class="ha-sky" viewBox="0 0 600 240" fill="none" aria
 
 export const ha = `<section id="ha" aria-labelledby="ha-title">
   <div class="ha-about">
-    <h2 id="ha-title">Ask <em>Pepper Home</em></h2>
-    <p>Ask about your home by text or voice in a private chat. Pepper Home checks the current state of devices you’ve shared through Home Assistant.</p>
+    <h2 id="ha-title"><em>Pepper Home</em></h2>
+    <p>The node owner can ask about a device by text or voice in a private chat. Pepper Home uses an AI model and checks the device through Home Assistant.</p>
     ${tour('home', 'Pepper Home')}
-    <p>Review a change before it runs. If you approve a shortcut for a specific device, clear requests for that routine, reversible action can run right away.</p>
-    <p>Try both simulations here. They use no microphone, account or real devices. To run Pepper Home, use Pepper Node 1.1.18 or later and a compatible client.</p>
+    <p>Try the voice memo. You have two minutes to approve the speaker adjustment. Switch to Text message to see a shortcut the owner has already approved for the fan.</p>
+    <p>This simulation uses no microphone or real devices. To run Pepper Home, use Pepper Node 1.1.18 or later and a compatible client.</p>
     <p><a href="/privacy.html#pepper-home">What can the model see? →</a></p>
     <a href="https://github.com/friendlyventures/pepper-home-assistant#install-it-yourself">Set up Pepper Home ↗</a><br>
     <a href="/bots/reference#voice">Handle a voice message →</a>
@@ -62,7 +62,8 @@ export const ha = `<section id="ha" aria-labelledby="ha-title">
       <div class="ha-reply">
         <div role="status" aria-atomic="true">
           <strong>Review change</strong>
-          <p>Studio speaker · Warmer sound</p>
+          <p>Studio speaker · Adjust
+character warm</p>
         </div>
         <div class="ha-actions" hidden></div>
       </div>
