@@ -269,7 +269,11 @@ header .in {
   --quiet: var(--p-muted);
   align-items: stretch;
 }
-.discover #ha .ha-stage { display: grid }
+.discover #ha .ha-stage {
+  display: grid;
+  grid-template-rows: minmax(388px, 1fr) auto;
+  align-items: center;
+}
 .discover .market-stage, .discover #ha .ha-stage {
   justify-items: center;
   align-content: center;
@@ -281,10 +285,9 @@ header .in {
 @media (max-width: 380px), (min-width: 781px) and (max-width: 835px) {
   .discover :is(.g-active, .g-recent) .g-tile { padding-inline: 3px; font-size: 14px }
 }
-.discover #ha .ha-device {
-  width: min(100%, 375px);
-  min-height: 388px;
-}
+.discover #ha .ha-device { width: min(100%, 375px) }
+.discover #ha .ha-command:has([hidden]) { margin-top: 14px }
+.discover #ha .ha-shortcut:not([hidden]) { display: none }
 .discover #ha .ha-switch { margin: 0 }
 .discover #market-reset {
   min-height: 50px;
