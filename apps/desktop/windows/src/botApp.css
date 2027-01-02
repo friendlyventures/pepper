@@ -172,3 +172,12 @@
 .bot-suggestions button:enabled:hover { background: var(--selection); }
 .bot-suggestions .entry-art { width: 34px; height: 34px; background: var(--primary); mask-size: contain; }
 .bot-suggestions .entry-initial { font-size: 25px; color: var(--primary); }
+
+.bot-app:has(> .bot-entry[data-search]) > .bot-page { visibility: hidden; position: absolute; inset: 0; }
+.bot-entry[data-search] { flex: 1; min-height: 0; max-height: 100%; border-top: 0; }
+.bot-entry[data-search] .bot-suggestions { flex: 0 1 auto; max-height: min(55vh, 310px); margin-top: auto; align-content: start; }
+.bot-suggestions[data-ideas] { display: flex; flex-wrap: wrap; }
+.bot-suggestions[data-ideas] > small { width: 100%; }
+.bot-entry .bot-suggestions[data-ideas] button { flex-direction: row; min-height: 38px; padding: 5px 12px; border-radius: 20px; gap: 7px; }
+.bot-suggestions[data-ideas] :is(.entry-art, img) { width: 23px; height: 23px; }
+.bot-entry form button[type=button] { color: var(--primary); background: none; }

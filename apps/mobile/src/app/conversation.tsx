@@ -58,7 +58,7 @@ import { albumCaption, albumKey, unreadRows, isAlbumPhoto, photoReplyLabel, type
 import { PhotoStack, stackSize, stackWidth, useStackMotion, type Stack } from '../../screens/PhotoStack';
 import { useArrivalDivider } from '../../useArrivalDivider';
 import { useConversationHistory } from '../../useConversationHistory';
-import { maxColumn, pageInset, transcriptLayout } from '../../conversationLayout';
+import { maxColumn, pageInset, railGutter, sendHitSlop, transcriptLayout } from '../../conversationLayout';
 import { useComposerTyping } from '../../useComposerTyping';
 import { useDraftWriter } from '../../useDraftWriter';
 import { PhotoPresentation, photoQuoteCorners, photoSize } from '../../MessagePhoto';
@@ -122,7 +122,7 @@ const TranscriptSurface = interactiveIME ? KeyboardGestureArea : View;
 const actionOverlap = android ? 0 : 6;
 const capsuleSpace = actionSize - actionOverlap;
 // Make use of the gap beside the Duo rail without putting controls under it.
-const borrowed = pageInset - 2;
+const borrowed = pageInset - railGutter;
 const photoButtonSpace = actionSize + 8;
 const rowMargin = 2;
 const receiptMinHeight = 15;
@@ -1218,7 +1218,7 @@ function ComposerAction({ leading, ...props }: React.ComponentProps<typeof IconB
   const { base, color, s } = useStyles();
   const { testID, label, disabled = false, onPress, name, filled } = props;
   return (
-    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} disabled={disabled}
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} disabled={disabled} hitSlop={props.hitSlop}
       accessibilityState={{ disabled }} onPress={onPress}
       android_ripple={{ foreground: true, radius: 16 }}
       style={({ pressed }) => [base.action, !android && (leading ? s.actionLeft : s.actionRight), !android && pressed && base.pressed]}>
@@ -1931,13 +1931,14 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
 
   // Give mic actions distinct responders. If the two-minute timer or an
   // interruption finishes capture beneath a finger, release must never Send.
-  const action = editing ? <ComposerAction leading={leading} testID="save-edit" label="Save edit" name="checkmark" filled disabled={!canSave} onPress={saveEdit} />
+  const hitSlop = sendHitSlop(rail, composerPadding, !!linkPreview.card);
+  const action = editing ? <ComposerAction key="save" leading={leading} hitSlop={hitSlop} testID="save-edit" label="Save edit" name="checkmark" filled disabled={!canSave} onPress={saveEdit} />
     : file.pending?.kind === 'voice' ? <ComposerAction key="finish" leading={leading} testID="voice-finish" label="Stop recording" name="stop.fill" filled
       disabled={!file.pending.started || file.pending.stopping || file.pending.changing} onPress={file.stop} />
     : gifMode ? <ComposerAction leading={leading} testID="cancel-gif" label="Cancel GIF search" name="xmark" onPress={() => edit('')} />
     : exporting ? <ComposerAction leading={leading} testID="cancel-media-export" label="Cancel media preparation" name="xmark"
       onPress={() => exportTask.current?.abort()} />
-    : canSend || draft.pending ? <ComposerAction leading={leading} disabled={draft.pending} testID="send" label="Send" name="arrow.up" filled onPress={submit} />
+    : canSend || draft.pending ? <ComposerAction key="send" leading={leading} hitSlop={hitSlop} disabled={draft.pending} testID="send" label="Send" name="arrow.up" filled onPress={submit} />
     : allowVoice && chat.sendAttachment && !callAudio && !text && showShortcut && !covered && !searching && !picks
       ? <ComposerAction key="record" leading={leading} testID="voice-record" label="Record voice message" name="mic"
         disabled={!interactive} onPress={() => void file.attach('voice')} />

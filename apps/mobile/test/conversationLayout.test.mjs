@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { attachmentHeights, libraryLabel, maxColumn, pageInset, transcriptLayout } from '../conversationLayout.ts';
+import { attachmentHeights, libraryLabel, maxColumn, pageInset, sendHitSlop, transcriptLayout } from '../conversationLayout.ts';
+
+test('Send takes the outer gutter and vertical padding without overlapping the text or the Duo rail', () => {
+  assert.deepEqual(sendHitSlop(undefined, 6, false), { left: 0, right: pageInset, top: 6, bottom: 6 });
+  assert.deepEqual(sendHitSlop('left', 6, false), { left: 2, right: 0, top: 6, bottom: 6 });
+  assert.deepEqual(sendHitSlop('right', 6, false), { left: 0, right: 2, top: 6, bottom: 6 });
+  for (const rail of [undefined, 'left', 'right']) {
+    assert.equal(sendHitSlop(rail, 6, true).top, 0, 'the preview retains its own taps');
+  }
+});
 
 test('a resized pane keeps the outgoing landing and draft at the same wrap width', () => {
   for (const pane of [320, 477.5, 750, 920, 1224]) {

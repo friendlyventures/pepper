@@ -28,9 +28,23 @@ function Entry({ bot, view, block, bottom = 0 }: Props & { block: Catalog }) {
   const online = useChat().connection === 'online';
   const field = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [focused, setFocused] = useState(false);
+  // Android Back can hide the keyboard while ReactEditText still has focus.
+  const [keyboardTop, setKeyboardTop] = useState(() => desktop ? undefined : Keyboard.metrics()?.screenY);
+  React.useEffect(() => {
+    if (desktop) return;
+    const show = Keyboard.addListener(android ? 'keyboardDidShow' : 'keyboardWillChangeFrame', e =>
+      setKeyboardTop(e.endCoordinates.height ? e.endCoordinates.screenY : undefined));
+    const hide = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardTop(undefined);
+      if (android) field.current?.blur();
+    });
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   const [searching, setSearching] = useState(false);
   const [width, setWidth] = useState(0);
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, height: windowHeight } = useWindowDimensions();
+  // Leave room for the app header, input and at least one full suggestion.
+  const compact = !desktop && (keyboardTop ?? windowHeight) < 310 + 50 * Math.max(1, fontScale);
   const columns = Math.min(6, Math.max(1, Math.floor((width + 6) / (90 * Math.max(1, fontScale) + 6))));
   const cell = Math.max(1, Math.floor((width + 6) / columns) - 6);
   const entry = useQuickAdd(bot, view, block, online);
@@ -73,36 +87,52 @@ function Entry({ bot, view, block, bottom = 0 }: Props & { block: Catalog }) {
       } else if (!android || draft.current === e.nativeEvent.text) send(e.nativeEvent.text);
     }} clearButtonMode="while-editing"
     style={desktop ? { minHeight: 18, padding: 0, fontSize: size, color: c.text } : { ...frame, fontSize: size }} />;
+  const idle = !entry.text.trim();
+  const results = idle ? entry.ideas : entry.suggestions;
   const open = searching && !entry.error;
+  const expanded = open && results.length > 0;
+  const chips = idle || compact;
   const dismiss = React.useContext(DismissQuickAdd);
   React.useImperativeHandle(dismiss, () => open || focused ? () => {
     setSearching(false);
     field.current?.blur();
   } : undefined, [open, focused]);
   // Keep the input mounted across results, acknowledgements and tab repaints.
-  return <View style={{ width: '100%', maxWidth: 660, alignSelf: 'center', paddingHorizontal: 14, paddingTop: 9, gap: 7,
-    backgroundColor: c.background, borderColor: c.line, borderTopWidth: 1, maxHeight: '76%',
-    paddingBottom: focused ? 8 : Math.max(10, bottom) }}>
-    {open && !!entry.suggestions.length && <ScrollView {...noScrollIndicators}
+  const sheet = expanded && (keyboardTop ?? windowHeight) > 540;
+  return <View accessibilityViewIsModal={expanded} style={[
+    expanded && { position: 'absolute', left: 0, right: 0, bottom: 0, top: 0, justifyContent: 'flex-end',
+      backgroundColor: sheet ? colorsById.mocha.background + '66' : c.background }]}>
+    {sheet && <Pressable key="dismiss" style={{ flex: 1 }} accessibilityLabel="Dismiss search" accessibilityRole="button"
+      onPress={() => { setSearching(false); field.current?.blur(); }} />}
+    <View key="entry" style={{ width: '100%', maxWidth: 660, alignSelf: 'center', paddingHorizontal: 14, paddingTop: sheet ? 16 : 9, gap: 7,
+    backgroundColor: c.background, borderTopLeftRadius: sheet ? 18 : 0, borderTopRightRadius: sheet ? 18 : 0,
+    borderColor: c.line, borderTopWidth: expanded ? 0 : 1, flex: expanded && !sheet ? 1 : undefined,
+    maxHeight: sheet ? '86%' : '100%',
+    paddingBottom: (desktop ? focused : keyboardTop != null) ? 8 : Math.max(10, bottom) }}>
+    {expanded && <ScrollView {...noScrollIndicators}
       key={entry.text} keyboardShouldPersistTaps="always" testID="quick-add-suggestions"
-      style={{ flexShrink: 1, maxHeight: 228 }} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
-      {!entry.text.trim() && <Text style={{ color: c.muted, fontSize: size - 1, marginBottom: 7 }}>
-        {block.recent.length ? 'Recently used' : 'Suggestions'}
+      style={sheet ? { flexShrink: 1, maxHeight: 258 } : { flex: 1 }} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
+      {idle && !compact && <Text style={{ color: c.muted, fontSize: size - 1, marginBottom: 7 }}>
+        Suggestions
       </Text>}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-        {width > 0 && entry.suggestions.map(item => <Pressable key={item.value} accessibilityRole="button"
+        {width > 0 && results.map(item => <Pressable key={item.value} accessibilityRole="button"
           accessibilityLabel={['Add ' + item.label, item.amount, item.detail].filter(Boolean).join(', ')}
           focusable={!disabled} disabled={disabled} onPress={() => send(item.value)}
-          style={({ pressed }) => ({ width: cell, minHeight: 87, padding: 7, alignItems: 'center', gap: 3,
-            justifyContent: 'center', borderRadius: 12, backgroundColor: pressed ? c.selection : c.surface })}>
+          style={({ pressed }) => ({ width: idle ? undefined : compact ? width : cell, maxWidth: '100%',
+            minHeight: idle ? 44 : compact ? 48 : 87, paddingHorizontal: idle ? 12 : 7, paddingVertical: idle ? 5 : 7,
+            flexDirection: chips ? 'row' : 'column', alignItems: 'center', gap: chips ? 7 : 3,
+            justifyContent: chips ? 'flex-start' : 'center', borderRadius: idle ? 22 : 12, backgroundColor: pressed ? c.selection : c.surface })}>
           {item.mask || item.image ? <View pointerEvents="none"><Image accessible={false} fadeDuration={0}
             source={{ uri: item.mask ? tileMaskUri(item.mask, c.primary) : 'data:image/jpeg;base64,' + item.image }}
-            style={{ width: 34, height: 34, borderRadius: item.mask ? 0 : 7 }} /></View>
+            style={{ width: idle ? 24 : 34, height: idle ? 24 : 34, borderRadius: item.mask ? 0 : 7 }} /></View>
             : <Text accessible={false} numberOfLines={1} style={{ fontSize: 25, color: c.primary, fontWeight: '500' }}>{item.icon}</Text>}
-          <Text style={{ textAlign: 'center', color: c.text, fontSize: size - 1, fontWeight: '600' }}>{item.label}</Text>
-          {!!(item.amount || item.detail) && <Text style={{ textAlign: 'center', fontSize: size - 2, color: c.muted }}>
-            {item.amount || item.detail}
-          </Text>}
+          <View style={idle ? { flexShrink: 1 } : compact ? { flex: 1 } : { gap: 3 }}>
+            <Text style={{ textAlign: compact ? 'left' : 'center', color: c.text, fontSize: size - 1, fontWeight: '600' }}>{item.label}</Text>
+            {!idle && !!(item.amount || item.detail) && <Text style={{ textAlign: compact ? 'left' : 'center', fontSize: size - 2, color: c.muted }}>
+              {item.amount || item.detail}
+            </Text>}
+          </View>
         </Pressable>)}
       </View>
     </ScrollView>}
@@ -139,5 +169,6 @@ function Entry({ bot, view, block, bottom = 0 }: Props & { block: Catalog }) {
     </View> : !online || entry.pending > 0 ? <Text accessibilityLiveRegion="polite" style={{ color: c.muted }}>
       {online ? entry.pending + ' pending' : 'Offline · Search only'}
     </Text> : null}
+    </View>
   </View>;
 }

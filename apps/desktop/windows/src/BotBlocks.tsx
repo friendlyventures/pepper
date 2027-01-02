@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { botImageSize, linkHost, type BotBlock } from '../../../mobile/botBlock';
 import { Check, LayoutGrid, List, Pencil, Search } from 'lucide-react';
 import { blockRows, isTileGrid, useTileGrid, useBotChart, useBotBlocks, useBotFormKey, useBotSegments, type BotBlocksProps, type BotForm } from '../../../mobile/useBotBlocks';
+import { isMovingTile } from '../../../mobile/tileMoves';
 import { tileMaskUri } from '../../../mobile/tileMask';
 import './BotBlocks.css';
 
@@ -99,6 +100,7 @@ function Block({ block, path, form, gridCaption }: { block: BotBlock; path: stri
       const confirming = block.type === 'button' && form.confirming(path, block);
       const tile = block.type === 'button' && !confirming ? block.tile : undefined;
       const edit = tile?.edit;
+      const moving = isMovingTile(block);
       const change = edit && form.onEdit && block.type === 'button' && !block.disabled && !form.blocked
         ? () => form.onEdit?.(block.label, edit) : undefined;
       return <div className="bb-field" data-editable={!!edit || undefined}>
@@ -115,8 +117,8 @@ function Block({ block, path, form, gridCaption }: { block: BotBlock; path: stri
             }
             if (tile && e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
           }}
-          disabled={form.blocked || (block.type === 'button' && block.disabled)} aria-busy={form.busy === path}
-          data-updating={tile && form.updating && block.type === 'button' && !block.disabled ? true : undefined}
+          disabled={form.blocked || (block.type === 'button' && block.disabled)} aria-busy={moving || form.busy === path}
+          data-updating={moving || (tile && form.updating && block.type === 'button' && !block.disabled) || undefined}
           data-waiting={tile && form.busy === path && block.type === 'button' && form.slowTile === block.actionId ? true : undefined}
           data-style={block.type === 'button' ? block.style : undefined} onClick={() => void form.press(path, block)}>
           {tile ? <>

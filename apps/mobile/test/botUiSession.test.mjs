@@ -7,7 +7,7 @@ import { inboxContentAt, listChats } from '../groups.ts';
 import { botTimeline } from '../botPlacement.ts';
 
 const hook = registerHooks({ resolve(name, context, next) {
-  return next(name === './botBlock' ? './botBlock.ts' : name, context);
+  return next(name === './botBlock' || name === './tileMoves' ? name + '.ts' : name, context);
 } });
 const { cachedAppOnly, createBotUI } = await import('../botUiSession.ts');
 hook.deregister();
@@ -1006,4 +1006,149 @@ test('an accepted action raises a shared tab on a paired device without a messag
   const cold = client('phone', request, group, phone.disk);
   assert.equal(time(cold), 8_500);
   assert.deepEqual(cold.writes, []);
+});
+
+const find = { type: 'quickAdd', id: 'find', actionId: 'add', field: 'items', placeholder: 'Add',
+  allowCustom: true, options: [], recent: [] };
+const moveButton = (label, style, suffix = label) => ({ type: 'button', label, style, tile: { icon: label },
+  actionId: 'move.v1.' + (style === 'primary' ? 'secondary.' : 'primary.') + suffix });
+const first = moveButton('One', 'primary'), second = moveButton('Two', 'primary'), third = moveButton('Three', 'secondary');
+const lane = (...blocks) => ({ type: 'grid', blocks });
+const caption = { type: 'text', text: 'Past', style: 'caption' };
+const shelf = { type: 'section', label: 'Options', collapsed: true, blocks: [lane(moveButton('Four'))] };
+const board = (revision, ...blocks) => ({ ok: true, revision, ack: 0, selected: tab.id,
+  views: [{ ...tab, revision, blocks: [find, ...blocks] }] });
+const tap = (client, button) => client.app().invoke(client.app().selected, button.actionId);
+function layout(client) {
+  return client.app().selected.blocks.slice(1).map(b => b.type === 'grid'
+    ? b.blocks.map(t => t.style + ':' + t.label + (t.disabled ? '*' : '')) : b.text ?? b.label);
+}
+
+test('an empty recent grid appears with its caption before the first response', async () => {
+  const item = moveButton('One', 'primary', 'recent.done.1');
+  const next = board(2, { ...caption, text: 'Recently used' }, lane(moveButton('One', 'secondary')));
+  const ack = Promise.withResolvers();
+  const phone = client('p', c => c.action === 'invoke' ? ack.promise : board(1, lane(item)));
+  await phone.wake(1);
+  const sent = tap(phone, item);
+  assert.deepEqual(layout(phone), ['Recently used', ['secondary:One*']]);
+  ack.resolve(next);
+  await sent;
+  await setImmediate();
+  assert.deepEqual(layout(phone), ['Recently used', ['secondary:One']]);
+});
+
+test('tile taps move immediately in both directions, serializing against each fresh paint, never an ACK', async () => {
+  let page = board(1, lane(first, second), caption, lane(third), shelf);
+  const ack = Promise.withResolvers();
+  const phone = client('p', c => c.action === 'invoke' && c.revision === 1 ? ack.promise : page);
+  const desktop = client('d', () => page);
+  await Promise.all([phone.wake(1), desktop.wake(1)]);
+  const original = layout(desktop);
+  phone.app().quickAdd(phone.app().selected).setDraft('Not submitted');
+  const firstAction = tap(phone, first);
+  assert.deepEqual(layout(phone), [['primary:Two'], 'Past', ['secondary:One*', 'secondary:Three'], 'Options']);
+  assert.equal(phone.app().pending, undefined);
+  await firstAction;
+  await tap(phone, first); // queued event from the same cell
+  await tap(phone, third);
+  await tap(phone, second);
+  const expected = [['primary:Three*'], 'Past', ['secondary:Two*', 'secondary:One*'], 'Options'];
+  assert.deepEqual(layout(phone), expected);
+  assert.deepEqual(layout(client('cold', () => assert.fail(), bot, phone.disk)), original);
+  assert.deepEqual(layout(desktop), original);
+  const actions = () => phone.writes.filter(c => c.action === 'invoke').map(c => [c.actionId, c.revision, c.fields]);
+  assert.deepEqual(actions(), [[first.actionId, 1, {}]]);
+  ack.resolve(page);
+  await setImmediate();
+  assert.deepEqual(layout(phone), expected);
+  const one = moveButton('One', 'secondary'), three = moveButton('Three', 'primary');
+  page = board(2, lane(second), caption, lane(one, third), shelf);
+  await phone.wake(2);
+  assert.deepEqual(layout(phone), [['primary:Three*'], 'Past', ['secondary:Two*', 'secondary:One'], 'Options']);
+  page = board(3, lane(second, three), caption, lane(one), shelf);
+  await phone.wake(3);
+  assert.deepEqual(actions(), [[first.actionId, 1, {}], [third.actionId, 2, {}], [second.actionId, 3, {}]]);
+  page = board(4, lane(three), caption, lane(moveButton('Two', 'secondary'), one), shelf);
+  await Promise.all([phone.wake(4), desktop.wake(4)]);
+  assert.deepEqual(layout(phone), [['primary:Three'], 'Past', ['secondary:Two', 'secondary:One'], 'Options']);
+  assert.deepEqual(layout(phone), layout(desktop));
+  assert.equal(phone.app().quickAdd(phone.app().selected).draft, 'Not submitted');
+  assert.equal(phone.app().selected.unread, false);
+});
+
+test('shelf move creates a missing lane, rejection rolls back and never retries a queued gesture', async () => {
+  const page = board(1, caption, shelf);
+  const response = Promise.withResolvers();
+  const phone = client('p', c => c.action === 'invoke' ? response.promise : page);
+  await phone.wake(1);
+  await tap(phone, shelf.blocks[0].blocks[0]);
+  assert.deepEqual(layout(phone), [['primary:Four*']]);
+  response.reject(new Error('offline'));
+  await setImmediate();
+  assert.deepEqual(layout(phone), ['Past', 'Options']);
+  assert.equal(phone.writes.filter(c => c.action === 'invoke').length, 1);
+});
+
+test('rejection feedback and missing worker repaint both retire the preview', async t => {
+  const page = board(1, lane(first));
+  const requestId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const phone = client('p', () => page, bot, undefined, () => requestId);
+  await phone.wake(1);
+  phone.focus();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await tap(phone, first);
+  assert.deepEqual(layout(phone), [['secondary:One*']]);
+  page.views[0].feedback = { requestId, kind: 'error', text: 'No' };
+  await phone.wake(++page.revision);
+  assert.deepEqual(layout(phone), [['primary:One']]);
+  delete page.views[0].feedback;
+  await tap(phone, first);
+  await setImmediate();
+  assert.deepEqual(layout(phone), [['secondary:One*']]);
+  t.mock.timers.tick(10_001);
+  assert.deepEqual(layout(phone), [['primary:One']]);
+  assert.match(phone.app().error, /confirm/);
+});
+
+test('a replacement grant or changed tile never inherits a queued action', async () => {
+  for (const revoke of [true, false]) {
+    let page = board(1, lane(first, second));
+    const phone = client('p', () => page);
+    await phone.wake(1);
+    await tap(phone, first);
+    await tap(phone, second);
+    await setImmediate();
+    page = board(2, lane(revoke ? second : { ...second, label: 'Other' }));
+    await phone.wake(2, revoke ? [{ ...bot, bot: { ...bot.bot, accessRevision: 'new' } }] : undefined);
+    assert.deepEqual(layout(phone), [[revoke ? 'primary:Two' : 'primary:Other']]);
+    assert.equal(phone.writes.filter(c => c.action === 'invoke').length, 1);
+  }
+});
+
+test('legacy, mixed, confirmation and unrecognized tile actions retain ordinary locking', async () => {
+  for (const button of [{ ...first, actionId: 'buy.42' }, { ...first, confirm: 'Sure?' },
+    { ...first, actionId: 'move.v2.secondary.one' }, { ...first, actionId: 'move.v1.primary.one' }]) {
+    const page = board(1, lane(button));
+    const ack = Promise.withResolvers();
+    const phone = client('p', c => c.action === 'invoke' ? ack.promise : page);
+    await phone.wake(1);
+    const sent = tap(phone, button);
+    assert.equal(phone.app().pending, tab.id);
+    assert.deepEqual(layout(phone), [['primary:One']]);
+    ack.resolve(page);
+    await sent;
+  }
+});
+
+test('duplicate action IDs cannot opt an ambiguous board into movement', async () => {
+  const page = board(1, lane(first, { ...first, label: 'Same action' }));
+  const ack = Promise.withResolvers();
+  const phone = client('p', c => c.action === 'invoke' ? ack.promise : page);
+  await phone.wake(1);
+  const promise = tap(phone, first);
+  assert.equal(phone.app().pending, tab.id);
+  assert.deepEqual(layout(phone), [['primary:One', 'primary:Same action']]);
+  ack.resolve(page);
+  await promise;
 });

@@ -126,7 +126,7 @@ function Page({ bot, view }: Props & { view: BotView }) {
   const c = useColors();
   const [confirm, setConfirm] = useState(false);
   const app = bot.app!;
-  return <>
+  return <View style={{ flex: 1 }}>
   <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
     <View style={[s.content, { maxWidth: 660, alignSelf: 'center', width: '100%' }]}>
       {bot.group && view.blocks[0]?.type !== 'quickAdd' && <Text style={{ color: c.muted, fontSize: 12 }}>{view.botName}</Text>}
@@ -142,7 +142,7 @@ function Page({ bot, view }: Props & { view: BotView }) {
       </View>}
     </View>
   </ScrollView>
-  <QuickAdd bot={app} view={view} /></>;
+  <QuickAdd bot={app} view={view} /></View>;
 }
 
 export function BotPanel({ bot, top }: Props & { top: number }) {
