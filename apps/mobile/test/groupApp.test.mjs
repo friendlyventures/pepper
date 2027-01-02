@@ -20,7 +20,8 @@ before(async () => {
   const hooks = registerHooks({ resolve(name, context, next) {
     if (name === 'react') return { url: import.meta.url, shortCircuit: true };
     if (name === 'expo-crypto') return next('node:crypto', context);
-    return next(name === './bots' || name === './model' || name === './quickAddInitials' ? name + '.ts' : name, context);
+    const local = ['./bots', './model', './quickAddInitials', './quickAddSearch', './groceryCatalog'];
+    return next(local.includes(name) ? name + '.ts' : name, context);
   } });
   ({ useGroupBots: create } = await import('../useGroupBots.ts'));
   ({ useBotInvite: invite } = await import('../useBotInvite.ts'));
@@ -368,4 +369,123 @@ test('opening search suggests other products and keeps the history searchable', 
   render().setText('milk');
   assert.deepEqual(render().suggestions.map(item => item.value), ['Milk']);
   assert.equal(render().suggestions[0].icon, 'milk');
+});
+
+test('search ranks exact matches, app-ordered prefixes, words and infixes independently of input case', () => {
+  const block = { recent: ['Sour apple'], options: [
+    { label: 'Pineapple' }, { label: 'Apple juice' }, { label: 'Apples', aliases: ['Apple'] },
+    { label: 'Apricot' }, { label: 'Papaya' }, { label: 'Açaí' }, { label: 'Cider', aliases: ['apple drink'] },
+  ] };
+  const values = text => suggestions(block, text).map(row => row.value);
+  assert.deepEqual(values('a'), ['Apple juice', 'Apples', 'Apricot', 'Açaí', 'a']);
+  assert.deepEqual(values('apple'), ['Apples', 'Apple juice', 'Cider', 'Sour apple', 'Pineapple']);
+  assert.deepEqual(values('acai'), ['Açaí']);
+  assert.deepEqual(values('apricots'), ['Apricot']);
+  assert.deepEqual(values('New item: red'), ['New item: red']);
+});
+
+test('history, aliases and new quantities share one result and keep the latest note', () => {
+  const block = { recent: ['2 kg Pears: firm', '4 Pears: firm', 'Fresh herbs'], options: [
+    { label: 'Pears', aliases: ['Pear', 'Poires'] }, { label: 'Fresh herbs' },
+  ] };
+  const values = text => suggestions(block, text).map(row => row.value);
+  assert.deepEqual(values('pear'), ['2 kg Pears: firm']);
+  assert.deepEqual(values('poi'), ['2 kg Pears: firm', 'poi']);
+  assert.deepEqual(values('1 1/2 kg poires'), ['1 1/2 kg Pears: firm']);
+  assert.deepEqual(values('pear: ripe'), ['pear: ripe']);
+});
+
+test('selected tiles exclude aliases, explicit edits remain available and opaque identifiers stay distinct', () => {
+  const block = { type: 'quickAdd', id: 'q', actionId: 'add', field: 'item', recent: [],
+    options: [{ label: 'Carrots', aliases: ['carrot'] }, { label: 'Card', value: 'key-A' },
+      { label: 'Card', value: 'key-a' }] };
+  const view = { ...tab, blocks: [block, { type: 'grid', blocks: [
+    { type: 'button', label: 'Carrot', tile: { checked: false }, style: 'primary' },
+  ] }] };
+  const render = () => { cursor = 0; return quickAdd({}, view, block, true); };
+  assert.deepEqual(render().ideas.map(row => row.value), ['key-A', 'key-a']);
+  render().setText('car');
+  assert.deepEqual(render().suggestions.map(row => row.value), ['key-A', 'key-a', 'car']);
+  render().setText('3 carrots');
+  assert.deepEqual(render().suggestions.map(row => row.value), ['3 Carrots']);
+  render().setText('carrot: purple');
+  assert.deepEqual(render().suggestions.map(row => row.value), ['carrot: purple']);
+});
+
+test('grocery choices are opt-in, preserve notes and quantities, and leave numbered products intact', async () => {
+  const block = { type: 'quickAdd', id: 'catalog.grocery.v1.find', actionId: 'add', field: 'item',
+    options: [{ label: 'Formula' }, { label: 'Formula 1' }, { label: 'Apples', aliases: ['apple'] }],
+    recent: ['2 kg Apples: Gala, ripe', '4 Apples: Fuji'] };
+  const view = { ...tab, blocks: [block] };
+  const render = () => { cursor = 0; return quickAdd({}, view, block, false); };
+  const values = text => { render().setText(text); return render().suggestions.map(row => row.value); };
+  assert.deepEqual(values('3 kg apple').slice(0, 2), ['3 kg Apples: Gala, ripe', '3 kg Apples: Fuji']);
+  assert.deepEqual(values('apples 2'), ['2 Apples: Gala, ripe', '2 Apples: Fuji', 'apples 2']);
+  assert.deepEqual(values('formula 1'), ['Formula 1']);
+  assert.ok(values('ff').includes('Coffee'));
+  assert.ok(values('grap').includes('grap'));
+  const { initials } = await import('../quickAddInitials.ts');
+  render().setText('milk');
+  assert.ok(render().suggestions[0].mask);
+  const mask = render().suggestions[0].mask;
+  assert.notEqual(mask, initials.M);
+  const milk = { type: 'button', label: 'Milk', tile: { icon: 'M' } };
+  view.blocks.push({ type: 'grid', blocks: [milk] });
+  assert.equal(render().suggestions[0].mask, mask);
+  milk.tile = { image: 'private' };
+  assert.equal(render().suggestions[0].image, 'private');
+  view.blocks.pop();
+  assert.deepEqual(render().quantityChoices('1 kg'), ['1 kg', '2 kg', '3 kg', '4 kg', '5 kg', '6 kg']);
+  assert.deepEqual(render().quantityChoices('3 scoops'), []);
+  assert.deepEqual(render().quantityChoices('2 kg: Gala, ripe'), []);
+  for (const id of ['catalog.grocery.v10.find', 'catalog.grocery.v1.', 'find']) {
+    block.id = id;
+    assert.deepEqual(values('milk'), ['milk']);
+    assert.equal(render().suggestions[0].mask, initials.M);
+    assert.deepEqual(render().quantityChoices('2 kg'), []);
+  }
+});
+
+test('rapidly submitted picks leave suggestions while pending, scoped to one entry field', () => {
+  const block = { type: 'quickAdd', id: 'q', actionId: 'add', field: 'item', recent: [],
+    options: [{ label: 'Red' }, { label: 'Oak', aliases: ['Acorn'] }, { label: 'Maple' }, { label: 'Elm' }] };
+  const tile = label => ({ type: 'button', label, tile: { icon: '🌱' } });
+  const view = { ...tab, blocks: [block,
+    { type: 'grid', blocks: [{ ...tile('Elm'), style: 'primary' }] },
+    { type: 'section', blocks: [{ type: 'grid', blocks: [tile('Oak'), tile('Maple')] }] }] };
+  const queue = { pending: 0, setDraft() {}, send() { this.pending++; return true; } };
+  const render = () => { cursor = 0; return quickAdd({ quickAdd: () => queue }, view, block, true); };
+  assert.equal(render().activeLabel('2 Elm'), 'Elm');
+  assert.ok(render().send('Oak'));
+  assert.deepEqual(render().related('Oak').map(row => row.label), ['Maple', 'Red']);
+  assert.ok(render().send('Maple'));
+  render().setText('acorn');
+  assert.deepEqual(render().suggestions, []);
+  assert.deepEqual(render().ideas.map(row => row.label), ['Red']);
+  view.id = 'other-list';
+  assert.deepEqual(render().ideas.map(row => row.label), ['Oak', 'Maple', 'Red']);
+});
+
+test('quantity edits use the unique active spelling when the grocery catalog has been trimmed', () => {
+  const block = { type: 'quickAdd', id: 'catalog.grocery.v1.find', actionId: 'add', field: 'item',
+    options: [], recent: ['3 Apples: Fuji'] };
+  const product = (label, value, detail) => ({ type: 'button', label, style: 'primary',
+    tile: { detail, edit: { prompt: { field: 'quantity', value } } } });
+  const grid = { type: 'grid', blocks: [product('Plastic wrap', '4'), product('Smoothies', '2'),
+    product('Pumpkin puree', '1'), product('Ice cubes', '3'), product('Apples', '2 kg', '2 kg · Gala, ripe')] };
+  const view = { ...tab, blocks: [block, grid] };
+  const render = () => { cursor = 0; return quickAdd({}, view, block, true); };
+  const picks = text => { render().setText(text); return render().suggestions.filter(row => !row.custom).map(row => row.value); };
+  for (const item of ['Plastic wrap', 'Smoothies', 'Pumpkin puree', 'Ice cubes']) {
+    assert.equal(picks('6 ' + item)[0], '6 ' + item);
+    assert.equal(picks(item + ' 6')[0], '6 ' + item);
+  }
+  assert.deepEqual(picks('4 kg apple').slice(0, 2), ['4 kg Apples: Gala, ripe', '4 kg Apples: Fuji']);
+  assert.equal(picks('apples: fu')[0], '3 Apples: Fuji');
+  assert.equal(render().activeLabel('Apples: Fuji'), undefined);
+  grid.blocks.push(product('Plastic wrap', '1: large'));
+  assert.equal(render().activeLabel('Plastic wrap'), undefined);
+  assert.deepEqual(picks('6 Plastic wrap'), []);
+  block.options = [{ label: 'Smoothies', value: 'sku.ID' }];
+  assert.equal(picks('6 Smoothies')[0], '6 sku.ID');
 });

@@ -142,7 +142,7 @@ function Page({ bot, view }: Props & { view: BotView }) {
       </View>}
     </View>
   </ScrollView>
-  <QuickAdd bot={app} view={view} /></View>;
+  <QuickAdd bot={app} view={view} kit={bot.kit} /></View>;
 }
 
 export function BotPanel({ bot, top }: Props & { top: number }) {

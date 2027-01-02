@@ -91,7 +91,7 @@ export function BotMenu({ kit, view, remove, tab }: Tools & { remove?: () => voi
             <Text style={s.context} numberOfLines={1}>{view.title || view.botName}</Text>
             {!!view.title && view.title !== view.botName && <Text style={s.source} numberOfLines={1}>{view.botName}</Text>}
           </View>
-          <ScrollView keyboardShouldPersistTaps="handled" bounces={false} style={{ flexShrink: 1 }}>
+          <ScrollView {...noScrollIndicators} keyboardShouldPersistTaps="handled" bounces={false} style={{ flexShrink: 1 }}>
             {menu.map((item, i) => <Pressable key={JSON.stringify([i, item.label])} accessibilityRole="button"
               style={({ pressed }) => [s.choice, (!i || group(item) !== group(menu[i - 1])) && s.divider,
                 pressed && { backgroundColor: color.selection }]}
@@ -131,7 +131,7 @@ function BotDialog({ kit, view }: Tools) {
           <Text accessibilityRole="header" style={s.title}>{prompt?.title ?? confirmation?.label}</Text>
           {prompt ? <>
             <Text style={s.field}>{prompt.label}</Text>
-            <TextInput ref={input} testID="bot-prompt" accessibilityLabel={prompt.label} value={kit.draft}
+            <TextInput ref={input} testID="bot-prompt" accessibilityLabel={prompt.label} value={kit.draft} selectTextOnFocus={prompt.value !== undefined}
               editable={!pending && !kit.waiting} onChangeText={kit.setDraft} placeholder={prompt.placeholder} placeholderTextColor={color.muted}
               style={s.input} autoCorrect={false} autoCapitalize="none" autoComplete="off" importantForAutofill="no"
               returnKeyType="done" onSubmitEditing={submit} />

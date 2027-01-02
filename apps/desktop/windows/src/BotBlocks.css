@@ -328,3 +328,18 @@
 .bot-blocks .bb-tiles .bb-tile:is([data-style=primary],[data-style=secondary]) {
   min-height: 100px; padding-top: 12px; gap: 4px; border-radius: 12px;
 }
+
+.bot-page:has(+ .bot-entry) .bb-tiles { gap: 5px; }
+.bot-page:has(+ .bot-entry) .bb-grid-caption {
+  font-size: 15px; color: var(--text); margin: 5px 0 -4px;
+}
+.bot-page:has(+ .bot-entry) .bb-tiles .bb-tile {
+  gap: 3px; padding: 9px 6px; min-height: 96px; border-radius: 9px;
+}
+.bot-page:has(+ .bot-entry) .bb-tile .bb-tile-text { line-height: 1.25; }
+.bot-page:has(+ .bot-entry) .bb-tiles .bb-tile[data-style=primary]:focus-visible {
+  outline-color: var(--onPrimary); outline-offset: -4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bot-page:has(+ .bot-entry) .bb-tile:enabled:active { transform: scale(.97); }
+}

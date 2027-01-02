@@ -8,6 +8,70 @@ Use the [app download and setup instructions](https://peppermessenger.com/bots/a
 
 Check off **Milk** on one account. Open a paired device to see the change. A second account still needs milk. Stop Basket with Ctrl+C and use the [restore instructions](https://peppermessenger.com/bots/apps#run) before changing permissions. See [Personal apps](https://docs.peppermessenger.com/bots/v1/protocol.html#personal-apps) for the wire exchange.
 
+## Native collections in Python
+
+A film crew can pack equipment together in a Pepper tab. Tapping **Camera** moves it to **Packed**. Another tap brings it back and offers a quick way to change the count. A long press opens the full editor. The crew can also search for equipment and add items without leaving the tab.
+
+Save [pepper_ui.py](https://github.com/friendlyventures/pepper/blob/main/examples/bots/python/pepper_ui.py) and the following `pack.py` in the same directory. Run `python3 pack.py` with Python 3.11 or later. It prints two versions of the tab locally. You don’t need a token or a running node.
+
+```python
+import json
+from pepper_ui import Collection, Edit, Option, Search, Shelf, Tile
+
+
+def gear(key, name, count, packed):
+    action = "unpack" if packed else "pack"
+    return Tile(
+        f"{action}.{key}", name, detail=f"× {count}", checked=packed,
+        edit=Edit(f"count.{key}", title=f"Edit {name}", field="quantity",
+                  label="Quantity", value=str(count)),
+    )
+
+
+def kit(packed):
+    camera = gear("c7", "Camera", 2, packed)
+    return Collection(
+        Search("quantity.v1.gear", "add", field="item", placeholder="Find or add gear",
+               options=[Option("Microphone", aliases=["mic"]), Option("Tripod")]),
+        primary=[] if packed else [camera],
+        secondary=[camera] if packed else [],
+        secondary_caption="Packed",
+        shelves=[Shelf("Lighting", [Tile("add.lamp", "Lamp")])],
+        empty_hint="Search below to start packing.",
+    ).tab("kit", "Shoot kit", "Camera packed" if packed else "Pack the camera")
+
+
+for packed in (False, True):
+    print(json.dumps(kit(packed), ensure_ascii=False))
+```
+
+The first view gives Camera the action ID `move.v1.secondary.pack.c7`. The second gives it `move.v1.primary.unpack.c7`. The view keeps its `kit` ID. A client can [preview the move](https://docs.peppermessenger.com/bots/v1/protocol.md#instant-tile-moves) while your worker saves the change. Confirming a search sends `add` with an `item` field. Typing alone stays on the device.
+
+`quantity.v1.gear` enables [quick quantity choices](https://docs.peppermessenger.com/bots/v1/protocol.md#quick-quantity-choices) with the crew’s own catalog. When someone unpacks **Camera**, publish `kit(False)` again. Keep the label **Camera** and detail **× 2** unchanged across the move. Once that update arrives, the person who restored the tile can choose **3** without reopening search. The chip and the full editor both send `count.c7` with `{"quantity":"3"}` for that choice. Dismissing the controls leaves the count at two.
+
+To connect the view to your app, [negotiate capabilities](https://docs.peppermessenger.com/bots/v1/protocol.md#connect) for your destination plus `ui.v1`, `ui.apps.v1`, `ui.activity.v1`, `ui.tiles.v1` and `ui.instances.v1`. Check the reply on every connection. Use the dictionary returned by `tab()` as the `view` of a [UI publication](https://docs.peppermessenger.com/bots/v1/protocol.md#publishing-an-interface). Keep a text fallback for older clients.
+
+In a live worker, derive the tiles from saved state. Check the full action ID, destination, sender, revision and fields before applying a change. Deduplicate by `eventId`, persist the result, and publish the updated view to the same audience. Keep identities stable when reordering tiles. Change the action ID when the operation or the item changes.
+
+`tab()` checks for duplicate actions, invalid control fields and excessive size. To add a menu or manage your own view budget, call `blocks()` instead and check the final view against the [protocol limits](https://docs.peppermessenger.com/bots/v1/protocol.md#building-a-view). Empty shelves and grids disappear automatically. The empty hint appears when both grids are empty.
+
+### Quick quantities
+
+The [grocery catalog](https://docs.peppermessenger.com/bots/v1/protocol.md#local-search-and-entry) includes the same quantity controls. Someone adding rice can choose **2 kg** right in search. Use the same Python module to render the updated tab after the worker adds rice.
+
+```python
+from pepper_ui import Collection, Edit, Option, Search, Tile
+
+search = Search("catalog.grocery.v1.pantry", "add", field="item",
+                placeholder="Find or add", options=[Option("Rice"), Option("Beans")])
+amount = Edit("amount.r7", field="quantity", title="Edit rice",
+              label="Quantity", value="1 kg")
+rice = Tile("pack.r7", "Rice", detail="1 kg", checked=False, edit=amount)
+view = Collection(search, primary=[rice]).tab("pantry", "Pantry", "Rice · 1 kg")
+```
+
+The client reads `tile.edit.prompt.field` and `value` to offer chips. Choosing **2 kg** invokes `amount.r7` with `{"quantity":"2 kg"}`. Validate that value, save it and refresh the tile’s detail and prompt together. If two active tiles match or the amount includes a note, use the regular editor instead.
+
 ## Download the chat examples
 
 The chat examples below use a different worker. In Bash, run these commands in an empty directory. Review the downloaded files before running the code.

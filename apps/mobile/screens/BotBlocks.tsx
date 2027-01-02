@@ -208,7 +208,8 @@ function Tile({ block, path, form, c, list }: Context & {
   const primary = block.style === 'primary';
   const danger = block.style === 'destructive';
   const label = [s.label, { color: c.muted }];
-  const { image, mask, icon, detail, checked } = block.tile!;
+  const { image, mask, icon } = form.tileArt(block);
+  const { detail, checked } = block.tile!;
   const size = list ? 38 : 54;
   const filled = primary && !checked;
   const soft = block.style === 'secondary';
@@ -567,7 +568,7 @@ const s = StyleSheet.create({
   edit: { position: 'absolute', width: 28, height: 28,
     justifyContent: 'center', alignItems: 'center' },
   tile: { minWidth: 0, flexGrow: 1, minHeight: 116, alignItems: 'center', justifyContent: 'center',
-    borderRadius: 15, borderWidth: 1, gap: 7, paddingTop: 14, paddingBottom: 10, paddingHorizontal: 6 },
+    borderRadius: 15, borderWidth: 1, gap: 7, paddingTop: 14, paddingBottom: 10, paddingHorizontal: desktop ? 3 : 6 },
   withArt: { justifyContent: 'flex-start', paddingTop: 17 },
   tileRow: { flexDirection: 'row', justifyContent: 'flex-start', minHeight: 54, paddingTop: 8, paddingBottom: 8, paddingHorizontal: 12, gap: 12 },
   tileCopy: { maxWidth: '100%' },
