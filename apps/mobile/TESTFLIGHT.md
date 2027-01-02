@@ -1,5 +1,3 @@
-In an empty chat field, tap the waveform to record a voice message. Cancel it and start typing. Check that Send replaces the waveform.
+Paste a public Amazon product link with a referral parameter into a chat. Check that the preview shows the product photo and opens the original link. Try an article with accented characters in its address.
 
-Delete a tall photo with a long caption. Watch for a pause as it breaks into particles and the nearby messages slide into place.
-
-Paste a Reddit share link for a public post. Check that its preview shows the title and author, and that tapping it opens the link you pasted.
+Dismiss the preview before sending. The recipient should get the clickable link on its own.
