@@ -45,16 +45,16 @@ export function build(app, icons, arrow) {
   const [terminal, cabin, phone] = icons;
   return `<section class="how">
     <h2>Build your own ${app ? 'app' : 'bot'}</h2>
-    <p>Apps and bots share one API. ${app ? 'Start with a private tab, add Chat, or give each group its own shared space.' : 'Start with a text reply. Add a form, let people vote privately or give the bot a full-screen tab.'}</p>
+    <p>${app ? 'Pepper handles group membership and notifications. Your code decides what everyone can change together and what each person sees privately.' : 'Start with a text reply. Use the same API to add buttons to a message, open a private ballot or give your bot a full-screen app.'}</p>
     <div class="route">
       <section>${terminal}<h3>Run a worker</h3>
-        <p>Your code connects to Pepper Node over Iroh. Run it alongside your node or on a separate host. You don’t need a public webhook.</p>
+        <p>Run your code on your server or another machine. It connects to Pepper Node over Iroh, so you don’t need a public webhook.</p>
         <a href="${app ? '/bots/start' : '/bots/reference#connection'}">${app ? 'Try the Python starter' : 'Connect a worker'} ${arrow}</a></section>
       <section>${cabin}<h3>Choose who sees it</h3>
-        <p>Register under Manage node → Bots. ${app ? 'Keep personal data separate. For a shared tab, use the destination the group owner approved.' : 'A bot can answer a direct message or a mention. In a group, it can send a private result to the person who tapped.'}</p>
+        <p>Register under Manage node → Bots. ${app ? 'Give each person a private tab or let the group owner add a shared tab for everyone.' : 'A bot can answer a direct message or a mention. In a group, it can send a private result to the person who tapped.'}</p>
         <a href="${app ? '/bots/apps#groups' : '/bots/reference#target'}">${app ? 'Share with a group' : 'Route a reply'} ${arrow}</a></section>
       <section>${phone}<h3>Respond to a tap</h3>
-        <p>Pepper renders your JSON as native controls. Verify the action and its sender, save the change once, then update the same ${app ? 'tab' : 'card'} by ID.</p>
+        <p>Describe the controls in JSON. When someone taps a button, Pepper tells your code who tapped it and which action they chose. Check their access, save the change once and update the same ${app ? 'tab' : 'card'} by ID.</p>
         <a href="/bots/reference#actions">Inspect an action ${arrow}</a></section>
     </div>
   </section>`;
