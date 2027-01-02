@@ -1,4 +1,4 @@
-import { createRef, useCallback, useLayoutEffect, useState, type Ref, type RefObject } from 'react';
+import { createRef, memo, useCallback, useLayoutEffect, useState, type Ref, type RefObject } from 'react';
 import { Image } from 'expo-image';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { usePanGesture } from 'react-native-gesture-handler';
@@ -128,7 +128,7 @@ export function SendSpace({ layout, previous }: { layout?: SendLayout; previous?
   return <Animated.View pointerEvents="none" style={style} />;
 }
 
-export function DockSpace({ insertions }: { insertions: Insertion[] }) {
+export const DockSpace = memo(function DockSpace({ insertions }: { insertions: Insertion[] }) {
   const docks = insertions.filter(i => i.flight).map(i => i.layout);
   const style = useAnimatedStyle(() => {
     let height = docks[docks.length - 1]?.destination.value.dock ?? 0;
@@ -136,7 +136,7 @@ export function DockSpace({ insertions }: { insertions: Insertion[] }) {
     return { height };
   });
   return <Animated.View pointerEvents="none" style={style} />;
-}
+});
 
 type Flight = {
   message: Message;
@@ -182,7 +182,10 @@ export function useSendMotion(rows: readonly Message[], accountId: string) {
       }
       observed.add(key);
     });
-    setState(items.length ? { items, observed, rows } : idle);
+    // An acknowledgement can replace a message without moving its row.
+    // Keep the mounted overlay and dock mappers intact in that case.
+    const unchanged = items.length === state.items.length && items.every((item, i) => item === state.items[i]);
+    setState(items.length ? { items: unchanged ? state.items : items, observed, rows } : idle);
   }
 
   function launch(flight: Flight, dock: number, receipt: number) {
@@ -209,7 +212,17 @@ export function PhotoHandoff({ uri, sending }: { uri: string; sending?: Insertio
   </Animated.View>;
 }
 
-export function FlyingMessage({ item, stage, newer, dock, finish }: {
+export const FlyingMessages = memo(function FlyingMessages({ insertions, stage, dock, finish }: {
+  insertions: Insertion[];
+  stage: RefObject<HostView | null>;
+  dock: RefObject<HostView | null>;
+  finish: (id: string) => void;
+}) {
+  return insertions.map((item, index) => <FlyingMessage key={item.key} item={item}
+    newer={insertions.slice(index + 1).map(next => next.layout)} stage={stage} dock={dock} finish={finish} />);
+});
+
+function FlyingMessage({ item, stage, newer, dock, finish }: {
   item: Insertion;
   newer: SendLayout[];
   stage: RefObject<React.ComponentRef<typeof View> | null>;
@@ -269,13 +282,12 @@ function SendOverlay({ id, flight, layout, stage, target, caption, quote, footer
   const emoji = largeEmoji(message);
   const typedSize = textSize * useWindowDimensions().fontScale;
   const content = useMessageContent(message);
-  const captionAfter = !!preview && !!linkCaption(content)?.after;
   // Keep encoded image data on the JS side. The UI thread interpolates bounds only.
   const thumbX = photo?.x ?? from.x;
   const thumbY = photo?.y ?? from.y - attachmentHeight;
   const thumbSize = photo?.size ?? 0;
-  const { top: topRadius, left: bottomLeftRadius, right: bottomRightRadius } =
-    mediaCorners(true, !!message.replyTo, !!message.body, message.image?.kind);
+  const corners = mediaCorners(true, !!message.replyTo, !!message.body, message.image?.kind);
+  const bottomLeftRadius = corners.left;
   const { progress, destination, elapsed } = layout;
   // Before layout measures the hidden row, the text must be at least as
   // tall as the visible field plus the scroll offset of its first line.
@@ -372,32 +384,6 @@ function SendOverlay({ id, flight, layout, stage, target, caption, quote, footer
       ],
     };
   });
-  // Grow the clip from the visible slice of a scrollable draft. Keep the
-  // entire body laid out at its final width while revealing the other lines.
-  const scroll = useAnimatedStyle(() => {
-    const range = Math.max(0, end.value.height - end.value.photoHeight - from.height + 4);
-    const offset = Math.min(range, Math.max(0, from.scroll ?? 0));
-    return { transform: [{ translateY: -offset * (1 - (glass.value?.lift ?? progress.value)) }] };
-  });
-  const image = useAnimatedStyle(() => {
-    const p = progress.value;
-    const dest = end.value;
-    const { grow, inset, arc } = photoFrame(p, dest.width, dest.photoHeight);
-    // Match both the outer clip and the inner joins at handoff.
-    const top = thumbnail + (topRadius - thumbnail) * p;
-    return {
-      width: thumbSize + (dest.width - thumbSize) * grow,
-      height: thumbSize + (dest.photoHeight - thumbSize) * grow,
-      borderTopLeftRadius: top,
-      borderTopRightRadius: top,
-      borderBottomLeftRadius: thumbnail + (bottomLeftRadius - thumbnail) * p,
-      borderBottomRightRadius: thumbnail + (bottomRightRadius - thumbnail) * p,
-      transform: [
-        { translateX: thumbX + (dest.x - thumbX) * p + inset },
-        { translateY: thumbY + (dest.y - thumbY) * p - arc - offset.value },
-      ],
-    };
-  });
   // Three sibling layers. The fill emerges from behind the collapsed field
   // while the glyphs keep their original baseline in front of the glass.
   const shell = useAnimatedStyle(() => {
@@ -479,7 +465,103 @@ function SendOverlay({ id, flight, layout, stage, target, caption, quote, footer
       ],
     };
   });
-  const link = useDerivedValue(() => preview && linkFlight(preview, end.value, progress.value));
+  if (emoji) return <>
+    {flight.quote && <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={[s.flight, shell]}>{flight.quote.content}</Animated.View>}
+    <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={[s.flight, moving]}>
+      <EmojiGlyph emoji={emoji} />
+    </Animated.View>
+  </>;
+  const barePhoto = !!photo && !message.body;
+  const stamp = flight.time && <FlyingTime time={flight.time} media={barePhoto} progress={progress} end={end} />;
+  if (preview) return <FlyingPreview flight={flight} preview={preview} end={end} offset={offset} layout={layout} stamp={stamp} content={content} />;
+  return (
+    <>
+      {(!!message.body || !!message.attachment || !!flight.quote) && <Animated.View pointerEvents="none"
+        accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[s.fill, s.mine, from.glass && s.glassOrigin, shell]}>
+        {flight.quote?.content}
+        {message.attachment && <AttachmentLabel info={message.attachment} outgoing save={message.attachment.kind === 'file'} />}
+        {stamp}
+      </Animated.View>}
+      {photo && <FlyingPhoto corners={corners} photo={photo} end={end} progress={progress} offset={offset}
+        photoFrame={photoFrame} stamp={barePhoto && stamp} />}
+      {!!message.body && <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+        style={[s.flight, from.glass && s.glassOrigin, moving]}>
+        {(from.scroll ?? 0) > 0
+          ? <ScrollingText from={from} end={end} progress={progress} glass={glass}>{messageRuns(content.parts, color)}</ScrollingText>
+          : <Animated.Text style={[s.type, s.sentText, s.flyingText, s.unscrolled]}>{messageRuns(content.parts, color)}</Animated.Text>}
+      </Animated.View>}
+    </>
+  );
+}
+
+// Reanimated subscribes every mounted mapper to its captured shared
+// values, even when a style has no view. Mount only the active layers.
+type Landing = { value: {
+  x: number; y: number; width: number; height: number; photoHeight: number;
+  quoteHeight: number; captionHeight: number; footerHeight: number;
+} };
+
+function ScrollingText({ from, end, progress, glass, children }: {
+  from: Flight['from']; end: Landing; progress: SendLayout['progress'];
+  glass: { value: ReturnType<typeof glassFrame> | null }; children: React.ReactNode;
+}) {
+  const { s } = useMessageStyles();
+  // Grow the clip from the visible slice of a scrollable draft. Keep the
+  // entire body laid out at its final width while revealing the other lines.
+  const scroll = useAnimatedStyle(() => {
+    const range = Math.max(0, end.value.height - end.value.photoHeight - from.height + 4);
+    const offset = Math.min(range, Math.max(0, from.scroll ?? 0));
+    return { transform: [{ translateY: -offset * (1 - (glass.value?.lift ?? progress.value)) }] };
+  });
+  return <Animated.Text style={[s.type, s.sentText, s.flyingText, scroll]}>{children}</Animated.Text>;
+}
+
+function FlyingPhoto({ corners, photo, end, progress, offset, photoFrame, stamp }: {
+  corners: ReturnType<typeof mediaCorners>; photo: NonNullable<Flight['photo']>; end: Landing;
+  progress: SendLayout['progress']; offset: { value: number }; stamp: React.ReactNode;
+  photoFrame: (p: number, width: number, height: number) => ReturnType<typeof photoFlight>;
+}) {
+  const { s } = useMessageStyles();
+  const { x: thumbX, y: thumbY, size: thumbSize } = photo;
+  const { top: topRadius, left: bottomLeftRadius, right: bottomRightRadius } = corners;
+  const image = useAnimatedStyle(() => {
+    const p = progress.value;
+    const dest = end.value;
+    const { grow, inset, arc } = photoFrame(p, dest.width, dest.photoHeight);
+    // Match both the outer clip and the inner joins at handoff.
+    const top = thumbnail + (topRadius - thumbnail) * p;
+    return {
+      width: thumbSize + (dest.width - thumbSize) * grow,
+      height: thumbSize + (dest.photoHeight - thumbSize) * grow,
+      borderTopLeftRadius: top,
+      borderTopRightRadius: top,
+      borderBottomLeftRadius: thumbnail + (bottomLeftRadius - thumbnail) * p,
+      borderBottomRightRadius: thumbnail + (bottomRightRadius - thumbnail) * p,
+      transform: [
+        { translateX: thumbX + (dest.x - thumbX) * p + inset },
+        { translateY: thumbY + (dest.y - thumbY) * p - arc - offset.value },
+      ],
+    };
+  });
+  return <Animated.View pointerEvents="none" style={[s.flight, image]}>
+    {/* Use the composer's memory cache and keep the thumbnail visible from frame one. */}
+    <Image source={photo.uri} accessible={false} contentFit="cover" cachePolicy="memory"
+      transition={0} style={StyleSheet.absoluteFill} />
+    {stamp}
+  </Animated.View>;
+}
+
+function FlyingPreview({ flight, preview, end, offset, layout, stamp, content }: {
+  flight: Flight; preview: NonNullable<Flight['preview']>; end: Landing; offset: { value: number };
+  layout: SendLayout; stamp: React.ReactNode; content: ReturnType<typeof useMessageContent>;
+}) {
+  const { s, color } = useMessageStyles();
+  const { message } = flight;
+  const { destination, progress } = layout;
+  const captionAfter = !!linkCaption(content)?.after;
+  const link = useDerivedValue(() => linkFlight(preview, end.value, progress.value));
   const card = useAnimatedStyle(() => {
     const frame = link.value;
     if (!frame) return {};
@@ -509,17 +591,7 @@ function SendOverlay({ id, flight, layout, stage, target, caption, quote, footer
     return { display: captionAfter && !destination.value.row ? 'none' : 'flex',
       opacity: Math.max(0, Math.min(1, (portion - 0.55) / 0.4)), transform: [{ scale: portion }] };
   });
-  if (emoji) return <>
-    {flight.quote && <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      style={[s.flight, shell]}>{flight.quote.content}</Animated.View>}
-    <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      style={[s.flight, moving]}>
-      <EmojiGlyph emoji={emoji} />
-    </Animated.View>
-  </>;
-  const barePhoto = !!photo && !message.body;
-  const stamp = flight.time && <FlyingTime time={flight.time} media={barePhoto} progress={progress} end={end} />;
-  if (preview) return <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+  return <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
     style={[s.flight, s.mine, s.glassOrigin, card]}>
     {flight.quote?.content}
     <Animated.View style={[s.linkBody, cardBody]}>
@@ -532,26 +604,6 @@ function SendOverlay({ id, flight, layout, stage, target, caption, quote, footer
     </Animated.View>
     {stamp}
   </Animated.View>;
-  return (
-    <>
-      {(!!message.body || !!message.attachment || !!flight.quote) && <Animated.View pointerEvents="none"
-        accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[s.fill, s.mine, from.glass && s.glassOrigin, shell]}>
-        {flight.quote?.content}
-        {message.attachment && <AttachmentLabel info={message.attachment} outgoing save={message.attachment.kind === 'file'} />}
-        {stamp}
-      </Animated.View>}
-      {photo && <Animated.View pointerEvents="none" style={[s.flight, image]}>
-        {/* Use the composer's memory cache and keep the thumbnail visible from frame one. */}
-        <Image source={photo.uri} accessible={false} contentFit="cover" cachePolicy="memory"
-          transition={0} style={StyleSheet.absoluteFill} />
-        {barePhoto && stamp}
-      </Animated.View>}
-      {!!message.body && <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-        style={[s.flight, from.glass && s.glassOrigin, moving]}>
-        <Animated.Text style={[s.type, s.sentText, s.flyingText, scroll]}>{messageRuns(content.parts, color)}</Animated.Text>
-      </Animated.View>}
-    </>
-  );
 }
 
 function FlyingTime({ time, media, progress, end }: {
@@ -586,6 +638,7 @@ export const useMessageStyles = themedStyles(({ color }) => StyleSheet.create({
   linkBody: { justifyContent: 'flex-end', overflow: 'hidden' },
   linkCaption: { transformOrigin: 'left bottom' },
   flyingText: { position: 'absolute', top: 7, left: textInset, right: textInset },
+  unscrolled: { transform: [{ translateY: 0 }] },
   input: { flex: 1, minHeight: 39, maxHeight: 144,
     borderRadius: 20, paddingHorizontal: textInset, paddingTop: 9, paddingBottom: 9 },
 }));

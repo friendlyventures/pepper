@@ -24,7 +24,7 @@ import { ForwardSheet } from '../../screens/ForwardSheet';
 import { sendHaptic, useDeferredSendHaptic } from '../../screens/haptics';
 import type { ClosingSpace } from '../../deletionMotion';
 import { ClosingGap, MessageDust, useDeletionEffects } from '../../screens/MessageDust';
-import { BubbleTime, DockSpace, emojiFrame, EmojiGlyph, fitsTimePlate, FlyingMessage, type Insertion, mediaCorners, PhotoHandoff, SendSpace, timePlateWidth, useMessageGutter, useMessageStyles, useSendMotion, useTranscriptMotion } from '../../screens/MessageMotion';
+import { BubbleTime, DockSpace, emojiFrame, EmojiGlyph, fitsTimePlate, FlyingMessages, type Insertion, mediaCorners, PhotoHandoff, SendSpace, timePlateWidth, useMessageGutter, useMessageStyles, useSendMotion, useTranscriptMotion } from '../../screens/MessageMotion';
 import { emojiReplyLayout, largeEmoji } from '../../largeEmoji';
 import { useBrowserOpen } from '../../links/browser';
 import { useShowTimestamps } from '../../showTimestamps';
@@ -2189,8 +2189,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
           ? <PhotoHandoff uri={photos[0].uri} />
           : flight?.photo && !flight.photo.album && !flight.message.image?.kind
             ? <PhotoHandoff uri={flight.photo.uri} sending={latestSend} /> : null)}
-        {insertions.map((item, index) => <FlyingMessage key={item.key} item={item}
-          newer={insertions.slice(index + 1).map(next => next.layout)} stage={stage} dock={dock} finish={finish} />)}
+        {!!insertions.length && <FlyingMessages insertions={insertions} stage={stage} dock={dock} finish={finish} />}
       </View>
       {bot && page && <View style={[StyleSheet.absoluteFill, protectedArea]}>
         <BotPage key={page.id} view={page} bot={bot} scope={account.id + '/' + peer} kit={tab ? kit : undefined}
