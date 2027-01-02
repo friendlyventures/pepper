@@ -47,7 +47,7 @@
   "https://www.example.org./": null,
   "https://%65xample.org/": null,
   "https://test.internal/": null,
-  "https://node.ts.net/": null,
+  "https://test.onion/": null,
   "http://news.org/": null,
   "https://news.org/checkout?id=15": null,
   "https://example.org/accept?id=4": null,
