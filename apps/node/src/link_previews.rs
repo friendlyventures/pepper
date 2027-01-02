@@ -113,18 +113,47 @@ fn matches_body(href: &str, body: &str) -> bool {
     {
         return false;
     }
-    // Only recognized posts and map links can extend the ordinary URL policy.
-    // Match the original URL below. Lookup URLs may omit share parameters.
     let special = pepper_relays::social_preview_url(href).is_some()
         || pepper_relays::maps_preview_url(href).is_some();
-    if !special {
-        if !simple_path(href.split('?').next().unwrap_or_default())
-            || url
-                .query()
-                .is_some_and(|q| !pepper_relays::valid_preview_query(q))
-        {
-            return false;
-        }
+    // Keep legacy wire cards readable. Additional URL forms must pass the
+    // public policy and match the original text before any tracker removal.
+    let simple = simple_path(href.split('?').next().unwrap_or_default())
+        && url.query().is_none_or(pepper_relays::valid_preview_query);
+    if !special && !simple && pepper_relays::public_preview_url(href).is_none() {
+        return false;
+    }
+    if !special && (!simple || domain.split('.').any(|label| label.starts_with("xn--"))) {
+        return body
+            .split(|c: char| c.is_whitespace() || "[{\"'“‘<".contains(c))
+            .any(|part| {
+                let part = part
+                    .split_once("](")
+                    .map_or(part, |(_, destination)| destination)
+                    .trim_start_matches('(');
+                let raw = part
+                    .split(['>', '”', '’', '\u{60}'])
+                    .next()
+                    .unwrap_or_default();
+                let mut excess = raw
+                    .matches(')')
+                    .count()
+                    .saturating_sub(raw.matches('(').count());
+                let raw = raw.trim_end_matches(|c| {
+                    if c == ')' && excess > 0 {
+                        excess -= 1;
+                        true
+                    } else {
+                        ".,!?;:…。，！？]}".contains(c)
+                    }
+                });
+                let full = if raw.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("www.")) {
+                    format!("https://{raw}")
+                } else {
+                    raw.to_owned()
+                };
+                pepper_relays::public_preview_url(&full).is_some()
+                    && Url::parse(&full).is_ok_and(|original| original == url)
+            });
     }
     body.split(|c: char| c.is_whitespace() || "([{\"'“‘<".contains(c))
         .any(|part| {
@@ -202,6 +231,7 @@ pub(crate) enum LegacyPreview {
     Text,
     Rich,
     Social,
+    Maps,
 }
 
 impl Change {
@@ -209,8 +239,18 @@ impl Change {
     pub(super) fn compatible(&self, level: LegacyPreview) -> Option<Self> {
         let mut change = self.clone();
         if let Some(card) = &mut change.preview {
+            // A Unicode host in the body may differ from the ASCII IDN on
+            // the wire. Old peers use byte comparison and reject the batch.
+            if card
+                .href
+                .strip_prefix("https://")
+                .and_then(|s| s.split('/').next())
+                .is_some_and(|host| host.split('.').any(|s| s.starts_with("xn--")))
+            {
+                return None;
+            }
             let rich = level != LegacyPreview::Text;
-            let social = level == LegacyPreview::Social
+            let social = matches!(level, LegacyPreview::Social | LegacyPreview::Maps)
                 && pepper_relays::social_preview_url(&card.href).is_some();
             let (path, query) = card
                 .href
@@ -218,7 +258,10 @@ impl Change {
                 .map_or((card.href.as_str(), None), |(path, query)| {
                     (path, Some(query))
                 });
+            let map = level == LegacyPreview::Maps
+                && pepper_relays::maps_preview_url(&card.href).is_some();
             if !social
+                && !map
                 && (!simple_path(path)
                     || query.is_some_and(|q| !rich || !pepper_relays::valid_preview_query(q)))
             {
@@ -327,6 +370,32 @@ impl Store {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn public_cards_require_the_original_url_even_if_fetch_uses_a_clean_url() {
+        let cases: BTreeMap<String, Option<String>> = serde_json::from_str(include_str!(
+            "../../../packages/relay-routing/src/public-cases.json"
+        ))
+        .unwrap();
+        for (raw, expected) in cases {
+            assert_eq!(pepper_relays::public_preview_url(&raw), expected, "{raw}");
+            if let Some(fetch) = expected {
+                let original = Url::parse(&raw).unwrap().to_string();
+                assert!(matches_body(&original, &format!("See ({raw}).")), "{raw}");
+                assert!(
+                    matches_body(&original, &format!("[see it]({raw})")),
+                    "{raw}"
+                );
+                if original != fetch {
+                    assert!(!matches_body(&fetch, &raw), "{raw}");
+                }
+            }
+        }
+        let href = "https://example.org/post?id=314";
+        assert!(!matches_body(href, "https://example.org/post?id=3141"));
+        assert!(!matches_body(href, "https://example.org/../post?id=314"));
+        assert!(!matches_body(href, "https://example.org:443/post?id=314"));
+    }
 
     #[test]
     fn map_cards_require_the_full_original_destination() {

@@ -129,6 +129,7 @@ export type Page = {
   canSavedLinkPreview?: boolean;
   canSocialLinkPreview?: boolean;
   canMapLinkPreview?: boolean;
+  canPublicLinkPreview?: boolean;
   canSendImages?: boolean;
   canSendPngPhotos?: boolean;
   canSendVideos?: boolean;

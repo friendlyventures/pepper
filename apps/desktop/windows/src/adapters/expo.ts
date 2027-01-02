@@ -1,6 +1,7 @@
 import { runtime } from '../bridge';
 import { isMapLink } from '../../../../mobile/links/mapsPreview';
-import { isSocialPost } from './socialPreview';
+import { isSocialPost } from '../../../../mobile/links/socialPreview';
+import { isPublicPage } from '../../../../mobile/links/publicPreview';
 
 // All nodes share a relying party. Reject another node's passkey before the
 // shared account client sends anything to the selected endpoint.
@@ -22,17 +23,7 @@ async function passkey(action: 'create' | 'get', nodeId: string, options: string
 // Mirror links.rs for synchronous card selection before URL normalization.
 // The transport independently enforces the full policy, including DNS checks.
 function canPreview(raw: string) {
-  if (raw.length > 2048 || /[^\x21-\x7e]/.test(raw)) return false;
-  if (isSocialPost(raw) || isMapLink(raw)) return true;
-  const query = raw.indexOf('?');
-  if (query >= 0) {
-    // Keep this in sync with pepper_relays::valid_preview_query.
-    if (!/^(?:s=(?:&igrules=(?:true|false))?|igrules=(?:true|false)(?:&s=)?)$/.test(raw.slice(query + 1))) return false;
-    raw = raw.slice(0, query);
-  }
-  const domain = /^https:\/\/((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})(?:\/[a-z0-9._~/-]*)?$/i.exec(raw)?.[1];
-  if (!domain || domain.length > 253 || /\.(local|localhost|internal|ts\.net|arpa|onion|test|invalid|example|lan|home)$/i.test(domain)) return false;
-  return !/(?:^|[./_-])(?:invite|invitation|join|pair|pairing|contact|auth|oauth|login|signup|password|reset|verify|magic|token|session|unsubscribe|logout|confirm|activate|secret)(?:[./_-]|$)|[a-z0-9_]{24,}|[a-f0-9-]{32,}|(?:^|\/)\.{1,2}(?:\/|$)/i.test(raw);
+  return isSocialPost(raw) || isMapLink(raw) || isPublicPage(raw);
 }
 
 const voice = (runtime as typeof runtime & {

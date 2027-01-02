@@ -134,6 +134,7 @@ async fn saved_preview_wakes_another_device_without_peer_activity() -> Result<()
         before.can_saved_link_preview
             && before.can_social_link_preview
             && before.can_map_link_preview
+            && before.can_public_link_preview
     );
     let card = json!({"href":href,"title":"Story"});
     let publish = json!({"peer":me,"linkPreview":{"id":id,"preview":card}});

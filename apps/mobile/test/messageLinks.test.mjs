@@ -3,6 +3,8 @@ import { registerHooks } from 'node:module';
 import { before, test } from 'node:test';
 import { contactLink } from '../contactLink.ts';
 import { connectLink, nodeLink } from '../nodeLink.ts';
+import { isPublicPage } from '../links/publicPreview.ts';
+import publicCases from '../../../packages/relay-routing/src/public-cases.json' with { type: 'json' };
 import { isMapLink } from '../links/mapsPreview.ts';
 import maps from '../../../packages/relay-routing/src/maps-cases.json' with { type: 'json' };
 import { linkCaption, linkCard } from '../links/linkCard.ts';
@@ -17,7 +19,7 @@ const thumbnail = { jpeg: '/9j/2Q==', width: 114, height: 400 };
 export function requireNativeModule(name) {
   assert.equal(name, 'PepperIroh');
   return {
-    canPreview: href => isMapLink(href) || href === social || href === tiktok || href === product ||
+    canPreview: href => !!publicCases[href] || isMapLink(href) || href === social || href === tiktok || href === product ||
       /^https:\/\/peppermessenger\.com(?:\/|$)/.test(href) || /^https:\/\/www\.example\.org\/[a-z]+$/.test(href),
     async preview(href) {
       requests.push(href);
@@ -338,6 +340,25 @@ test('social cards keep the original link and wait for node support without chan
     assert.equal(messageContent(body + ' ' + product, oldCard).card.link.href, product);
     assert.deepEqual(requests.slice(start), [href]);
   }
+});
+
+test('desktop eligibility matches the shared native public page policy', () => {
+  for (const [raw, lookup] of Object.entries(publicCases)) {
+    assert.equal(isPublicPage(raw), lookup !== null, raw);
+  }
+});
+
+test('new page previews require node support and retain the original tap target after tracking removal', async () => {
+  const raw = 'https://www.amazon.com/dp/B0F37YL8T8?ref=fed_asin_title';
+  const before = requests.length;
+  assert.equal(await createLinkPreview(raw, true, true, true), null);
+  const page = await createLinkPreview(raw, true, true, true, true);
+  assert.equal(page.href, raw);
+  assert.equal(messageContent(raw, page).card.link.href, raw);
+  assert.equal(messageContent(raw, { ...page, href: publicCases[raw] }).card, null);
+  const old = { href: product, title: 'Wine' };
+  assert.equal(messageContent(raw + ' ' + product, old).card.link.href, product);
+  assert.deepEqual(requests.slice(before), [raw]);
 });
 
 test('map selection matches the native URL policy on the unmodified input', () => {
