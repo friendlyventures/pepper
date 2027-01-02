@@ -1,6 +1,13 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-02', id: 'lighter-message-animation',
+    builds: { ios: 'App update · Internal TestFlight 1.1.24 (43)', android: 'App update · Google Play internal 1.1.24 (33)' },
+    changes: [
+      'Your phone does less work animating a text message as it moves from the composer into the chat.',
+    ],
+  },
+  {
     date: '2027-01-02', id: 'ios-send-corrections',
     builds: { ios: 'App update · Internal TestFlight 1.1.24 (43)' },
     changes: [
