@@ -8,14 +8,26 @@ export const groceries = `<div class="groceries" hidden>
     <div class="g-grid g-recent" role="group" aria-labelledby="recent-label"></div>
     <div class="g-shelves"></div>
   </div>
+  <div class="g-restore" role="group" aria-label="Restored item quantity" hidden>
+    <strong aria-live="polite"></strong>
+    <div class="g-amounts"></div>
+    <button type="button">Done</button>
+  </div>
   <form class="g-find" autocomplete="off">
-    <div class="g-ideas" hidden>
+    <div class="g-backdrop" hidden></div>
+    <div class="g-ideas" id="g-options" hidden>
+      <div class="g-selected" aria-live="polite" hidden>
+        <div><span class="g-status"></span><strong></strong></div>
+        <button type="button">Edit</button>
+      </div>
+      <div class="g-amounts" role="group" aria-label="Quantity"></div>
       <div class="g-caption">Suggestions</div>
       <div class="g-grid g-results" role="group" aria-label="Suggestions"></div>
     </div>
     <div class="g-input">
-      <input type="search" aria-label="Search or add" placeholder="Search or add" autocapitalize="none" spellcheck="false" maxlength="4096" enterkeyhint="done">
-      <button type="submit" hidden>Done</button>
+      <input type="search" aria-label="Search or add" aria-controls="g-options" placeholder="Search or add" autocapitalize="none" spellcheck="false" maxlength="4096" enterkeyhint="done">
+      <button type="submit" class="g-add" aria-label="Add item" hidden>+</button>
+      <button type="button" hidden>Done</button>
     </div>
     <div role="alert"></div>
   </form>
@@ -24,7 +36,7 @@ export const groceries = `<div class="groceries" hidden>
     <form autocomplete="off">
       <span>Bot · Bushel</span>
       <strong id="g-title"></strong>
-      <label>Quantity<input required maxlength="128" autofocus></label>
+      <label>Quantity or quantity: details<input required maxlength="128" autofocus></label>
       <div role="alert"></div>
       <div><button type="button">Cancel</button><button type="submit">Save</button></div>
     </form>

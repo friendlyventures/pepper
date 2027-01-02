@@ -108,7 +108,7 @@ export function build(app, icons, arrow) {
 }
 
 const summaries = {
-  bushel: 'A shopper checks off three items and adds Milk back from Recently used.',
+  bushel: 'Check off 3 kg of apples, then restore them and select 2 kg.',
   rss: 'Sam mutes alerts. Jo’s feeds keep their own settings.',
   parcel: 'The delivery card updates through arrival, even after alerts are muted.',
   tally: 'Sam votes privately. The organizer closes the poll and shares the totals.',

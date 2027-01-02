@@ -19,8 +19,12 @@
 .g-bar { display:flex; gap:8px; padding:6px 16px 0; align-items:center; font-weight:600; border-bottom:1px solid var(--p-line) }
 .g-bar img { border-radius:50%; margin-bottom:6px }
 .g-bar strong { margin-left:10px; padding:11px 4px; color:var(--p-primary); border-bottom:3px solid; font-weight:600 }
-.g-board,.g-ideas { height:324px; overflow:auto; scrollbar-width:thin; padding:14px 16px; overflow-anchor:none }
-.bushel .g-board,.bushel .g-ideas { height:416px }
+.g-board,.g-ideas { overflow:auto; scrollbar-width:thin; padding:14px 16px; overflow-anchor:none }
+.groceries { --board-height:324px }
+.bushel .groceries { --board-height:416px }
+.discover .groceries { --board-height:272px }
+.discover .groceries .g-ideas { height:auto }
+.g-board { height:var(--board-height) }
 @media (max-width:410px) { .g-board { padding-inline:10px } }
 .g-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,92px),1fr)); gap:8px }
 .g-board>:not(:first-child,:empty,[hidden]) { margin-top:12px }
@@ -57,19 +61,50 @@
 .g-shelves details + details { border-top:1px solid var(--p-line) }
 .g-shelves .g-grid { padding:6px 0 12px }
 .g-shelves .g-tile { background:var(--p-panel); color:var(--p-text); border:1px solid var(--p-line); border-radius:15px; min-height:116px; padding-top:17px; gap:7px }
-.g-ideas { padding-inline:14px }
-.g-ideas .g-caption { font-weight:400; margin-bottom:7px }
+.g-find { position:relative }
+.g-backdrop { position:absolute; inset:auto 0 100%; height:var(--board-height); background:#15131e66 }
+.g-ideas {
+  position:absolute; inset:auto 0 100%; max-height:min(310px,calc(var(--board-height) - 34px)); overscroll-behavior:contain;
+  border-radius:18px 18px 0 0; background:var(--p-background); padding:12px 14px 4px;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .g-ideas { animation:g-rise 155ms ease-out }
+  @keyframes g-rise { from { opacity:0; transform:translateY(12px) } }
+}
+.g-ideas .g-caption { color:var(--p-text); margin-bottom:8px }
+.g-selected { display:flex; align-items:center; gap:10px; background:var(--p-selection); padding:4px 12px; border-radius:12px; margin-bottom:8px; min-height:52px }
+.g-selected div { flex:1; min-width:0; overflow-wrap:anywhere }
+.g-selected strong { display:block; font-weight:600 }
+.g-selected span,.g-selected button { color:var(--p-primary); font-weight:600; font-size:14px }
+.g-selected button { min-width:44px; min-height:44px }
+.groceries .g-selected :is(.produce,.g-letter) { width:32px; height:32px }
+.g-amounts { display:flex; gap:6px; overflow:auto; padding:2px; scrollbar-width:thin }
+.g-amounts:empty { display:none }
+.g-amounts button { flex:1 0 auto; min-width:44px; min-height:44px; padding-inline:10px; border-radius:22px; background:var(--p-surface); color:var(--p-text); border:1px solid var(--p-line); font-weight:600 }
+.g-amounts button:active,.g-amounts button:hover { background:var(--p-selection) }
+.g-amounts button:disabled { cursor:default; background:var(--p-primary); color:var(--p-onPrimary); border-color:var(--p-primary) }
+.g-amounts:not(:empty) { margin-bottom:8px }
+.groceries:has(.g-restore:not([hidden])) .g-board { height:calc(var(--board-height) - 56px) }
+.g-restore { display:flex; height:56px; padding-inline:14px; border-top:1px solid var(--p-line); gap:8px; align-items:center }
+.g-restore strong { max-width:32%; font-weight:600 }
+.g-restore strong span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.g-restore strong span:last-child { color:var(--p-primary); font-size:14px }
+.g-restore .g-amounts { flex:1; min-width:0; margin:0 }
+.g-restore > button { min-width:44px; min-height:44px; font-size:16px; color:var(--p-primary) }
 .g-results { gap:6px; grid-template-columns:repeat(auto-fill,minmax(min(100%,90px),1fr)) }
-.g-results .g-tile { min-height:87px; padding:7px; justify-content:center; gap:3px; background:var(--p-surface); color:var(--p-text) }
+.g-results .g-tile { min-height:87px; padding:7px; justify-content:center; gap:3px; color:var(--p-text) }
+.g-results .g-custom { background:var(--p-surface); border:1px solid var(--p-line) }
 .g-results .g-detail { font-size:14px; margin:0; color:var(--p-muted); font-weight:400 }
+.g-with-amount .g-detail { color:var(--p-primary); font-weight:600 }
 .g-chips { display:flex; flex-wrap:wrap }
 .g-chips .g-tile { width:auto; min-height:44px; max-width:100%; padding:5px 12px; flex-direction:row; gap:7px; border-radius:22px }
 .g-input { display:flex; align-items:center; gap:8px; padding:9px 14px 10px; border-top:1px solid var(--p-line) }
+.g-ideas:not([hidden]) + .g-input { border-color:transparent }
 .groceries input {
   font:16px system-ui,sans-serif; padding:0 12px; background:var(--p-surface); min-width:0;
   border-radius:12px; border:1px solid var(--p-line); color:var(--p-text); width:100%; height:44px;
 }
-.groceries input:focus { border-color:var(--p-primary); outline:1px solid var(--p-primary) }
+.groceries input:focus { border-color:var(--p-primary); outline:none; box-shadow:inset 0 0 0 1px var(--p-primary) }
 .groceries input::placeholder { color:var(--p-muted); opacity:1 }
 .g-input button { color:var(--p-primary); font-size:16px; min-height:44px }
 .g-input .g-add { background:var(--p-primary); color:var(--p-onPrimary); font-size:25px; min-width:44px; border-radius:50% }
@@ -89,6 +124,7 @@
 .groceries .g-results :is(.produce,.g-letter) { width:34px; height:34px }
 .groceries .g-chips :is(.produce,.g-letter) { width:24px; height:24px }
 .produce { background:currentColor; mask:url(/site/produce.webp) var(--produce-x,0%) var(--produce-y,0%)/1000% no-repeat }
+.produce-extra { mask-image:url(/site/produce-extra.webp); mask-size:400% }
 .column-1 { --produce-x:calc(100% * 1 / 9) }
 .column-2 { --produce-x:calc(100% * 2 / 9) }
 .column-3 { --produce-x:calc(100% * 3 / 9) }

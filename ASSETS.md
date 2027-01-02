@@ -26,6 +26,8 @@ bot portraits (`bot-bushel.webp`, `bot-rss.webp`, `bot-parcel.webp`,
 (`bushel.webp`) and a grocery tile sheet (`produce.webp`). The sheet
 packs 94 original Bushel masks, including AI-generated letter illustrations,
 in filename order in a ten-column grid of 120-pixel squares.
+The four-by-four sheet (`produce-extra.webp`) holds the 16 additional
+product drawings used in the interactive example.
 The optional grocery catalog in `apps/mobile/groceryCatalog.ts` uses those
 67 product and category illustrations plus 16 original Pepper silhouettes,
 all encoded as two-bit alpha runs. The letter illustrations are bundled
@@ -65,8 +67,8 @@ The Newsreader Project Authors. The upright and italic WOFF2 files use the
 The five silent `tour-*.mp4` videos and matching WebP posters use fictional
 data. The first-party video edits use this repository’s Apache License 2.0.
 
-- `tour-bushel` shows the Pepper client in the iPhone Simulator. Three
-  groceries move to Recently used and Milk returns to the list.
+- `tour-bushel` shows the Pepper client in the iPhone Simulator. The shopper
+  checks off 3 kg of apples, restores them and changes the amount to 2 kg.
 - `tour-rss` records the website’s browser simulation. The sample readers
   switch between two sets of feeds and notification preferences.
 - `tour-parcel`, `tour-tally` and `tour-home` show simulated chats. Pepper’s
