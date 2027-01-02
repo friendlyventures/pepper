@@ -144,14 +144,19 @@ button:focus-visible, summary:focus-visible, input[role=switch]:focus-visible { 
   background: var(--panel);
 }
 .win-chat-toolbar { gap: 0; padding-block: 0 var(--search-gap); }
+/* Center both glyphs in the rounded ends and make the entire end clickable. */
 .win-chat-toolbar .win-search {
+  display: grid;
+  grid-template: 100% / var(--search-height) minmax(0, 1fr) auto;
   height: var(--search-height);
   border-radius: calc(var(--search-height) / 2);
   font-size: 14px;
-  padding-inline: 13px;
-  gap: 8px;
+  padding: 0;
+  gap: 0;
 }
-.win-chat-toolbar .win-search button { width: 30px; height: 30px; }
+.win-chat-toolbar .win-search > svg { justify-self: center; }
+.win-chat-toolbar .win-search input { line-height: normal; }
+.win-chat-toolbar .win-search button { width: var(--search-height); height: 100%; }
 .win-chat-toolbar .win-search button[aria-expanded=true] { color: var(--primary); }
 .win-search-dismiss { width: 0; opacity: 0; display: flex; justify-content: flex-start; overflow: hidden; }
 .win-search-dismiss .win-icon { margin-left: var(--search-gap); width: var(--search-height); height: var(--search-height); }

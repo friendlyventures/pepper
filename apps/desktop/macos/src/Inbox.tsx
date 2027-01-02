@@ -366,7 +366,7 @@ function InboxSearchHeader({ active, reduced, heading, field, close }: {
   }, [active, reduced, progress, duration]);
   const slide = (start: number, end: number) =>
     progress.interpolate({ inputRange: [0, 1], outputRange: [start, end] });
-  return <View style={{ paddingTop: gap, height: travel + gap, overflow: 'hidden' }}>
+  return <View style={{ paddingTop: gap, height: active ? height + 2 * gap : travel + gap, overflow: 'hidden' }}>
     <Animated.View pointerEvents={active ? 'none' : 'auto'} accessibilityElementsHidden={active}
       style={{ height: slide(travel, 0), justifyContent: 'center', opacity: slide(1, 0), overflow: 'hidden' }}>
       <View style={[s.row, { height: travel, paddingBottom: gap, paddingHorizontal: 12 }]}>{heading}</View>
@@ -1191,17 +1191,21 @@ export function Inbox({ focused, invitation, dismiss }: {
     const globalSearchBar = !floating && !rail && !scope;
     const headerHeight = globalSearchBar && !showFilters ? searchRowHeight : 0;
     const fieldHeight = globalSearchBar ? inboxSearchBar.height : floating ? chatSearchBar.height : 32;
+    const searchFontSize = globalSearchBar ? 14 : 13;
+    // Leave room for “Search this chat” and its clear button at the minimum sidebar width.
+    const splitFind = !!scope && layout === 'split';
     const field = headerHeight ? (
       <MacPressable accessibilityRole="button" accessibilityLabel="Search chats" onPress={focusSearch} focusable
         style={[s.fill, { cursor: 'text' }]}>
-        <Glass pointerEvents="none" radius={fieldHeight / 2} style={[s.row, { height: fieldHeight, paddingHorizontal: 13 }]}>
+        <Glass pointerEvents="none" radius={fieldHeight / 2} style={[s.row, { height: fieldHeight, paddingHorizontal: 11 }]}>
           <Glyph name="magnifyingglass" color={c.muted} size={15} />
-          <Text style={{ fontSize: 14, color: c.muted }}>Search</Text>
+          <Text style={{ fontSize: searchFontSize, color: c.muted }}>Search</Text>
         </Glass>
       </MacPressable>
     ) :
       <Glass testID="inbox-search" radius={fieldHeight / 2} style={[s.row, s.fill,
-        { height: fieldHeight, paddingHorizontal: globalSearchBar ? 13 : 10, gap: globalSearchBar ? 8 : 6 }]}>
+        { height: fieldHeight, paddingLeft: globalSearchBar ? 11 : 10, paddingRight: floating && !query ? 10 : 3,
+          gap: splitFind ? 3 : 8 }]}>
         {/* AppKit drops the field editor's vertical inset when Clear changes its width.
             Center one unpadded line and keep the whole glass surface clickable. */}
         <MacPressable accessible={false} focusable={false} onPress={() => search.current?.focus()}
@@ -1209,8 +1213,8 @@ export function Inbox({ focused, invitation, dismiss }: {
         <View pointerEvents="none">
           <Glyph name="magnifyingglass" color={searchFocused ? c.primary : c.muted} size={globalSearchBar ? 15 : 13} />
         </View>
-        <Field ref={visible ? search : null} style={{ flex: 1, height: globalSearchBar ? 18 : 16,
-          fontSize: globalSearchBar ? 14 : 13,
+        <Field ref={visible ? search : null} style={{ flex: 1, height: Math.round(searchFontSize * 1.25),
+          fontSize: searchFontSize,
           paddingTop: 0, paddingBottom: 0, paddingHorizontal: 0, backgroundColor: 'transparent',
           borderWidth: 0 }} placeholderTextColor={c.muted}
           placeholder={scope ? 'Search this chat' : 'Search'} accessibilityLabel={scope ? 'Search this chat' : 'Search chats'} value={query}
@@ -1244,7 +1248,7 @@ export function Inbox({ focused, invitation, dismiss }: {
           </MacPressable>}
         {showFilters && ((!globalSearchBar && !floating) || !!query) &&
           <Button label={query ? 'Clear search' : 'Cancel search'}
-            onPress={clearSearch} style={{ paddingHorizontal: 0 }}>
+            onPress={clearSearch} style={{ width: splitFind ? 26 : 30, paddingHorizontal: 0, borderRadius: 15 }}>
             <View pointerEvents="none">
               <Glyph name="xmark.circle.fill" color={c.muted} size={14} />
             </View>
@@ -1289,7 +1293,7 @@ export function Inbox({ focused, invitation, dismiss }: {
           </Text>
           {compose}</>} field={field} /> :
       <View style={[s.row, { paddingHorizontal: floating ? chatSearchBar.margin : 12, paddingVertical: floating ? 5 : 8, gap: 10 },
-        rail && { flexDirection: 'column' }]}>
+        splitFind && { paddingHorizontal: 6, gap: 3 }, rail && { flexDirection: 'column' }]}>
         {!floating && <MenuButton expanded={!!menu} show={showMenu} />}
         {rail ? <GlassButton label={hint?.title ? 'Search chats, ' + hint.title : 'Search chats'} onPress={() => find()} style={{ height: 36, width: 36, borderRadius: 18 }}>
           <Glyph name="magnifyingglass" color={c.primary} size={16} />
