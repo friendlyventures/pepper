@@ -1,6 +1,17 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-02', id: 'chats-search-scroll',
+    builds: { ios: 'App update · Internal TestFlight 1.1.23 (42)', android: 'App update · Google Play internal 1.1.23 (32)', mac: '1.1.62', windows: '1.1.55', linux: '1.1.32' },
+    changes: [
+      'On desktop, Chats opens with your pins in view.',
+      'Scroll up to reveal the smaller search field in Chats, or press ⌘F on Mac or Ctrl+F on Windows and Linux.',
+      'Press Esc once to close search, clear filters and return to your place in Chats.',
+      'On Mac, typing immediately after ⌘F puts the first character in search and leaves your draft intact.',
+      'On iOS and Android, the slimmer search field keeps its full touch area and leaves more room at the top when you tap it.',
+    ],
+  },
+  {
     date: '2027-01-02', id: 'voice-button',
     builds: { ios: '1.1.23 · Internal TestFlight build 42', android: '1.1.23 · Google Play internal build 32', mac: '1.1.61', windows: '1.1.54', linux: '1.1.31' },
     changes: [
