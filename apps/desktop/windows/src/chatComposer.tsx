@@ -8,6 +8,7 @@ import { KeyboardButton, BotKeys } from './BotApp';
 import { canSendBotPhoto, canSendBotVoice } from '../../../mobile/bots';
 import { botAudience, botMediaError, botVoiceComposer, botVoiceEditorSize } from '../../shared/botContacts';
 import { isDocumentDrop } from '../../shared/documentDrop';
+import { voiceRecordBars } from '../../../mobile/voiceMemo';
 import { useVoiceTranscriptChoice } from '../../../mobile/voiceTranscriptSettings';
 import { useChat } from '../../../mobile/chatContext';
 import { messagePreview } from '../../../mobile/chatPreview';
@@ -561,7 +562,11 @@ export function Composer({ bot, drafts, peer, focused, obscured, pending, presen
     : command ? <button className="chat-round chat-glass" aria-label="Close GIF search" onClick={closeGifs}><Glass/><X size={18}/></button>
     : mic ? <button key="record" className="chat-round chat-glass" title="Record voice message"
       aria-label="Record voice message" onClick={event => { if (event.detail < 2) record(); }}>
-      <Glass/><Mic size={19}/>
+      <Glass/>
+      <svg aria-hidden width={18} height={16} fill="var(--muted)">
+        {voiceRecordBars.map((height, index) =>
+          <rect key={index} x={index * 4} y={(16 - height) / 2} width={2} height={height} rx={1}/>)}
+      </svg>
     </button>
     : <button className="chat-round chat-send" data-glass="primary" aria-label={editing ? 'Save changes' : 'Send'} disabled={!enabled}
       onMouseDown={e => e.preventDefault()} onClick={submit}><Glass/>{editing ? <Check size={18}/> : <ArrowUp size={20} strokeWidth={2.6}/>}</button>}

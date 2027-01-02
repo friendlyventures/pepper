@@ -1,3 +1,4 @@
+import AVFoundation
 import ExpoModulesCore
 import UIKit
 
@@ -16,22 +17,23 @@ final class MessageDustView: ExpoView {
     let frame = bubble.convert(bubble.bounds, to: self)
     let crop = frame.intersection(bounds)
     guard crop.width > 1, crop.height > 1 else { return 0 }
-    let format = UIGraphicsImageRendererFormat()
-    format.scale = min(2, window.screen.scale)
-    format.preferredRange = .standard
-    let image = UIGraphicsImageRenderer(size: crop.size, format: format).image { _ in
-      bubble.drawHierarchy(in: frame.offsetBy(dx: -crop.minX, dy: -crop.minY), afterScreenUpdates: false)
-    }
-    cloud = DustCloud(image, crop)
+    let source = convert(crop, to: bubble)
+    guard !source.isEmpty, !source.isInfinite else { return 0 }
+    cloud = DustCloud(bubble, source: source, rect: crop)
     return cloud == nil ? 0 : Double(frame.height)
   }
 
   func finish(_ success: Bool) {
-    guard success, let cloud, window != nil, !UIAccessibility.isReduceMotionEnabled else { return clear() }
-    layer.addSublayer(cloud.original)
+    guard success, let cloud, let window, !UIAccessibility.isReduceMotionEnabled else { return clear() }
+    addSubview(cloud.original)
     layer.addSublayer(cloud.dust)
     start = CACurrentMediaTime()
     let link = CADisplayLink(target: self, selector: #selector(frame(_:)))
+    // Ask only for the duration of the effect. Keep following the actual
+    // display timestamps when iOS limits refresh rate or skips a tick.
+    if window.screen.maximumFramesPerSecond >= 120 {
+      link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+    }
     self.link = link
     link.add(to: .main, forMode: .common)
   }
@@ -48,7 +50,7 @@ final class MessageDustView: ExpoView {
   private func clear() {
     link?.invalidate()
     link = nil
-    cloud?.original.removeFromSuperlayer()
+    cloud?.original.removeFromSuperview()
     cloud?.dust.removeFromSuperlayer()
     cloud = nil
   }
@@ -59,8 +61,9 @@ final class MessageDustView: ExpoView {
   }
 }
 
+@MainActor
 private final class DustCloud {
-  let original = CALayer()
+  let original = UIView()
   let dust = CALayer()
   private let rect: CGRect
   private let plane: CGContext
@@ -71,10 +74,14 @@ private final class DustCloud {
   }
   private var grains = [Grain]()
 
-  init?(_ image: UIImage, _ rect: CGRect) {
-    guard let source = image.cgImage else { return nil }
+  init?(_ bubble: UIView, source: CGRect, rect: CGRect) {
     self.rect = rect
-    original.contents = source
+    original.clipsToBounds = true
+    original.isUserInteractionEnabled = false
+    original.accessibilityElementsHidden = true
+    // Pin the right edge. Moving the clipping bounds reveals the dust
+    // without stretching or repositioning the snapshot underneath.
+    original.layer.anchorPoint = CGPoint(x: 1, y: 0.5)
     original.frame = rect
 
     // Keep an intact, sharp snapshot ahead of the sweep. Sample only a
@@ -86,12 +93,45 @@ private final class DustCloud {
     let width = w + 2 * pad, height = h + 2 * pad
     guard let buffer = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
       bytesPerRow: 4 * width, space: CGColorSpaceCreateDeviceRGB(),
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+      bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue),
       let data = buffer.data else { return nil }
     plane = buffer
     dust.frame = rect.insetBy(dx: -CGFloat(pad) / scale, dy: -CGFloat(pad) / scale)
     dust.magnificationFilter = .nearest
-    buffer.draw(source, in: CGRect(x: pad, y: pad, width: w, height: h))
+
+    func containsVideo(_ layer: CALayer) -> Bool {
+      layer is AVPlayerLayer || layer.sublayers?.contains(where: containsVideo) == true
+    }
+
+    let sample = CGRect(x: pad, y: pad, width: w, height: h)
+    let sharp: UIView
+    // Avoid a full 2x CPU readback for a large bubble. UIKit keeps the
+    // sharp snapshot and we rasterize only the visible grain samples.
+    // A player layer is missing from render(in:), so capture clips as before.
+    if scale < 1, !containsVideo(bubble.layer),
+       let snapshot = bubble.resizableSnapshotView(from: source, afterScreenUpdates: false, withCapInsets: .zero) {
+      sharp = snapshot
+      buffer.saveGState()
+      buffer.translateBy(x: sample.minX, y: sample.maxY)
+      buffer.scaleBy(x: sample.width / source.width, y: -sample.height / source.height)
+      buffer.translateBy(x: -source.minX, y: -source.minY)
+      buffer.clip(to: source)
+      buffer.interpolationQuality = .low
+      bubble.layer.render(in: buffer)
+      buffer.restoreGState()
+    } else {
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = min(2, bubble.window?.screen.scale ?? 2)
+      format.preferredRange = .standard
+      let image = UIGraphicsImageRenderer(size: rect.size, format: format).image { _ in
+        bubble.drawHierarchy(in: bubble.bounds.offsetBy(dx: -source.minX, dy: -source.minY), afterScreenUpdates: false)
+      }
+      guard let bitmap = image.cgImage else { return nil }
+      sharp = UIImageView(image: image)
+      buffer.draw(bitmap, in: sample)
+    }
+    sharp.frame = original.bounds
+    original.addSubview(sharp)
     let pixels = data.assumingMemoryBound(to: UInt32.self)
     grains.reserveCapacity(w * h)
     var seed: UInt32 = 41
@@ -113,12 +153,17 @@ private final class DustCloud {
   }
 
   func render(_ elapsed: Float) {
-    let edge = CGFloat(min(1, elapsed / 0.46))
-    original.contentsRect = CGRect(x: edge, y: 0, width: 1 - edge, height: 1)
-    original.frame = CGRect(x: rect.minX + edge * rect.width, y: rect.minY, width: (1 - edge) * rect.width, height: rect.height)
+    let edge = CGFloat(min(1, max(0, elapsed / 0.46)))
+    if !original.isHidden {
+      if edge == 1 {
+        original.isHidden = true
+      } else {
+        original.bounds = CGRect(x: edge * rect.width, y: 0, width: (1 - edge) * rect.width, height: rect.height)
+      }
+    }
     guard let data = plane.data else { return }
-    let width = plane.width
-    memset(data, 0, plane.bytesPerRow * plane.height)
+    let width = plane.width, height = plane.height
+    memset(data, 0, plane.bytesPerRow * height)
     let pixels = data.assumingMemoryBound(to: UInt32.self)
     let limit = Float(pad) + Float(columns) * Float(edge)
     for grain in grains where grain.x < limit {
@@ -126,8 +171,8 @@ private final class DustCloud {
       if t >= 1 { continue }
       let x = Int(grain.x + t * grain.vx + 0.5)
       let y = Int(grain.y + t * grain.vy + 0.5)
-      guard x >= 0, y >= 0, x < width, y < plane.height else { continue }
-      // Fade premultiplied RGBA in two pairs of independent byte lanes.
+      guard x >= 0, y >= 0, x < width, y < height else { continue }
+      // Fade premultiplied BGRA in two pairs of independent byte lanes.
       let f = UInt32(256 * (1 - t * t))
       let mask: UInt32 = 0x00ff00ff
       let rb = (((grain.color & mask) * f) >> 8) & mask

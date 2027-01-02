@@ -2,6 +2,11 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.61 beta
+
+- Paste a Reddit share link to preview the post title and author when Reddit makes them available.
+- Click the waveform beside the message field to record a voice message.
+
 ## Pepper 1.1.60 beta
 
 - In apps that support it, a tile moves as soon as you click it. Check off an item in Bushel and it moves to Recently used.

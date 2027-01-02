@@ -1,5 +1,5 @@
 import { useFocusEffect, useIsPreview, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
-import { SymbolView } from '../../screens/symbols';
+import { SymbolView, type SFSymbol } from '../../screens/symbols';
 import { memo, type ReactNode, type Ref, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState, FlatList, Keyboard, PixelRatio, Platform, PlatformColor, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
@@ -84,6 +84,7 @@ import { messagePreview } from '../../chatPreview';
 import { PhotoStrip } from '../../screens/PhotoStrip';
 import { CallAudio } from '../../screens/CallAudio';
 import { useVoiceTranscriptChoice } from '../../voiceTranscriptSettings';
+import { VoiceRecordIcon } from '../../VoiceRecordIcon';
 import { RecordingBar } from '../../screens/VoiceMessage';
 import { AttachmentRow, DraftAttachment } from '../../screens/AttachmentRow';
 import { useAttachmentDraft } from '../../screens/useAttachmentDraft';
@@ -1214,7 +1215,9 @@ function IOSComposerGesture({ children, scrollDraft, releasing }: { children: Re
   );
 }
 
-function ComposerAction({ leading, ...props }: React.ComponentProps<typeof IconButton> & { leading: boolean }) {
+function ComposerAction({ leading, ...props }: Omit<React.ComponentProps<typeof IconButton>, 'name'> & {
+  leading: boolean; name: SFSymbol | 'waveform';
+}) {
   const { base, color, s } = useStyles();
   const { testID, label, disabled = false, onPress, name, filled } = props;
   return (
@@ -1222,9 +1225,15 @@ function ComposerAction({ leading, ...props }: React.ComponentProps<typeof IconB
       accessibilityState={{ disabled }} onPress={onPress}
       android_ripple={{ foreground: true, radius: 16 }}
       style={({ pressed }) => [base.action, !android && (leading ? s.actionLeft : s.actionRight), !android && pressed && base.pressed]}>
-      <View pointerEvents="none" style={[s.capsule, { backgroundColor: disabled ? color.line : filled ? color.primary : color.selection }]}>
-        <SymbolView name={name} weight="bold" size={android ? 20 : 19} tintColor={disabled ? color.muted : filled ? color.onPrimary : color.primary} />
-      </View>
+      {name === 'waveform' ? (
+        <View pointerEvents="none" style={{ alignSelf: leading ? 'flex-start' : 'flex-end', marginHorizontal: 12, opacity: disabled ? 0.5 : 1 }}>
+          <VoiceRecordIcon color={systemPlaceholder ?? color.text + '66'} />
+        </View>
+      ) : (
+        <View pointerEvents="none" style={[s.capsule, { backgroundColor: disabled ? color.line : filled ? color.primary : color.selection }]}>
+          <SymbolView name={name} weight="bold" size={android ? 20 : 19} tintColor={disabled ? color.muted : filled ? color.onPrimary : color.primary} />
+        </View>
+      )}
     </Pressable>
   );
 }
@@ -1940,7 +1949,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
       onPress={() => exportTask.current?.abort()} />
     : canSend || draft.pending ? <ComposerAction key="send" leading={leading} hitSlop={hitSlop} disabled={draft.pending} testID="send" label="Send" name="arrow.up" filled onPress={submit} />
     : allowVoice && chat.sendAttachment && !callAudio && !text && showShortcut && !covered && !searching && !picks
-      ? <ComposerAction key="record" leading={leading} testID="voice-record" label="Record voice message" name="mic"
+      ? <ComposerAction key="record" leading={leading} testID="voice-record" label="Record voice message" name="waveform"
         disabled={!interactive} onPress={() => void file.attach('voice')} />
       : null;
 

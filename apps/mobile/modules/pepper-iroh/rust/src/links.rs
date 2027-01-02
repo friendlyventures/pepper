@@ -439,6 +439,12 @@ async fn lookup(client: &Client, page: &Page) -> Option<(serde_json::Value, Opti
         Page::Social(url) => social::lookup(client, url).await,
         Page::Map(url) => Some((maps::lookup(client, url).await?, None)),
         Page::Standard(url) => {
+            if let Some(sub) = social::reddit_share(url) {
+                let response = request(client, url, "text/html").await?;
+                let post =
+                    social::reddit_post(sub, response.status().as_u16(), response.headers())?;
+                return social::lookup(client, &post).await;
+            }
             let response = fetch_with_www(client, url, "text/html").await?;
             let base = response.url().clone();
             metadata(&base, &read_head(response).await?)
