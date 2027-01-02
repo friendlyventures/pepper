@@ -658,6 +658,10 @@ RCT_EXPORT_METHOD(finishQuickSwitch:(BOOL)ready) {
   [(id<MacPhotoPicking>)conversation.delegate finishQuickSwitch:ready];
 }
 
+RCT_EXPORT_METHOD(finishFind:(BOOL)ready) {
+  [(id<MacPhotoPicking>)conversation.delegate finishFind:ready];
+}
+
 RCT_EXPORT_METHOD(setUpdateBlocked:(BOOL)blocked) {
   [(id<MacPhotoPicking>)conversation.delegate setUpdateBlocked:blocked];
 }

@@ -625,6 +625,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   function focusSearch() {
     setSearching(true);
     search.current?.focus();
+    return true;
   }
   function changeSearch(text: string, next = filter) {
     setStale(false);
@@ -829,7 +830,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       setJump(undefined);
       setStale(false);
     }
-    focusSearch();
+    return focusSearch();
   }
   function back() {
     // App-only pages have a nested Updates reader even without a transcript.
@@ -1017,7 +1018,11 @@ export function Inbox({ focused, invitation, dismiss }: {
         select(id, 'notification', botView);
       }
     });
-    const sub = DeviceEventEmitter.addListener('PepperCommand', command => {
+    function handleCommand(command: string) {
+      if (command === 'composerFocus') {
+        chatsFocus.current = false;
+        return;
+      }
       if (callPrompt) {
         if (command === 'escape' || command === 'back') present(undefined);
         if (command === 'switchChat') NativeModules.MacWindow.finishQuickSwitch(false);
@@ -1069,7 +1074,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       }
       if (command === 'searchShortcut') {
         if (!scope && !menu && !panel && !invitation && !preview && !forwarding && !switchSession.current &&
-            !cancelPinDrag.current && !conversation.current?.switchBlocked) find();
+            !cancelPinDrag.current && !conversation.current?.switchBlocked) return find();
         return;
       }
       if (command === 'switchChat') {
@@ -1092,7 +1097,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       }
       if (preview) {
         if (command === 'escape' || command === 'back') closePreview();
-        else if (preview === true && command === 'find') find(current?.id);
+        else if (preview === true && command === 'find') return find(current?.id);
         return;
       }
       if (forwarding) {
@@ -1111,8 +1116,8 @@ export function Inbox({ focused, invitation, dismiss }: {
       if (command === 'find') {
         if (globalSearchOpen) return focusSearch();
         const inChat = layout === 'detail' || !!scope || (layout !== 'list' && !chatsFocus.current);
-        find(inChat && (!panel || inProfile) && !invitation && !current?.deleted ? current?.id : undefined);
-      } else if (command === 'findAll') find();
+        return find(inChat && (!panel || inProfile) && !invitation && !current?.deleted ? current?.id : undefined);
+      } else if (command === 'findAll') return find();
       else if (command === 'requests') {
         if (!invitation) open('requests');
       } else if (command === 'newChat') newChat();
@@ -1136,6 +1141,13 @@ export function Inbox({ focused, invitation, dismiss }: {
           list.current?.scrollToOffset({ offset: searchRowHeight, animated: false });
         } else if (current && (appRouteActive || !conversation.current?.dismissAction())) back();
         else cursor.clear();
+      }
+    }
+    const sub = DeviceEventEmitter.addListener('PepperCommand', command => {
+      const accepted = handleCommand(command);
+      // A modal or blocked destination can decline Find before mounting a field.
+      if (!accepted && (command === 'find' || command === 'findAll' || command === 'searchShortcut')) {
+        NativeModules.MacWindow.finishFind(false);
       }
     });
     return () => { sub.remove(); notification.remove(); };
@@ -1188,7 +1200,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         </Glass>
       </MacPressable>
     ) :
-      <Glass radius={fieldHeight / 2} style={[s.row, s.fill,
+      <Glass testID="inbox-search" radius={fieldHeight / 2} style={[s.row, s.fill,
         { height: fieldHeight, paddingHorizontal: globalSearchBar ? 13 : 10, gap: globalSearchBar ? 8 : 6 }]}>
         {/* AppKit drops the field editor's vertical inset when Clear changes its width.
             Center one unpadded line and keep the whole glass surface clickable. */}
@@ -1202,7 +1214,11 @@ export function Inbox({ focused, invitation, dismiss }: {
           paddingTop: 0, paddingBottom: 0, paddingHorizontal: 0, backgroundColor: 'transparent',
           borderWidth: 0 }} placeholderTextColor={c.muted}
           placeholder={scope ? 'Search this chat' : 'Search'} accessibilityLabel={scope ? 'Search this chat' : 'Search chats'} value={query}
-          onFocus={() => { setSearchFocused(true); setSearching(true); }}
+          onFocus={() => {
+            setSearchFocused(true);
+            setSearching(true);
+            NativeModules.MacWindow.finishFind(true);
+          }}
           onBlur={() => setSearchFocused(false)}
           onChangeText={text => { changeSearch(text); setSearching(true); }}
           keyDownEvents={resultKeys}
