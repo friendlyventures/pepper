@@ -205,11 +205,18 @@ test('capabilities and starter guides precede the showcase, with seekable local 
       const url = '/site/tour-' + name;
       const bytes = readFileSync(new URL('../site-media/tour-' + name + '.mp4', import.meta.url));
       const site = { SITE: { fetch: () => new Response(bytes, {headers: {'Content-Length': bytes.length}}) } };
+      const poster = await worker.fetch(new Request(origin + url + '.webp'), media);
+      assert.equal(poster.status, 200);
+      const policy = poster.headers.get('content-security-policy');
+      assert.doesNotMatch(policy, /media-src/);
+      const full = await worker.fetch(new Request(origin + url + '.mp4'), site);
+      assert.equal(full.status, 200);
+      assert.equal(full.headers.get('content-security-policy'), policy + "; media-src 'self'");
       const part = await worker.fetch(new Request(origin + url + '.mp4', { headers: { Range: 'bytes=4-7' } }), site);
       assert.equal(part.status, 206);
+      assert.equal(part.headers.get('content-security-policy'), full.headers.get('content-security-policy'));
       assert.equal(await part.text(), 'ftyp');
       assert.equal(part.headers.get('content-range'), 'bytes 4-7/' + bytes.length);
-      assert.equal((await worker.fetch(new Request(origin + url + '.webp'), media)).status, 200);
     }
   }
   assert.doesNotMatch((await page('/bots/start')).headers.get('content-security-policy'), /media-src/);

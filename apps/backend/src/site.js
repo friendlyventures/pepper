@@ -233,14 +233,16 @@ async function siteAsset(request, binding, pathname) {
   if (!binding || (!iconType && !/^(?:[a-z0-9-]+\.(?:css|js|webp|woff2|mp4)|OFL\.txt)$/.test(name))) return new Response(null, { status: 404 });
   const asset = await binding.fetch(new Request(new URL('/' + name, request.url), request));
   const headers = new Headers(asset.headers);
-  headers.set('Content-Security-Policy', policy);
+  // A direct video link opens a browser-generated player that loads the same URL.
+  const movie = name.endsWith('.mp4');
+  headers.set('Content-Security-Policy', movie ? policy + "; media-src 'self'" : policy);
   headers.set('Referrer-Policy', 'no-referrer');
   headers.set('X-Content-Type-Options', 'nosniff');
   if (iconType && (asset.ok || asset.status === 304)) {
     headers.set('Content-Type', iconType);
     headers.set('Cache-Control', 'public, max-age=3600');
   }
-  if (name.endsWith('.mp4') && asset.status === 200) {
+  if (movie && asset.status === 200) {
     headers.set('Accept-Ranges', 'bytes');
     const requested = request.headers.get('Range');
     const validator = request.headers.get('If-Range');
