@@ -181,6 +181,7 @@ export function SearchPanel(props: PanelProps) {
     marginLeft: (inset?.marginLeft ?? 0) * (progress?.value ?? 0),
     marginRight: (inset?.marginRight ?? 0) * (progress?.value ?? 0),
     paddingEnd: (actionSize + 10) * (progress?.value ?? 0),
+    transform: [{ translateY: 2 * (progress?.value ?? 0) }],
   }));
   const cancelStyle = useAnimatedStyle(() => ({
     opacity: progress?.value ?? 0, transform: [{ scale: 0.78 + 0.22 * (progress?.value ?? 0) }],

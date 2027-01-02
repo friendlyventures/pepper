@@ -126,13 +126,24 @@ button:focus-visible, summary:focus-visible, input[role=switch]:focus-visible { 
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: calc(var(--search-travel) - var(--chat-search-lift));
+  height: calc(var(--search-travel) + var(--search-gap) - var(--chat-search-lift));
   flex: none;
   overflow: hidden;
   padding-inline: 12px;
 }
-.win-chat-heading h2 { font-size: 16px; font-weight: 600; margin: 0; }
-.win-chat-toolbar { gap: 0; flex: none; }
+.win-chat-heading h2 { text-align: center; font-size: 16px; font-weight: 600; margin: 0; }
+/* Leave room to scroll past Search even with no conversations. */
+.win-sidebar:not([data-searching]) .win-chat-controls ~ .win-chat-rows { min-height: 100cqh; }
+.win-chat-rows { display: flow-root; }
+.win-chat-controls { margin-inline: -6px; }
+.win-sidebar[data-searching] .win-scrollbar { z-index: 2; }
+.win-sidebar[data-searching] .win-chat-controls {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+}
+.win-chat-toolbar { gap: 0; padding-block: 0 var(--search-gap); }
 .win-chat-toolbar .win-search {
   height: var(--search-height);
   border-radius: calc(var(--search-height) / 2);
@@ -240,24 +251,15 @@ button:focus-visible, summary:focus-visible, input[role=switch]:focus-visible { 
 }
 .win-search input { flex: 1; color: var(--text); height: 100%; outline: none; }
 .win-sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
-.win-search:has(.win-connection[data-title]):not(:focus-within) input::placeholder { color: transparent; }
-.win-search:focus-within .win-connection { display: none; }
 .win-connection {
   pointer-events: none;
   position: absolute;
-  inset: 0 8px 0 29px;
+  inset: 0;
   color: var(--text);
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  font-size: 12px;
-  font-weight: 500;
+  display: grid;
+  place-items: center;
 }
-.win-icon .win-connection { inset: 0; justify-content: center; }
-.win-connection .win-truncate { flex: 1; }
 .win-connection i {
-  flex: none;
   border-radius: 50%;
   border: 1.5px solid var(--primary);
   border-right-color: transparent;
@@ -274,7 +276,6 @@ button:focus-visible, summary:focus-visible, input[role=switch]:focus-visible { 
 }
 .win-connection[data-relay] .win-status-dot { background: currentColor; }
 @media (prefers-reduced-motion: no-preference) {
-  .win-connection .win-truncate { animation: win-status-in var(--label) ease-out; }
   .win-connection i:not(.win-status-dot) {
     animation: win-status-turn var(--turn) linear infinite var(--loop-play-state, running);
     transition: opacity var(--fade) ease-out;

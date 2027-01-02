@@ -75,6 +75,8 @@ export const chatSearchBar = { height: 36, gap: 6, action: 28, margin: 10 } as c
 // The Chats bar takes the place of its heading during global search.
 // Chat-specific Find and the compact icon rail keep their own controls.
 export const inboxSearchBar = { height: 44, heading: 52, gap: 8, duration: 260 } as const;
+// Start and dismiss at the first chat, below the scrollable search field.
+export const searchRowHeight = inboxSearchBar.height + inboxSearchBar.gap;
 
 // Keep recent conversations directly beneath an empty field. Let people
 // browse all media, files or links without first entering a query.

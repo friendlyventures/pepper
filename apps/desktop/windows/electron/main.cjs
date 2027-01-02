@@ -184,7 +184,7 @@ async function runSmoke(page) {
     if (image.isEmpty()) throw new Error('Missing screenshot');
     await fs.promises.writeFile(path.join(screenshots, name + '.png'), image.toPNG());
   }
-  const firstChat = '[data-testid="chat-list"] button';
+  const firstChat = '[data-testid="chat-list"] button[data-peer]';
   const composer = 'textarea[aria-label="Message"]';
   const back = 'button.chat-back';
   console.log(linux ? 'Checking Linux phone pairing' : 'Checking cold-start invitation');
