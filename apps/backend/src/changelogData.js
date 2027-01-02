@@ -1,6 +1,15 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-02', id: 'shopping-list-search',
+    builds: { ios: 'App update · Internal TestFlight 1.1.23 (42)', android: 'App update · Google Play internal 1.1.23 (32)', mac: '1.1.63', windows: '1.1.56', linux: '1.1.33' },
+    changes: [
+      'In Bushel, type a few letters to find groceries and household supplies. Try “rocket” for arugula or “2 kg app” for apples.',
+      'Tap a suggestion, choose a quantity and keep typing to add the next item.',
+      'Tap a recent purchase to put it back on the list with its quantity and notes. You can adjust the amount right away.',
+    ],
+  },
+  {
     date: '2027-01-02', id: 'chats-search-scroll',
     builds: { ios: 'App update · Internal TestFlight 1.1.23 (42)', android: 'App update · Google Play internal 1.1.23 (32)', mac: '1.1.62', windows: '1.1.55', linux: '1.1.32' },
     changes: [
