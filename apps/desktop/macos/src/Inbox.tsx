@@ -46,6 +46,8 @@ import { pinTint } from '../../shared/avatar';
 import { SendingClock } from '../../../mobile/SendingClock';
 import { PinnedPreview } from '../../../mobile/PinnedPreview';
 import type { ReceiptInfo } from '../../../mobile/receipt';
+import { ReceiptGlyph } from '../../../mobile/ReceiptGlyph';
+import { receiptChecks } from '../../../mobile/receiptChecks';
 import { useChatTimestamp } from '../../../mobile/useChatTimestamp';
 import { sharedKinds, type SharedKind } from '../../../mobile/sharedMedia';
 import { TypingPreview } from '../../../mobile/TypingPreview';
@@ -111,17 +113,13 @@ const pinKeys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].map(key => (
   key, metaKey: true, altKey: false, ctrlKey: false, shiftKey: true,
 }));
 
-function Receipt({ status, doubleCheck, active, reduced }: ReceiptInfo & { active: boolean; reduced: boolean }) {
+function Receipt({ status, doubleCheck, reduced }: ReceiptInfo & { reduced: boolean }) {
   const c = useColors();
-  if (status === 'failed') return <Glyph name="exclamationmark.circle.fill" size={13} color={c.error} />;
-  if (status === 'queued') return <SendingClock size={12} color={c.muted} reduced={reduced} />;
-  const name = status === 'read' ? 'checkmark.circle.fill' : 'checkmark.circle';
-  return <View style={{ flexDirection: 'row' }}>
-    <Glyph name={name} size={14} color={c.muted} />
-    {doubleCheck &&
-      <View style={{ marginLeft: -6, borderRadius: 7, backgroundColor: active ? c.selection : c.panel }}>
-        <Glyph name={name} size={14} color={c.muted} />
-      </View>}
+  if (status === 'received') return null;
+  return <View style={[s.center, { width: receiptChecks.width }]}>
+    {status === 'failed' ? <Glyph name="exclamationmark.circle.fill" size={13} color={c.error} /> :
+      status === 'queued' ? <SendingClock size={12} color={c.muted} reduced={reduced} /> :
+        <ReceiptGlyph doubleCheck={doubleCheck} color={status === 'read' ? c.primary : c.muted} />}
   </View>;
 }
 
@@ -263,14 +261,15 @@ function ChatRow({ person, last, active, rail, select, tile, reduced, gridShift 
         <Text style={[s.name, { color: c.text, flexShrink: 1 }]} numberOfLines={1}>{person.name}</Text>
         {mutedBell}
         <View style={s.fill} />
-        {time && <Text style={[s.note, { color: c.muted }]}>{time}</Text>}
+        {!unread && outgoing && <Receipt {...outgoing} reduced={reduced} />}
+        {time && <Text numberOfLines={1} style={[s.note, { color: c.muted }]}>{time}</Text>}
       </View>
       <View style={[s.row, { height: 18 }]}>
         {writing ? <TypingPreview color={c.primary} fontSize={13} reduced={reduced} /> :
           <Text style={[s.fill, { fontSize: 13, color: c.muted }]} numberOfLines={1}>
             {draft && <Text style={{ color: c.primary, fontWeight: '600' }}>Draft: </Text>}{preview}
           </Text>}
-        {unread ? <Badge count={unread} quiet={mute?.muted} /> : outgoing && <Receipt {...outgoing} active={active} reduced={reduced} />}
+        {!!unread && <Badge count={unread} quiet={mute?.muted} />}
         {pinnedRow && !unread && <Glyph name="pin.fill" size={12} color={c.muted} />}
       </View>
     </View>}

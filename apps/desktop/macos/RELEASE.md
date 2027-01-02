@@ -2,6 +2,10 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.66 beta
+
+- Chat list checkmarks now sit beside the time. One check means sent, two mean delivered, and two in your theme’s accent color mean read.
+
 ## Pepper 1.1.65 beta
 
 - Apps in chats can now show interactive controls and searchable collections. You can search downloaded items as you type, even when your connection drops.
