@@ -1,6 +1,24 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-02', id: 'native-pepper-apps',
+    builds: { ios: 'App update · Internal TestFlight 1.1.24 (43)', android: 'App update · Google Play internal 1.1.24 (33)', mac: '1.1.65', windows: '1.1.58', linux: '1.1.35' },
+    changes: [
+      'Update your node to Pepper Node 1.1.26 to use the new app controls.',
+      'You can search a downloaded collection as you type, even when your connection drops.',
+      'App developers can use the Python SDK to build native views and supply their own catalogs and illustrations.',
+    ],
+  },
+  {
+    date: '2027-01-02', id: 'node-app-packs',
+    builds: { node: '1.1.26' },
+    changes: [
+      'Direct upgrades to this release start at Pepper Node 1.1.25.',
+      'App workers can publish collections for devices to download and search locally.',
+      'Update your devices and app workers together to use the new views.',
+    ],
+  },
+  {
     date: '2027-01-02', id: 'public-link-previews',
     builds: { ios: '1.1.24 · Internal TestFlight build 43', android: '1.1.24 · Google Play internal build 33', mac: '1.1.64', windows: '1.1.57', linux: '1.1.34' },
     changes: [

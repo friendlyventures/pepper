@@ -58,6 +58,22 @@ test('each gallery loads only its own demos, keeping private links isolated', as
   }
 });
 
+test('the SDK guide links to the public examples and leaves the interactive demo off the documentation pages', async () => {
+  const guide = await (await page('/bots/apps')).text();
+  const reference = await (await page('/bots/reference')).text();
+  const source = 'https://github.com/friendlyventures/pepper/blob/main/';
+  for (const file of ['studio.py', 'pepper_ui.py', 'bot.py']) {
+    assert.ok((guide + reference).includes(source + 'examples/bots/python/' + file), file);
+  }
+  for (const name of ['gear', 'gear-pack', 'home', 'home-active']) {
+    assert.ok((guide + reference).includes(source + 'docs/bots/v1/fixtures/' + name + '.json'), name);
+  }
+  assert.match(reference, /id="pack"/);
+  assert.match(reference, /ui\.packs\.v1/);
+  assert.ok(!guide.includes('/site/bushel.js'));
+  assert.ok(!reference.includes('/site/bushel.js'));
+});
+
 test('the downloadable Basket script matches the source readers can review before running', async () => {
   assert.equal((await page('/bots/scout.py')).status, 200);
   const response = await page('/bots/basket.py');

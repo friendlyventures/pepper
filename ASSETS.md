@@ -28,6 +28,9 @@ packs 94 original Bushel masks, including AI-generated letter illustrations,
 in filename order in a ten-column grid of 120-pixel squares.
 The four-by-four sheet (`produce-extra.webp`) holds the 16 additional
 product drawings used in the interactive example.
+The interactive Bushel demo loads a small sheet (`produce-staples.webp`)
+for the initial list. The numbered `produce-*.webp` sheets load as needed.
+The website demo uses original illustrations supplied by the example app.
 
 The reader captures (`reader-market.webp` and `reader-night.webp`) show
 Pepper with fictional feeds. The portraits and the earlier illustration

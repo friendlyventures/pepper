@@ -21,6 +21,7 @@ export const referenceLinks = [
   ['messages', 'Messages'],
   ['views', 'Views'],
   ['blocks', 'Blocks'],
+  ['packs', 'Search and data packs'],
   ['actions', 'Actions and feedback'],
   ['activity', 'Activity and alerts'],
   ['photos', 'Owner photos'],
@@ -31,6 +32,7 @@ export const referenceLinks = [
 const methods = [
   ['auth', 'ready', 'Identify the worker and negotiate capabilities.'],
   ['groupApp', 'groupApps', 'Declare a shared app and receive its approved group destinations.'],
+  ['pack', 'pack', 'Upload one chunk of a data pack for a tab.'],
   ['ping', 'pong', 'Keep the stream open while idle.'],
   ['delivered', 'delivered', 'Confirm delivery of a direct message.'],
   ['typing', 'typing', 'Start or stop the typing indicator.'],
@@ -59,9 +61,10 @@ ${frame({ type: 'auth', token: 'pepper_demo_only_1', capabilities: ['ui.v1', 'ui
 <p>Wait for <code>ready</code>. Check <code>botId</code> and <code>capabilities</code> on every connection. Request only the features you use. The node checks current permissions on each request.</p>
 <ul>
 <li>For plain messages, require <code>reply</code> and <code>ack</code>. Opt into <code>reactions</code>, <code>edit</code> and <code>delete</code> individually in <code>auth.capabilities</code>.</li>
-<li>Request <code>ui.v1</code> for views. Add <code>ui.apps.v1</code> for menus, feedback and illustrated articles. Add <code>ui.activity.v1</code> to both for segments, read positions and tab notices.</li>
+<li>Request <code>ui.v1</code> for views. Add <code>ui.apps.v1</code> for native controls, menus, feedback and illustrated articles. Add <code>ui.activity.v1</code> to both for segments, read positions and tab notices.</li>
 <li>For <a href="#groupApp">shared tabs</a>, request <code>ui.group.v1</code> with <code>ui.v1</code> and <code>ui.apps.v1</code>.</li>
 <li>With those three capabilities, add <code>ui.personal.v1</code> for <a href="#accounts">account routes</a>. To update a card in someone’s chat after they message the bot, add <a href="#direct"><code>ui.direct.v1</code></a> as well.</li>
+<li>For <a href="#packs">data packs</a>, request <code>ui.packs.v1</code> with <code>ui.v1</code> and <code>ui.apps.v1</code>.</li>
 <li>For <a href="#tiles">tile grids</a>, add <code>ui.tiles.v1</code> to the first three. You can use tiles without personal routes or direct cards.</li>
 <li>Ask for <a href="#voice"><code>ownerVoice</code></a> to accept the owner’s voice messages. Independently request <a href="#times"><code>ownerTimes</code></a> to date owner events.</li>
 </ul>
@@ -211,6 +214,10 @@ ${frame({ type: 'withdraw', requestId: '34e0b01d790f584613928a281ca26b4a9dbee6cc
 <table>
 <thead><tr><th scope="col">Types</th><th scope="col">How to use them</th></tr></thead>
 <tbody>
+<tr><th scope="row"><code>panel</code>, <code>when</code></th><td>Group controls with spacing and optional motion. Show read-only content when a local field matches a value.</td></tr>
+<tr><th scope="row"><code>range</code>, <code>drawing</code></th><td>Use a slider for a stepped integer. Give a drawing an accessible label and describe it with boxes, ovals and lines.</td></tr>
+<tr><th scope="row"><code>intent</code></th><td>Offer to copy or share text after the person confirms.</td></tr>
+<tr><th scope="row"><code>quickAdd</code></th><td>Put search first in a tab. Use a <a href="#packs">collection</a> to specify what happens on the device.</td></tr>
 <tr><th scope="row"><code>stack</code>, <code>row</code>, <code>grid</code>, <code>divider</code></th><td>Arrange content in reading order for narrow screens.</td></tr>
 <tr><th scope="row"><code>section</code></th><td>Label a group. Use <code>collapsed: true</code> for details. Keep form fields outside.</td></tr>
 <tr><th scope="row"><code>text</code></th><td>Style as title, body, caption, success or error.</td></tr>
@@ -253,6 +260,17 @@ ${frame({
 <li>In UTF-8 bytes, allow 256 for labels and view titles, 2,048 for URLs and 4,096 each for text, fallback, input values, article titles and descriptions.</li>
 <li>Inline images use a baseline grayscale or RGB JPEG in padded base64 without a data URL prefix. Limit each to 24 KiB before encoding and 1,024 pixels per side. Across the view, allow up to 12 images and 2,097,152 pixels total.</li>
 </ul>
+
+<h2 id="packs">Search and data packs</h2>
+<p>A <a href="/bots/apps#native-sdk">camera kit app</a> can suggest equipment as someone types. Its worker supplies the names, aliases, artwork and ranking in a <a href="https://github.com/friendlyventures/pepper/blob/main/docs/bots/v1/fixtures/gear-pack.json">data pack</a>. Search runs on the device. Selecting a result sends an action to the worker.</p>
+<p>Put <code>quickAdd</code> first in the tab and set <code>collection.pack</code> to the lowercase SHA-256 digest of the exact UTF-8 JSON bytes. Keep <code>options</code> and <code>recent</code> in the block, even if empty. Supply a few options so search still works during a download.</p>
+<ul>
+<li>Set <code>collection.moves</code> to true and use <code>tile.move</code> to name each destination grid, <code>primary</code> or <code>secondary</code>. Action IDs are yours to choose. Save the change and publish the updated view.</li>
+<li>Use <code>collection.quantity</code> to name the editable count field. Enable <code>collection.descriptions</code> to suggest a product with a note. The app supplies its own matching rules.</li>
+</ul>
+<h3 id="pack">pack</h3>
+<p>Check for <code>ui.packs.v1</code> in <code>ready.capabilities</code>. Before publishing the tab, call <code>publish_pack</code> in <a href="https://github.com/friendlyventures/pepper/blob/main/examples/bots/python/bot.py">bot.py</a> with the same approved target.</p>
+<p>For a custom worker, send one pack at a time, up to 4 MiB. Each frame carries <code>target</code>, <code>pack</code>, total byte <code>size</code>, byte <code>offset</code> and standard padded base64 <code>data</code>. Start at zero and send 32,768 bytes per chunk before encoding, except for the last chunk. Wait for the receipt and continue from its offset. Stop when the offset equals the size, even if the node already had the pack.</p>
 
 <h2 id="actions">Actions and feedback</h2>
 <p>When the second shopper taps <strong>Watch milk prices</strong>, the worker receives an action. Verify the sender, destination, view revision, action ID and field values before doing any work. Save the result once per event ID.</p>
